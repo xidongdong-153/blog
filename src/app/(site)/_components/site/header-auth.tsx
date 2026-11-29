@@ -99,29 +99,35 @@ export function HeaderAuth() {
     return (
       <div
         aria-hidden="true"
-        className="header-auth-trigger relative flex size-8 shrink-0 items-center justify-center text-muted-foreground"
+        className="relative flex size-8 shrink-0 items-center justify-center text-muted-foreground/60"
       >
-        <UserRound className="size-3.5" />
+        <UserRound className="header-tool-icon size-[15px]" strokeWidth={1.85} />
       </div>
     )
   }
 
   if (!session?.user) {
     return (
-      <div ref={containerRef} className="relative size-8 shrink-0">
+      <div ref={containerRef} className="relative flex size-8 shrink-0 items-center justify-center">
         <button
           ref={authButtonRef}
           type="button"
           onClick={() => setModalOpen(true)}
           aria-label="登录"
           title="登录"
-          className="header-auth-trigger group/ink ink-glide hit-expand relative flex size-8 cursor-pointer items-center justify-center text-muted-foreground hover:-translate-y-0.5 hover:text-primary focus-visible:-translate-y-0.5 focus-visible:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="group/ink hit-expand relative flex size-8 cursor-pointer items-center justify-center text-muted-foreground transition-colors duration-200 hover:text-primary focus-visible:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
-          <UserRound className="ink-glide size-3.5 group-hover/ink:scale-110" />
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute bottom-1 left-1/2 h-[1.5px] w-3 -translate-x-1/2 origin-center scale-x-0 rounded-full bg-primary opacity-0 transition-[transform,scale,opacity] duration-[280ms] ease-[var(--ease-spring)] group-hover/ink:scale-x-100 group-hover/ink:opacity-100 group-focus-visible/ink:scale-x-100 group-focus-visible/ink:opacity-100 motion-reduce:transition-opacity"
-          />
+          <span className="header-tool-icon relative inline-flex items-center justify-center">
+            <UserRound
+              className="ink-glide size-[15px] shrink-0 group-hover/ink:scale-110"
+              strokeWidth={1.85}
+              aria-hidden="true"
+            />
+            <span
+              aria-hidden="true"
+              className="pointer-events-none absolute inset-x-0 -bottom-[5px] h-[1.5px] origin-left scale-x-0 rounded-full bg-primary opacity-0 transition-[transform,scale,opacity] duration-[280ms] ease-[var(--ease-spring)] group-hover/ink:scale-x-100 group-hover/ink:opacity-100 group-focus-visible/ink:scale-x-100 group-focus-visible/ink:opacity-100 motion-reduce:transition-opacity"
+            />
+          </span>
         </button>
 
         <AuthModal isOpen={modalOpen} onClose={() => setModalOpen(false)} triggerRef={authButtonRef} />
@@ -133,7 +139,7 @@ export function HeaderAuth() {
   const fallbackLetter = (user.name || user.email || 'U').charAt(0).toUpperCase()
 
   return (
-    <div ref={containerRef} className="relative size-8 shrink-0">
+    <div ref={containerRef} className="relative flex size-8 shrink-0 items-center justify-center">
       <button
         ref={authButtonRef}
         type="button"
@@ -141,16 +147,22 @@ export function HeaderAuth() {
         aria-label="账号"
         aria-expanded={menuOpen}
         title={user.name || '账号'}
-        className="header-auth-trigger ink-glide hit-expand relative flex size-8 cursor-pointer items-center justify-center rounded-[8px] hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="group/avatar hit-expand relative flex size-8 cursor-pointer items-center justify-center rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
       >
         <span
-          className={`flex size-full items-center justify-center overflow-hidden rounded-[8px] bg-muted text-[11px] font-medium text-foreground ring-1 ${
-            isOwner ? 'ring-primary/55 hover:ring-primary' : 'ring-border/70 hover:ring-primary/50'
+          className={`header-auth-avatar flex size-6 items-center justify-center overflow-hidden rounded-[6px] bg-muted text-xs font-medium leading-none text-foreground ring-1 transition-[box-shadow,border-color] duration-300 ${
+            isOwner
+              ? 'ring-primary/55 group-hover/avatar:ring-primary'
+              : 'ring-border/80 group-hover/avatar:ring-primary/55'
           }`}
         >
           {user.image ? (
             // eslint-disable-next-line next/no-img-element
-            <img src={user.image} alt={user.name || '头像'} className="size-full object-cover" />
+            <img
+              src={user.image}
+              alt={user.name || '头像'}
+              className="ink-glide size-full object-cover group-hover/avatar:scale-105"
+            />
           ) : (
             <span>{fallbackLetter}</span>
           )}

@@ -345,12 +345,12 @@
 
 /* 左侧头像微缩与站名/路径重叠交叉淡化 */
 .header-brand-avatar {
-  transform: scale(calc(1 - 0.25 * var(--header-p)));
+  transform: scale(calc(1 - 0.154 * var(--header-p)));
   transform-origin: left center;
 }
 
 .header-brand-stack {
-  margin-left: calc(-0.35rem * var(--header-p));
+  margin-left: calc(-0.375rem * var(--header-p));
 }
 
 .header-brand-title {
@@ -367,38 +367,38 @@
 
 /* 桌面导航紧凑呼吸与文字微缩（仅作用于文字节点，不缩放「文章」双栏浮层） */
 .header-nav-link {
-  padding-inline: calc(0.875rem - 0.25rem * var(--header-p));
-  padding-block: calc(0.375rem - 0.125rem * var(--header-p));
+  padding-inline: calc(0.75rem - 0.1875rem * var(--header-p));
 }
 
 .header-nav-label {
-  transform: scale(calc(1 - 0.115 * var(--header-p)));
+  transform: scale(calc(1 - 0.08 * var(--header-p)));
   transform-origin: center;
 }
 
-/* 右侧工具区间距收拢与 ⌘K 平滑隐退 */
+/* 导航与右侧工具区的居中短分隔线及对称呼吸间距 */
+.header-tools-divider {
+  margin-left: calc(0.25rem - 0.0625rem * var(--header-p));
+}
+
 .header-tools-group {
-  padding-left: 0.625rem;
-  gap: calc(0.75rem - 0.25rem * var(--header-p));
+  gap: 0.25rem;
 }
 
 @media (min-width: 640px) {
   .header-tools-group {
-    padding-left: calc(1rem - 0.25rem * var(--header-p));
-    gap: calc(0.875rem - 0.25rem * var(--header-p));
+    padding-left: calc(0.5rem - 0.1875rem * var(--header-p));
+    gap: calc(0.375rem - 0.125rem * var(--header-p));
   }
 }
 
-.header-kbd-hint {
-  max-width: calc(2.25rem * (1 - var(--header-p)));
-  margin-left: calc(0.375rem * (1 - var(--header-p)));
-  opacity: calc(1 - clamp(0, var(--header-p) * 1.8, 1));
-  overflow: hidden;
+/* 右侧工具图标与头像同频微缩（仅缩放视觉本体，不改变 32px 交互槽位与浮层锚点测算） */
+.header-tool-icon {
+  transform: scale(calc(1 - 0.1 * var(--header-p)));
+  transform-origin: center;
 }
 
-/* 账号触发器微缩（仅缩放触发器本体，不影响下拉浮层尺寸与锚点测算） */
-.header-auth-trigger {
-  transform: scale(calc(1 - 0.18 * var(--header-p)));
+.header-auth-avatar {
+  transform: scale(calc(1 - 0.125 * var(--header-p)));
   transform-origin: center;
 }
 

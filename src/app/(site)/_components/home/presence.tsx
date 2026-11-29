@@ -204,11 +204,11 @@ export function PresenceStatus({ compact = false, routePath = '/' }: PresenceSta
         ref={triggerRef}
         href="/"
         aria-label={`${siteConfig.title}首页，实时工位：${summaryText}`}
-        className="ink-glide hit-expand group relative flex min-w-0 items-center gap-2.5 rounded-lg active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+        className="ink-glide hit-expand group relative flex h-8 min-w-0 items-center gap-2.5 rounded-lg active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
       >
-        <div className="relative flex size-[30px] shrink-0 items-center justify-center">
+        <div className="relative flex size-[26px] shrink-0 items-center justify-center">
           <div
-            className={`header-brand-avatar relative flex size-full items-center justify-center overflow-hidden rounded-[9px] ring-1 transition-[box-shadow,border-color] duration-300 ${
+            className={`header-brand-avatar relative flex size-full items-center justify-center overflow-hidden rounded-[7px] ring-1 transition-[box-shadow,border-color] duration-300 ${
               active ? 'ring-primary/70' : 'ring-border/80 group-hover:ring-primary/45'
             }`}
           >
@@ -216,13 +216,13 @@ export function PresenceStatus({ compact = false, routePath = '/' }: PresenceSta
               <Image
                 src={profileConfig.avatar}
                 alt={siteConfig.author}
-                width={30}
-                height={30}
+                width={26}
+                height={26}
                 priority
                 className="ink-glide size-full object-cover group-hover:scale-105"
               />
             ) : (
-              <div className="flex size-full select-none items-center justify-center bg-muted/60 font-serif text-sm font-semibold text-foreground">
+              <div className="flex size-full select-none items-center justify-center bg-muted/60 font-serif text-xs font-semibold leading-none text-foreground">
                 {siteConfig.author.trim().slice(0, 1)}
               </div>
             )}
@@ -232,14 +232,14 @@ export function PresenceStatus({ compact = false, routePath = '/' }: PresenceSta
         <span className="header-brand-stack relative grid min-w-0 items-center">
           <span
             aria-hidden={compact}
-            className="header-brand-title col-start-1 row-start-1 truncate font-serif text-[18px] font-medium tracking-[0.02em] text-foreground transition-colors group-hover:text-primary"
+            className="header-brand-title col-start-1 row-start-1 truncate font-serif text-base font-medium leading-none tracking-[0.02em] text-foreground transition-colors group-hover:text-primary"
           >
             {siteConfig.title}
           </span>
           <span
             aria-hidden={!compact}
             title={displayPath}
-            className="header-brand-path col-start-1 row-start-1 max-w-[10rem] truncate font-mono text-xs text-muted-foreground transition-colors group-hover:text-primary sm:max-w-[14rem] md:max-w-[18rem] lg:max-w-[22rem]"
+            className="header-brand-path col-start-1 row-start-1 max-w-[10rem] truncate font-mono text-xs leading-none text-muted-foreground transition-colors group-hover:text-primary sm:max-w-[14rem] md:max-w-[18rem] lg:max-w-[22rem]"
           >
             {displayPath}
           </span>

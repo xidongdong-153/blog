@@ -3,7 +3,7 @@
 import type { HeaderPostItem } from './command-search-modal'
 import type { HeaderCategoryStat } from './header-blog-card'
 import type { BlogCategory } from '@/lib/blog-meta'
-import { Search } from 'lucide-react'
+import { Menu, Search } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
@@ -527,9 +527,9 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
           <div className="site-header-inner mx-auto flex h-full items-center justify-between gap-3 sm:gap-6">
             <PresenceStatus compact={isCompact} routePath={pathname} />
 
-            <div className="flex shrink-0 items-center gap-3.5">
+            <div className="flex shrink-0 items-center">
               {/* 桌面端主导航 + 滑动手绘书法曲线 */}
-              <nav ref={navRef} aria-label="主导航" className="relative hidden text-[15px] sm:block">
+              <nav ref={navRef} aria-label="主导航" className="relative hidden text-sm sm:block">
                 <ul className="flex list-none items-center font-medium">
                   {siteConfig.nav.map((item) => {
                     const active = isActive(item.href)
@@ -562,7 +562,7 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
                               }
                               openBlogMenu()
                             }}
-                            className={`header-nav-link relative z-[1] inline-flex min-h-9 items-center whitespace-nowrap transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring ${
+                            className={`header-nav-link relative z-[1] inline-flex h-8 items-center whitespace-nowrap transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring ${
                               active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
                             }`}
                           >
@@ -570,7 +570,7 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
                               ref={(el) => {
                                 labelRefs.current[item.href] = el
                               }}
-                              className="header-nav-label relative inline-block"
+                              className="header-nav-label relative inline-block leading-none"
                             >
                               {item.name}
                             </span>
@@ -605,7 +605,7 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
                         <Link
                           href={item.href}
                           aria-current={active ? 'page' : undefined}
-                          className={`header-nav-link relative z-[1] inline-flex min-h-9 items-center whitespace-nowrap transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring ${
+                          className={`header-nav-link relative z-[1] inline-flex h-8 items-center whitespace-nowrap transition-colors duration-200 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring ${
                             active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
                           }`}
                         >
@@ -613,7 +613,7 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
                             ref={(el) => {
                               labelRefs.current[item.href] = el
                             }}
-                            className="header-nav-label relative inline-block"
+                            className="header-nav-label relative inline-block leading-none"
                           >
                             {item.name}
                           </span>
@@ -629,7 +629,7 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
                   aria-hidden="true"
                   className="pointer-events-none absolute left-0 flex items-center transition-[transform,width,opacity] duration-[420ms] ease-[var(--ease-spring)] group-data-[morphing=true]/bar:transition-none motion-reduce:transition-none"
                   style={{
-                    bottom: 'calc(2px - 2px * var(--header-p, 0))',
+                    bottom: 'calc(3px - 3px * var(--header-p, 0))',
                     height: 'calc(2px - 0.5px * var(--header-p, 0))',
                     transform: `translateX(${underline.left}px)`,
                     width: `${Math.max(underline.width, 12)}px`,
@@ -640,8 +640,10 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
                 </div>
               </nav>
 
-              {/* 右侧分隔线与工具操作区（无框搜索 + 账号 + 移动菜单） */}
-              <div className="header-tools-group flex items-center border-l border-hair">
+              <span aria-hidden="true" className="header-tools-divider hidden h-3.5 w-px shrink-0 bg-hair sm:block" />
+
+              {/* 右侧工具操作区（无框搜索 + 账号 + 移动菜单） */}
+              <div className="header-tools-group flex items-center">
                 <button
                   ref={searchButtonRef}
                   type="button"
@@ -651,13 +653,18 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
                   aria-expanded={searchOpen}
                   aria-controls="command-search-dialog"
                   title="搜索 (⌘K)"
-                  className="group/ink hit-expand relative flex h-8 cursor-pointer items-center justify-center text-muted-foreground transition-colors duration-200 hover:text-primary focus-visible:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring md:px-1"
+                  className="group/ink hit-expand relative flex size-8 cursor-pointer items-center justify-center text-muted-foreground transition-colors duration-200 hover:text-primary focus-visible:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
-                  <span className="ink-line inline-flex items-center">
-                    <Search className="ink-glide size-3.5 shrink-0 group-hover/ink:scale-110" aria-hidden="true" />
-                    <span className="header-kbd-hint hidden whitespace-nowrap font-mono text-[11px] leading-none text-muted-foreground/80 transition-colors group-hover/ink:text-primary md:inline-block">
-                      ⌘K
-                    </span>
+                  <span className="header-tool-icon relative inline-flex items-center justify-center">
+                    <Search
+                      className="ink-glide size-[15px] shrink-0 group-hover/ink:scale-110"
+                      strokeWidth={1.85}
+                      aria-hidden="true"
+                    />
+                    <span
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-x-0 -bottom-[5px] h-[1.5px] origin-left scale-x-0 rounded-full bg-primary opacity-0 transition-[transform,scale,opacity] duration-[280ms] ease-[var(--ease-spring)] group-hover/ink:scale-x-100 group-hover/ink:opacity-100 group-focus-visible/ink:scale-x-100 group-focus-visible/ink:opacity-100 motion-reduce:transition-opacity"
+                    />
                   </span>
                 </button>
 
@@ -670,22 +677,9 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
                   aria-expanded={expanded}
                   aria-controls="mobile-nav"
                   onClick={() => setExpanded((prev) => !prev)}
-                  className="header-auth-trigger ink-glide hit-expand flex size-8 cursor-pointer items-center justify-center text-muted-foreground hover:text-primary active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:hidden"
+                  className="ink-glide hit-expand flex size-8 cursor-pointer items-center justify-center text-muted-foreground hover:text-primary active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:hidden"
                 >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="2"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="size-4"
-                  >
-                    <line x1="4" x2="20" y1="12" y2="12" />
-                    <line x1="4" x2="20" y1="6" y2="6" />
-                    <line x1="4" x2="20" y1="18" y2="18" />
-                  </svg>
+                  <Menu className="header-tool-icon size-4 shrink-0" strokeWidth={1.85} aria-hidden="true" />
                 </button>
               </div>
             </div>
