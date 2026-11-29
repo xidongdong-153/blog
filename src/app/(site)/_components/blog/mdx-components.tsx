@@ -1,8 +1,8 @@
 import type { ComponentProps } from 'react'
 import Link from 'next/link'
 import { Callout } from './callout'
-import { CodeFigure, CodePre, CodeTitle } from './code-block'
-import { Collapse } from './collapse'
+import { CodeDiv, CodeFigure, CodePre, CodeTitle } from './code-block'
+import { Collapse, MdxDetails } from './collapse'
 import { Figure } from './figure'
 import { ImageZoom } from './image-zoom'
 import { Video } from './video'
@@ -45,11 +45,13 @@ export const mdxProseClassName = 'prose text-base text-muted-foreground max-w-no
 export const mdxComponents = {
   figure: CodeFigure,
   figcaption: CodeTitle,
+  div: CodeDiv,
   pre: CodePre,
   a: CustomAnchor,
   table: CustomTable,
   img: ImageZoom,
   video: Video,
+  details: MdxDetails,
   Video,
   Callout,
   Collapse,

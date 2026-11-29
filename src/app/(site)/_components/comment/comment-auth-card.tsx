@@ -113,22 +113,30 @@ export function CommentAuthCard({ providers, isOwner }: CommentAuthCardProps) {
   const hasAnyProvider = providers.github || providers.google
 
   return (
-    <div className="flex flex-col gap-3 border-y border-hair py-4">
-      <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+    <div className="flex flex-col gap-3 border-y border-hair py-3">
+      <div className="flex flex-wrap items-center justify-between gap-3">
         <span className="text-xs text-muted-foreground">使用社交账号登录参与讨论</span>
 
         {hasAnyProvider ? (
-          <div className="flex flex-wrap items-center gap-5 font-mono text-xs">
+          <div className="flex items-center gap-3">
             {providers.github && (
               <button
                 type="button"
                 onClick={() => handleSignIn('github')}
                 disabled={Boolean(signingIn)}
                 aria-label="GitHub 登录"
-                className="group/ink inline-flex cursor-pointer items-center gap-2 py-1 text-foreground/85 transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+                title="GitHub 登录"
+                className="group/ink hit-expand relative inline-flex size-9 cursor-pointer items-center justify-center text-foreground/85 transition-colors hover:text-primary focus-visible:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
               >
-                <GithubIcon className="ink-glide size-4 group-hover/ink:-translate-y-0.5" />
-                <span className="ink-line">GitHub 登录</span>
+                {signingIn === 'github' ? (
+                  <div className="size-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                ) : (
+                  <GithubIcon className="ink-glide size-4.5 group-hover/ink:-translate-y-0.5" />
+                )}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute bottom-1 left-1/2 h-[1.5px] w-3.5 -translate-x-1/2 origin-center scale-x-0 rounded-full bg-primary opacity-0 transition-[transform,scale,opacity] duration-[280ms] ease-[var(--ease-spring)] group-hover/ink:scale-x-100 group-hover/ink:opacity-100 group-focus-visible/ink:scale-x-100 group-focus-visible/ink:opacity-100 motion-reduce:transition-opacity"
+                />
               </button>
             )}
 
@@ -138,10 +146,18 @@ export function CommentAuthCard({ providers, isOwner }: CommentAuthCardProps) {
                 onClick={() => handleSignIn('google')}
                 disabled={Boolean(signingIn)}
                 aria-label="Google 登录"
-                className="group/ink inline-flex cursor-pointer items-center gap-2 py-1 text-foreground/85 transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
+                title="Google 登录"
+                className="group/ink hit-expand relative inline-flex size-9 cursor-pointer items-center justify-center text-foreground/85 transition-colors hover:text-primary focus-visible:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:opacity-50"
               >
-                <GoogleIcon className="ink-glide size-4 group-hover/ink:-translate-y-0.5" />
-                <span className="ink-line">Google 登录</span>
+                {signingIn === 'google' ? (
+                  <div className="size-4 animate-spin rounded-full border-2 border-primary border-t-transparent" />
+                ) : (
+                  <GoogleIcon className="ink-glide size-4.5 group-hover/ink:-translate-y-0.5" />
+                )}
+                <span
+                  aria-hidden="true"
+                  className="pointer-events-none absolute bottom-1 left-1/2 h-[1.5px] w-3.5 -translate-x-1/2 origin-center scale-x-0 rounded-full bg-primary opacity-0 transition-[transform,scale,opacity] duration-[280ms] ease-[var(--ease-spring)] group-hover/ink:scale-x-100 group-hover/ink:opacity-100 group-focus-visible/ink:scale-x-100 group-focus-visible/ink:opacity-100 motion-reduce:transition-opacity"
+                />
               </button>
             )}
           </div>

@@ -1,6 +1,40 @@
-import type { ComponentProps } from 'react'
+import type { ComponentProps, ReactNode } from 'react'
 import { CopyButton } from './copy-button'
 import { FIGURE_CAPTION_CLASS } from './figure'
+
+interface CodeTitleHeaderProps {
+  as: 'figcaption' | 'div'
+  children: ReactNode
+  className?: string
+}
+
+/**
+ * 代码块顶部文件名栏共享渲染结构。
+ * rehype-pretty-code 在仅有 title 时生成 figcaption，同时存在 title 与 caption 时生成 div，两者共用此样式。
+ */
+function CodeTitleHeader({
+  as: Tag,
+  children,
+  className = '',
+  ...props
+}: CodeTitleHeaderProps & Record<string, unknown>) {
+  return (
+    <Tag
+      className={`flex min-h-11 min-w-0 items-center gap-2 border-b border-hair bg-foreground/[0.025] py-2.5 pl-4 pr-12 font-mono text-xs leading-5 text-foreground/85 ${className}`}
+      {...props}
+    >
+      <span aria-hidden="true" className="shrink-0 select-none text-primary/70">
+        //
+      </span>
+      <span
+        className="min-w-0 truncate font-medium tracking-[0.01em]"
+        title={typeof children === 'string' ? children : undefined}
+      >
+        {children}
+      </span>
+    </Tag>
+  )
+}
 
 /**
  * MDX figure 外层容器组件（RSC）。
@@ -14,7 +48,7 @@ export function CodeFigure({ children, className = '', ...props }: ComponentProp
         {...props}
       >
         {children}
-        <CopyButton className="absolute right-2.5 top-2" />
+        <CopyButton className="code-copy-btn absolute right-2.5 top-2.5" />
       </figure>
     )
   }
@@ -41,20 +75,16 @@ export function CodeFigure({ children, className = '', ...props }: ComponentProp
 export function CodeTitle({ children, className = '', ...props }: ComponentProps<'figcaption'>) {
   if ('data-rehype-pretty-code-title' in props) {
     return (
-      <figcaption
-        className={`flex min-h-10 min-w-0 items-center border-b border-hair px-4 pr-12 font-mono text-xs leading-none text-muted-foreground ${className}`}
-        {...props}
-      >
-        <span aria-hidden="true" className="mr-2 size-1.5 rounded-full bg-primary/55" />
-        <span className="truncate">{children}</span>
-      </figcaption>
+      <CodeTitleHeader as="figcaption" className={className} {...props}>
+        {children}
+      </CodeTitleHeader>
     )
   }
 
   if ('data-rehype-pretty-code-caption' in props) {
     return (
       <figcaption
-        className={`border-t border-hair bg-muted/20 px-4 py-2.5 text-xs leading-relaxed text-muted-foreground ${className}`}
+        className={`border-t border-hair bg-foreground/[0.025] px-4 py-2.5 text-xs leading-relaxed text-muted-foreground ${className}`}
         {...props}
       >
         {children}
@@ -74,6 +104,26 @@ export function CodeTitle({ children, className = '', ...props }: ComponentProps
     <figcaption className={`${FIGURE_CAPTION_CLASS} ${className}`} {...props}>
       {children}
     </figcaption>
+  )
+}
+
+/**
+ * MDX div 组件（RSC）。
+ * 当代码块同时配置了 title 与 caption 时，rehype-pretty-code 会将文件名输出为带 data-rehype-pretty-code-title 的 div。
+ */
+export function CodeDiv({ children, className = '', ...props }: ComponentProps<'div'>) {
+  if ('data-rehype-pretty-code-title' in props) {
+    return (
+      <CodeTitleHeader as="div" className={className} {...props}>
+        {children}
+      </CodeTitleHeader>
+    )
+  }
+
+  return (
+    <div className={className || undefined} {...props}>
+      {children}
+    </div>
   )
 }
 

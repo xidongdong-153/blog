@@ -104,11 +104,11 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
 - **目录（TOC）一致性**：
   - 目录提取必须使用 `github-slugger` 实例生成 id（见 `src/lib/content.ts` 的 `extractHeadings`），与 `rehype-slug` 生成规则及重名序号处理严格一致。
 - **自定义组件映射**：
-  - `figure` / `figcaption` / `pre`：统一处理代码块容器/文件名/底部注释（`data-rehype-pretty-code-caption`）与独立图片 figure/图注（`src/app/(site)/_components/blog/code-block.tsx`、`copy-button.tsx`、`figure.tsx`）。代码块外层统一使用 `bg-code-bg` 与 `rounded-lg`；文件名头部保持同一背景，以 `//` 等宽前缀和细分隔线建立层级；复制按钮始终可见。`pre` 保持 `relative` 并为右上复制按钮和右下语言标识保留内边距，避免语言标识与底部注释重叠。
+  - `figure` / `figcaption` / `div` / `pre`：统一处理代码块容器/文件名/底部注释（`data-rehype-pretty-code-caption`）与独立图片 figure/图注（`src/app/(site)/_components/blog/code-block.tsx`、`copy-button.tsx`、`figure.tsx`）。代码块外层统一使用 `bg-code-bg/95`、`border-hair` 与 `rounded-xl`；`div` 映射用于在代码块同时存在文件名与底部注释时承接 `rehype-pretty-code` 输出的标题节点，文件名栏保持微色阶底色、`//` 等宽前缀与细分隔线并与 `44px` 标题栏内的复制按钮垂直居中对齐，复制按钮始终可见并扩展 44px 触控热区。`pre` 保持 `relative` 并为右上复制按钮（无文件名栏时）和右下语言标识保留内边距，避免语言标识与底部注释重叠。
   - `a`：站内链接走 Next.js `Link`，外部链接安全打开。
   - `table`：使用带 `role="region"`、`aria-label` 和 `tabIndex={0}` 的局部横向滚动容器，原生 `<table>` 保持 `w-full` 和 `min-w-[40rem]`。表头不换行，数据单元格允许自然换行；窄屏滚动表格，不撑宽页面根节点。`@tailwindcss/typography` 会给 `table` 添加上下外边距，必须在 `globals.css` 的 `.prose :where(table)` 中设置 `margin-block: 0`，避免边框容器内出现空白。需要表格注释时可用 `<Figure caption="...">` 包裹。
   - `img`：点击可唤起全屏平滑放大灯箱预览（`image-zoom.tsx`），带有图注时在灯箱底部同步展示。
-  - 内置组件：`<Callout>`（`callout.tsx`）、`<Collapse>`（`collapse.tsx`）、`<Figure>`（`figure.tsx`）与 `<Video>`（`video.tsx`，与图注共用同一套正文小字注释样式）。
+  - 内置组件：`<Callout>`（`callout.tsx`）、`<Collapse>`（`collapse.tsx`，同时通过 `details` 映射接管 MDX 原生 `<details>`/`<summary>`，以 CSS Grid `0fr <-> 1fr` 与内容微位移淡入提供双向平滑展开/收起动画并支持 `prefers-reduced-motion` 降级）、`<Figure>`（`figure.tsx`）与 `<Video>`（`video.tsx`，与图注共用同一套正文小字注释样式）。
   - 脚注：通过 `remarkRehypeOptions` 中文化标题与回跳标签，并在 `globals.css` 统一 `.prose` 与 `.field-note-prose` 的脚注区发丝线与排版。
 - **阅读时间**：
   - 博客详情页统一通过 `calculateReadingTime` 推算正文用时并在 Hero 日期旁呈现。
