@@ -4,6 +4,7 @@ import { getAllBlogPosts, getBlogCategoriesWithCount } from '@/lib/content'
 import { AmbientBackdrop } from './_components/site/ambient-backdrop'
 import { PaperCanvas } from './_components/site/paper-canvas'
 import { PostPreviewChrome } from './_components/site/post-preview-chrome'
+import { RockImpactCanvas } from './_components/site/rock-impact-canvas'
 import { SiteFooter } from './_components/site/site-footer'
 import { SiteHeader } from './_components/site/site-header'
 import { VisitorPresenceProvider } from './_components/visitor/visitor-presence-provider'
@@ -37,6 +38,7 @@ export default async function SiteLayout({ children }: { children: React.ReactNo
       <div className="relative flex min-h-screen flex-col overflow-x-clip">
         <AmbientBackdrop id="global-ambient-backdrop" />
         <PaperCanvas />
+        <RockImpactCanvas />
         <PostPreviewChrome>
           <SiteHeader posts={headerPosts} categories={headerCategories} />
         </PostPreviewChrome>

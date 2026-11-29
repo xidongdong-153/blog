@@ -372,7 +372,9 @@
 }
 
 html[data-backdrop-fx='off'] #global-ambient-backdrop,
-html[data-backdrop-fx='off'] #site-film-backdrop {
+html[data-backdrop-fx='off'] #site-film-backdrop,
+html[data-backdrop-fx='off'] #site-rock-impact-bg,
+html[data-backdrop-fx='off'] #site-rock-impact-fx {
   opacity: 0 !important;
 }
 
@@ -501,8 +503,15 @@ html:has([data-reader-focus='true'], [data-writer-focus='true']) #global-ambient
   }
 }
 
-html:has([data-reader-focus='true'], [data-writer-focus='true']) #site-film-backdrop {
+html:has([data-reader-focus='true'], [data-writer-focus='true']) #site-film-backdrop,
+html:has([data-reader-focus='true']) #site-rock-impact-bg,
+html:has([data-reader-focus='true']) #site-rock-impact-fx {
   opacity: 0.55;
+}
+
+html:has([data-writer-focus='true']) #site-rock-impact-bg,
+html:has([data-writer-focus='true']) #site-rock-impact-fx {
+  opacity: 0;
 }
 
 html:has([data-writer-focus='true']) #site-header,
@@ -1273,10 +1282,15 @@ html:not([data-theme-transition='true']) #site-film-backdrop {
   view-transition-name: site-film-backdrop;
 }
 
+html:not([data-theme-transition='true']) #site-rock-impact-bg {
+  view-transition-name: site-rock-impact-bg;
+}
+
 ::view-transition-group(site-header),
 ::view-transition-group(site-footer),
 ::view-transition-group(site-ambient-backdrop),
-::view-transition-group(site-film-backdrop) {
+::view-transition-group(site-film-backdrop),
+::view-transition-group(site-rock-impact-bg) {
   animation: none;
 }
 
