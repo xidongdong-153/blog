@@ -66,11 +66,18 @@ function ActivityIcon({ activity, className }: { activity: PublicActivityItem; c
   )
 }
 
+interface PresenceStatusProps {
+  /** 书眉缩略态：缩小头像并将站名切换为等宽当前路径 */
+  compact?: boolean
+  /** 缩略态下展示的等宽路径（如 `/blog`、`/blog/slug`） */
+  routePath?: string
+}
+
 /**
  * 顶栏实时工位遥测头像组件（Squircle 纸感底托）。
- * 有活动时环绕柔和琥珀微光，悬停或聚焦展开极简工位面板。
+ * 有活动时环绕柔和琥珀微光，悬停或聚焦展开极简工位面板；支持无框书眉缩略态。
  */
-export function PresenceStatus() {
+export function PresenceStatus({ compact = false, routePath = '/' }: PresenceStatusProps) {
   const [presence, setPresence] = useState<PublicPresence | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [idleMessage, setIdleMessage] = useState<string>(IDLE_MESSAGES[0])
@@ -177,10 +184,12 @@ export function PresenceStatus() {
         ? '工位在线'
         : '工位待机'
 
+  const displayPath = routePath || '/'
+
   return (
     <div
       ref={containerRef}
-      className="relative shrink-0"
+      className="relative min-w-0"
       onMouseEnter={handleOpen}
       onMouseLeave={() => setExpanded(false)}
       onFocus={handleOpen}
@@ -195,11 +204,11 @@ export function PresenceStatus() {
         ref={triggerRef}
         href="/"
         aria-label={`${siteConfig.title}首页，实时工位：${summaryText}`}
-        className="ink-glide group relative flex items-center gap-2.5 rounded-lg active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+        className="ink-glide hit-expand group relative flex min-w-0 items-center gap-2.5 rounded-lg active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
       >
-        <div className="relative flex size-[30px] items-center justify-center">
+        <div className="relative flex size-[30px] shrink-0 items-center justify-center">
           <div
-            className={`relative flex size-[30px] items-center justify-center overflow-hidden rounded-[9px] ring-1 transition-all duration-300 ${
+            className={`header-brand-avatar relative flex size-full items-center justify-center overflow-hidden rounded-[9px] ring-1 transition-[box-shadow,border-color] duration-300 ${
               active ? 'ring-primary/70' : 'ring-border/80 group-hover:ring-primary/45'
             }`}
           >
@@ -220,8 +229,20 @@ export function PresenceStatus() {
           </div>
         </div>
 
-        <span className="font-serif text-[18px] font-medium tracking-[0.02em] text-foreground transition-colors group-hover:text-primary">
-          {siteConfig.title}
+        <span className="header-brand-stack relative grid min-w-0 items-center">
+          <span
+            aria-hidden={compact}
+            className="header-brand-title col-start-1 row-start-1 truncate font-serif text-[18px] font-medium tracking-[0.02em] text-foreground transition-colors group-hover:text-primary"
+          >
+            {siteConfig.title}
+          </span>
+          <span
+            aria-hidden={!compact}
+            title={displayPath}
+            className="header-brand-path col-start-1 row-start-1 max-w-[10rem] truncate font-mono text-xs text-muted-foreground transition-colors group-hover:text-primary sm:max-w-[14rem] md:max-w-[18rem] lg:max-w-[22rem]"
+          >
+            {displayPath}
+          </span>
         </span>
       </Link>
 

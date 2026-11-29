@@ -22,7 +22,7 @@ paths:
 - `src/app/(site)/_components/site/paper-canvas.tsx`（双主题岩石细纹、入场裂纹延展动效、`site-backdrop-fx` 与跨标签 `storage` 同步）
 - `src/app/(site)/_components/site/fx-toggle.tsx`（页脚背景效果开关及同/跨标签状态同步）
 - `src/app/(site)/_components/site/theme-toggle.tsx`（主题三态切换、圆形 View Transition 扩散与媒体监听）
-- `src/app/(site)/_components/site/site-header.tsx`（滚动显隐、文章下拉菜单、命令搜索唤起与移动端抽屉）
+- `src/app/(site)/_components/site/site-header.tsx`（顶置 72px 通栏与回滑 40px 无框书眉尺双态切换、文章下拉菜单、命令搜索唤起与移动端抽屉）
 - `src/app/(site)/_components/site/command-search-modal.tsx`（全站 `⌘K` 命令搜索弹窗与焦点捕获）
 - `src/app/(site)/_components/site/header-auth.tsx` / `auth-modal.tsx`（页头登录状态与社交登录弹窗）
 - `src/app/(site)/_components/home/presence.tsx` / `hero-live-badge.tsx`（Mac 活动接口轮询、自定义事件广播与 Hero 工位状态复用）
@@ -34,7 +34,7 @@ paths:
 - `src/app/(site)/_components/comment/comment-section.tsx`（社交登录、评论树读取、平铺回复与前台管理）
 - `src/app/(site)/_components/links/links-showcase.tsx` / `friends-vein-stage.tsx` / `friends-vein.ts` / `friend-links-directory.tsx` / `random-friend-button.tsx` / `friend-apply-modal.tsx`（友链分形石脉图、列表视图切换、随机访问与友链申请弹窗）
 
-MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 client。高频滚动联动场景（如 TOC 进度条）使用 `requestAnimationFrame` 直接更新 DOM 样式，避免高频触发 React 整树重渲染。`SiteHeader` 通过滚动偏移死区避免方向震荡，借助 `data-scrolled` 与 `data-visible` 驱动 `backdrop-blur-md` 边框与纯 GPU 平移/透明度过渡，不使用会引发重排的动态 margin。
+MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 client。高频滚动联动场景（如 TOC 进度条）使用 `requestAnimationFrame` 直接更新 DOM 样式，避免高频触发 React 整树重渲染。`SiteHeader` 外框固定 `h-[4.5rem]` 占位消除切换重排，通过 `--header-p`（`0..1`）与 `--header-hide`（`0..1`）共用自停机指数阻尼 RAF 驱动顶置 72px 透明通栏、40px（移动端 48px）无框书眉尺（顶部柔雾羽化背板、站名/路径交叉淡化与两端渐隐发丝线）以及下滑滚动耦合退隐/停滚磁吸落定之间的连续过渡，同步直写游标 DOM 保持零滞后，`/admin` 保持常驻，不使用会引发页面重排的动态 margin。
 
 判断标准：组件要 `useState` / `useEffect` / 浏览器 API 才转 client；只展示数据、拼接 className 的都留在 server（如 `PaperSurface`、`PageHeader`、`SiteFooter`、`PostCard`、`NoteCard`）。client 边界收得越小越好，不要为了方便把整棵子树标成 client。
 

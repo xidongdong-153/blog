@@ -11,7 +11,7 @@ import { useOverlayMotion } from './use-overlay-motion'
 
 /**
  * 顶栏右侧轻量认证入口与用户菜单。
- * 融入页头右侧操作区，支持已登录用户快速跳转后台或退出。
+ * 融入页头右侧操作区，支持已登录用户快速跳转后台或退出，触发器尺寸随 `--header-p` 连续微缩。
  */
 export function HeaderAuth() {
   const pathname = usePathname()
@@ -99,7 +99,7 @@ export function HeaderAuth() {
     return (
       <div
         aria-hidden="true"
-        className="relative flex size-8 shrink-0 items-center justify-center text-muted-foreground"
+        className="header-auth-trigger relative flex size-8 shrink-0 items-center justify-center text-muted-foreground"
       >
         <UserRound className="size-3.5" />
       </div>
@@ -115,7 +115,7 @@ export function HeaderAuth() {
           onClick={() => setModalOpen(true)}
           aria-label="登录"
           title="登录"
-          className="group/ink ink-glide hit-expand relative flex size-8 cursor-pointer items-center justify-center text-muted-foreground hover:-translate-y-0.5 hover:text-primary focus-visible:-translate-y-0.5 focus-visible:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="header-auth-trigger group/ink ink-glide hit-expand relative flex size-8 cursor-pointer items-center justify-center text-muted-foreground hover:-translate-y-0.5 hover:text-primary focus-visible:-translate-y-0.5 focus-visible:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           <UserRound className="ink-glide size-3.5 group-hover/ink:scale-110" />
           <span
@@ -141,7 +141,7 @@ export function HeaderAuth() {
         aria-label="账号"
         aria-expanded={menuOpen}
         title={user.name || '账号'}
-        className="ink-glide hit-expand relative flex size-8 cursor-pointer items-center justify-center rounded-[8px] hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+        className="header-auth-trigger ink-glide hit-expand relative flex size-8 cursor-pointer items-center justify-center rounded-[8px] hover:scale-105 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
       >
         <span
           className={`flex size-full items-center justify-center overflow-hidden rounded-[8px] bg-muted text-[11px] font-medium text-foreground ring-1 ${
