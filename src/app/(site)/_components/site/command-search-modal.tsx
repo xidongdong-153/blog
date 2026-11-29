@@ -2,14 +2,18 @@
 
 import type { RefObject } from 'react'
 import type { BlogCategory } from '@/lib/blog-meta'
-import { ArrowRight, FileText, Search, X } from 'lucide-react'
+import { Search, X } from 'lucide-react'
 import { useRouter } from 'next/navigation'
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { BLOG_CATEGORY_LABELS } from '@/lib/blog-meta'
 import { formatDate } from '@/lib/date'
 import { lockOverlayScroll } from './overlay-scroll-lock'
+import { PaperSurface } from './paper-surface'
 import { useSearchMotion } from './use-search-motion'
+
+const INPUT_DIVIDER_VEIN_PATH =
+  'M 0 3 L 48 2.4 L 96 3.5 L 148 2.6 L 204 3.4 L 264 2.5 L 320 3.6 L 378 2.7 L 434 3.4 L 492 2.5 L 540 3.3 L 576 2.9'
 
 export interface HeaderPostItem {
   slug: string
@@ -207,6 +211,8 @@ export function CommandSearchModal({ isOpen, onClose, posts, triggerRef }: Comma
 
   if (!mounted) return null
 
+  const hasQuery = query.trim().length > 0
+
   return createPortal(
     <div
       hidden={!present}
@@ -214,7 +220,7 @@ export function CommandSearchModal({ isOpen, onClose, posts, triggerRef }: Comma
       data-state={isOpen ? 'open' : 'closed'}
       className="fixed inset-0 z-[100] flex items-start justify-center px-4 pt-[12dvh] pb-4 data-[state=closed]:pointer-events-none"
     >
-      <div ref={backdropRef} className="absolute inset-0 bg-background/65 backdrop-blur-sm" aria-hidden="true" />
+      <div ref={backdropRef} className="absolute inset-0 bg-background/60 backdrop-blur-sm" aria-hidden="true" />
       <div ref={anchorRef} className="relative w-full max-w-xl">
         <div
           id="command-search-dialog"
@@ -225,15 +231,56 @@ export function CommandSearchModal({ isOpen, onClose, posts, triggerRef }: Comma
           aria-hidden={!isOpen}
           inert={!isOpen}
           onClick={(e) => e.stopPropagation()}
-          className="origin-top-left overflow-hidden rounded-xl border border-hair bg-card shadow-[0_24px_60px_-16px_rgba(20,23,22,0.18)] dark:shadow-[0_24px_60px_-16px_rgba(0,0,0,0.55)]"
+          className="relative isolate origin-top-left overflow-hidden rounded-lg text-left"
         >
+          <PaperSurface className="bg-popover/96 backdrop-blur-md" />
+
+          {/* 顶部松烟墨青洗墨顶光与渐隐顶脊发丝线 */}
+          <span
+            aria-hidden="true"
+            className="header-card-fx pointer-events-none absolute inset-x-0 top-0 -z-10 h-24 bg-[linear-gradient(180deg,color-mix(in_oklch,hsl(var(--primary))_5%,transparent)_0%,transparent_100%)] dark:bg-[linear-gradient(180deg,color-mix(in_oklch,hsl(var(--primary))_7.5%,transparent)_0%,transparent_100%)]"
+          />
+          <span
+            aria-hidden="true"
+            className="header-card-fx pointer-events-none absolute inset-x-0 top-0 h-px bg-[linear-gradient(90deg,transparent_6%,color-mix(in_oklch,hsl(var(--primary))_34%,transparent)_50%,transparent_94%)]"
+          />
+
+          {/* 左下角极淡岩纹留白水印 */}
+          <svg
+            aria-hidden="true"
+            viewBox="0 0 176 112"
+            fill="none"
+            className="header-card-fx pointer-events-none absolute bottom-0 left-0 -z-10 h-28 w-44 text-foreground/[0.07] dark:text-foreground/[0.08]"
+          >
+            <path
+              d="M 10 106 L 28 91 L 46 84 L 68 69 L 85 63 L 106 49"
+              stroke="currentColor"
+              strokeWidth="0.9"
+              strokeLinecap="round"
+            />
+            <path
+              d="M 46 84 L 59 92 L 77 97"
+              stroke="currentColor"
+              strokeWidth="0.7"
+              strokeLinecap="round"
+              opacity="0.75"
+            />
+            <path
+              d="M 18 76 L 34 65 L 49 62"
+              stroke="currentColor"
+              strokeWidth="0.65"
+              strokeLinecap="round"
+              opacity="0.6"
+            />
+          </svg>
+
           <div ref={contentRef} className="flex max-h-[calc(88dvh-1rem)] flex-col">
             {/* 顶部输入框 */}
-            <div
-              className="flex shrink-0 items-center gap-3 border-b border-hair px-4 py-3.5"
-              style={{ backgroundImage: 'var(--field-gradient)' }}
-            >
-              <Search className="size-4 shrink-0 text-muted-foreground/75" aria-hidden="true" />
+            <div className="flex shrink-0 items-center gap-3 px-4 py-3.5">
+              <Search
+                className={`size-4 shrink-0 transition-colors duration-150 ${hasQuery ? 'text-primary' : 'text-muted-foreground/75'}`}
+                aria-hidden="true"
+              />
               <input
                 ref={inputRef}
                 type="text"
@@ -248,7 +295,7 @@ export function CommandSearchModal({ isOpen, onClose, posts, triggerRef }: Comma
                   type="button"
                   onClick={() => setQuery('')}
                   aria-label="清空搜索"
-                  className="rounded p-1 text-muted-foreground transition-colors hover:text-foreground"
+                  className="rounded p-1 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
                 >
                   <X className="size-3.5" />
                 </button>
@@ -257,24 +304,64 @@ export function CommandSearchModal({ isOpen, onClose, posts, triggerRef }: Comma
                 type="button"
                 onClick={onClose}
                 aria-label="关闭搜索"
-                className="hit-expand relative shrink-0 cursor-pointer rounded text-muted-foreground hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
+                className="hit-expand relative shrink-0 cursor-pointer text-muted-foreground/80 transition-colors hover:text-primary focus-visible:text-primary focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
               >
-                <kbd
-                  aria-hidden="true"
-                  className="hidden rounded border border-border/70 px-1.5 py-0.5 font-mono text-[10px] sm:inline-block"
-                >
+                <span aria-hidden="true" className="hidden font-mono text-[10px] tracking-[0.14em] sm:inline-block">
                   ESC
-                </kbd>
+                </span>
                 <X className="size-4 sm:hidden" aria-hidden="true" />
               </button>
             </div>
 
+            {/* 输入框底部横向微折石脉分隔线：有输入时沿石缝渗墨 */}
+            <svg
+              aria-hidden="true"
+              viewBox="0 0 576 6"
+              preserveAspectRatio="none"
+              fill="none"
+              className="h-[6px] w-full shrink-0 overflow-visible"
+            >
+              <path
+                d={INPUT_DIVIDER_VEIN_PATH}
+                transform="translate(0 0.65)"
+                stroke="currentColor"
+                strokeWidth="0.65"
+                className="text-white/55 dark:text-white/[0.06]"
+              />
+              <path
+                d={INPUT_DIVIDER_VEIN_PATH}
+                stroke="currentColor"
+                strokeWidth="0.9"
+                className="text-foreground/15"
+              />
+              <path
+                d={INPUT_DIVIDER_VEIN_PATH}
+                pathLength={100}
+                stroke="hsl(var(--primary))"
+                strokeWidth="2.8"
+                opacity="0.16"
+                strokeDasharray="100"
+                strokeDashoffset={hasQuery ? 0 : 100}
+                className="transition-[stroke-dashoffset] duration-300 ease-[var(--ease-spring)] motion-reduce:transition-none"
+              />
+              <path
+                d={INPUT_DIVIDER_VEIN_PATH}
+                pathLength={100}
+                stroke="hsl(var(--primary))"
+                strokeWidth="1.25"
+                opacity="0.88"
+                strokeDasharray="100"
+                strokeDashoffset={hasQuery ? 0 : 100}
+                className="transition-[stroke-dashoffset] duration-300 ease-[var(--ease-spring)] motion-reduce:transition-none"
+              />
+            </svg>
+
             {/* 搜索结果列表 */}
-            <div className="min-h-0 max-h-[58dvh] overflow-y-auto overscroll-contain p-2.5">
+            <div className="no-scrollbar min-h-0 max-h-[56dvh] overflow-y-auto overscroll-contain px-3 py-2.5">
               {results.length > 0 ? (
                 <div className="flex flex-col gap-0.5">
-                  <div className="px-2.5 py-1.5 font-mono text-[10px] tracking-[0.2em] text-muted-foreground uppercase">
-                    {query.trim() ? `匹配文章 (${results.length})` : '近期文章'}
+                  <div className="px-3 py-1.5 font-mono text-[10px] tracking-[0.2em] text-muted-foreground uppercase">
+                    {hasQuery ? `匹配文章 (${results.length})` : '近期文章'}
                   </div>
                   {results.map((post, idx) => {
                     const selected = idx === safeActiveIndex
@@ -285,28 +372,42 @@ export function CommandSearchModal({ isOpen, onClose, posts, triggerRef }: Comma
                         data-selected={selected ? 'true' : undefined}
                         onMouseEnter={() => setActiveIndex(idx)}
                         onClick={() => navigateTo(`/blog/${post.slug}`)}
-                        className={`group flex w-full items-center justify-between gap-3 rounded-lg px-3 py-2.5 text-left transition-colors ${
-                          selected ? 'bg-primary/8 text-foreground' : 'text-foreground/85 hover:bg-muted/40'
+                        className={`group relative flex w-full items-center justify-between gap-3 py-2.5 pl-3 pr-2.5 text-left transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
+                          selected ? 'bg-primary/[0.05] text-foreground' : 'text-foreground/85 hover:bg-muted/25'
                         }`}
                       >
-                        <div className="flex min-w-0 items-center gap-2.5">
-                          <FileText
-                            className={`size-3.5 shrink-0 ${selected ? 'text-primary' : 'text-muted-foreground/60'}`}
-                          />
-                          <div className="min-w-0">
-                            <div className="truncate text-sm font-medium">{post.title}</div>
-                            <div className="flex items-center gap-2 font-mono text-[11px] text-muted-foreground">
-                              <span>{BLOG_CATEGORY_LABELS[post.category]}</span>
-                              <span>·</span>
-                              <span>{formatDate(post.date)}</span>
-                            </div>
-                          </div>
-                        </div>
-                        <ArrowRight
-                          className={`size-3.5 shrink-0 transition-all ${
-                            selected ? 'translate-x-0 text-primary opacity-100' : '-translate-x-1 opacity-0'
+                        <span
+                          aria-hidden="true"
+                          className={`pointer-events-none absolute left-0.5 top-2 bottom-2 w-[2px] rounded-xs bg-primary transition-[scale,opacity] duration-200 ease-[var(--ease-spring)] motion-reduce:transition-opacity ${
+                            selected ? 'scale-y-100 opacity-100' : 'scale-y-0 opacity-0'
                           }`}
                         />
+                        <div className="min-w-0">
+                          <div
+                            className={`truncate text-sm font-medium transition-colors duration-150 ${
+                              selected ? 'text-foreground' : 'text-foreground/88'
+                            }`}
+                          >
+                            {post.title}
+                          </div>
+                          <div className="mt-0.5 flex items-center gap-2 font-mono text-[11px] tabular-nums text-muted-foreground">
+                            <span className={selected ? 'text-primary' : undefined}>
+                              {BLOG_CATEGORY_LABELS[post.category]}
+                            </span>
+                            <span aria-hidden="true">·</span>
+                            <time dateTime={post.date} className={selected ? 'text-primary/85' : undefined}>
+                              {formatDate(post.date)}
+                            </time>
+                          </div>
+                        </div>
+                        <span
+                          aria-hidden="true"
+                          className={`shrink-0 font-mono text-xs transition-[color,opacity] duration-150 ${
+                            selected ? 'text-primary opacity-100' : 'opacity-0'
+                          }`}
+                        >
+                          →
+                        </span>
                       </button>
                     )
                   })}
@@ -317,9 +418,9 @@ export function CommandSearchModal({ isOpen, onClose, posts, triggerRef }: Comma
                 </div>
               )}
 
-              {!query.trim() && (
+              {!hasQuery && (
                 <div className="mt-2 border-t border-hair pt-2">
-                  <div className="px-2.5 py-1.5 font-mono text-[10px] tracking-[0.2em] text-muted-foreground uppercase">
+                  <div className="px-3 py-1.5 font-mono text-[10px] tracking-[0.2em] text-muted-foreground uppercase">
                     快速直达
                   </div>
                   <div className="grid grid-cols-2 gap-1 sm:grid-cols-3">
@@ -333,20 +434,36 @@ export function CommandSearchModal({ isOpen, onClose, posts, triggerRef }: Comma
                           data-selected={selected ? 'true' : undefined}
                           onMouseEnter={() => setActiveIndex(overallIndex)}
                           onClick={() => navigateTo(route.href)}
-                          className={`flex items-center justify-between rounded-md px-2.5 py-2 text-xs transition-colors ${
+                          className={`relative flex items-center justify-between py-2 pl-3 pr-2.5 text-xs transition-colors duration-150 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring ${
                             selected
-                              ? 'bg-primary/8 text-primary'
-                              : 'text-muted-foreground hover:bg-muted/40 hover:text-foreground'
+                              ? 'bg-primary/[0.05] text-foreground'
+                              : 'text-muted-foreground hover:bg-muted/25 hover:text-foreground'
                           }`}
                         >
+                          <span
+                            aria-hidden="true"
+                            className={`pointer-events-none absolute left-0.5 top-1.5 bottom-1.5 w-[2px] rounded-xs bg-primary transition-[scale,opacity] duration-200 ease-[var(--ease-spring)] motion-reduce:transition-opacity ${
+                              selected ? 'scale-y-100 opacity-100' : 'scale-y-0 opacity-0'
+                            }`}
+                          />
                           <span>{route.name}</span>
-                          <span className="font-mono text-[10px] opacity-60">{route.hint}</span>
+                          <span className={`font-mono text-[10px] ${selected ? 'text-primary/80' : 'opacity-60'}`}>
+                            {route.hint}
+                          </span>
                         </button>
                       )
                     })}
                   </div>
                 </div>
               )}
+            </div>
+
+            {/* 底栏：快捷键与文章统计 */}
+            <div className="flex shrink-0 items-center justify-between border-t border-hair px-4 py-2 font-mono text-[11px] text-muted-foreground/80">
+              <span className="hidden sm:inline">↑↓ 选择 · ↵ 打开 · ESC 关闭</span>
+              <span className="ml-auto tabular-nums">
+                {hasQuery ? `${results.length} 条匹配` : `共 ${posts.length} 篇文章`}
+              </span>
             </div>
           </div>
         </div>

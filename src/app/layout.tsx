@@ -32,7 +32,7 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
   return (
     <html
       lang="zh-CN"
-      className={`${satoshi.variable} ${cormorantGaramond.variable} ${newsreader.variable} [scrollbar-gutter:stable]`}
+      className={`${satoshi.variable} ${cormorantGaramond.variable} ${newsreader.variable}`}
       suppressHydrationWarning
     >
       <head>

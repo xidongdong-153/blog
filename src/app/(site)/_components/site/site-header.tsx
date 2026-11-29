@@ -1,36 +1,26 @@
 'use client'
 
 import type { HeaderPostItem } from './command-search-modal'
+import type { HeaderCategoryStat } from './header-blog-card'
 import type { BlogCategory } from '@/lib/blog-meta'
 import { Search } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import { BLOG_CATEGORIES, BLOG_CATEGORY_LABELS, buildBlogListUrl } from '@/lib/blog-meta'
+import { BLOG_CATEGORIES, BLOG_CATEGORY_LABELS } from '@/lib/blog-meta'
 import { siteConfig } from '@/site.config'
 import { PresenceStatus } from '../home/presence'
 import { CommandSearchModal } from './command-search-modal'
 import { HeaderAuth } from './header-auth'
+import { HeaderBlogCard } from './header-blog-card'
 import { PaperSurface } from './paper-surface'
 import { useOverlayMotion } from './use-overlay-motion'
 
-export interface HeaderCategoryStat {
-  category: BlogCategory
-  label: string
-  count: number
-}
+export type { HeaderCategoryStat }
 
 interface SiteHeaderProps {
   posts?: HeaderPostItem[]
   categories?: HeaderCategoryStat[]
-}
-
-function formatShortDate(iso: string): string {
-  const parts = iso.slice(0, 10).split('-')
-  if (parts.length === 3) {
-    return `${parts[1]}·${parts[2]}`
-  }
-  return iso
 }
 
 function computeTargetProgress(scrollY: number): number {
@@ -500,10 +490,7 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
     }))
   }, [categories, posts])
 
-  const categoryPosts = useMemo(
-    () => posts.filter((post) => post.category === hoveredCategory).slice(0, 5),
-    [posts, hoveredCategory],
-  )
+  const handleCloseBlogMenu = useCallback(() => setBlogMenuOpen(false), [])
 
   return (
     <>
@@ -596,97 +583,17 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
                               onMouseEnter={openBlogMenu}
                               inert={!blogMenuOpen}
                               aria-hidden={!blogMenuOpen}
-                              className={`absolute right-0 top-[calc(100%+0.45rem)] z-[80] w-[490px] before:absolute before:inset-x-0 before:-top-2 before:h-2 before:content-[''] md:left-1/2 md:right-auto md:-translate-x-1/2 ${!blogMenuOpen ? 'pointer-events-none' : ''}`}
+                              className={`absolute right-0 top-[calc(100%+0.45rem)] z-[80] w-[508px] before:absolute before:inset-x-0 before:-top-2 before:h-2 before:content-[''] md:left-1/2 md:right-auto md:-translate-x-1/2 ${!blogMenuOpen ? 'pointer-events-none' : ''}`}
                             >
-                              <div
-                                ref={blogMotion.surfaceRef}
-                                className="isolate origin-top-left rounded-xl border border-hair bg-popover px-[18px] pb-3.5 pt-[18px] text-left shadow-xl"
-                              >
-                                <div ref={blogMotion.contentRef}>
-                                  <div className="grid grid-cols-[140px_minmax(0,1fr)]">
-                                    {/* 左侧分类列 */}
-                                    <div className="min-w-0 border-r border-hair pr-3.5">
-                                      <div className="mb-2 px-3 font-mono text-[10px] tracking-[0.28em] text-muted-foreground uppercase">
-                                        分类
-                                      </div>
-                                      <div className="flex flex-col gap-0.5">
-                                        {resolvedCategories.map((cat) => {
-                                          const selected = hoveredCategory === cat.category
-                                          return (
-                                            <Link
-                                              key={cat.category}
-                                              href={buildBlogListUrl({ category: cat.category })}
-                                              onMouseEnter={() => setHoveredCategory(cat.category)}
-                                              onFocus={() => setHoveredCategory(cat.category)}
-                                              onClick={() => setBlogMenuOpen(false)}
-                                              className={`group/row relative flex h-8 items-center justify-between px-3 text-[13px] transition-colors ${
-                                                selected
-                                                  ? 'text-foreground font-medium'
-                                                  : 'text-muted-foreground hover:text-foreground'
-                                              }`}
-                                            >
-                                              {selected && (
-                                                <span
-                                                  aria-hidden="true"
-                                                  className="pointer-events-none absolute left-0.5 top-1/2 h-3.5 w-[2px] -translate-y-1/2 rounded-xs bg-primary"
-                                                />
-                                              )}
-                                              <span className="truncate">{cat.label}</span>
-                                              <span
-                                                className={`font-mono text-xs tabular-nums transition-colors ${
-                                                  selected ? 'text-primary' : 'text-muted-foreground'
-                                                }`}
-                                              >
-                                                {cat.count}
-                                              </span>
-                                            </Link>
-                                          )
-                                        })}
-                                      </div>
-                                    </div>
-
-                                    {/* 右侧当前分类近期文章 */}
-                                    <div className="min-w-0 pl-4">
-                                      <div className="mb-2 px-2 font-mono text-[10px] tracking-[0.16em] text-muted-foreground">
-                                        {BLOG_CATEGORY_LABELS[hoveredCategory]} · 最新
-                                      </div>
-                                      <div className="flex flex-col gap-0.5">
-                                        {categoryPosts.length > 0 ? (
-                                          categoryPosts.map((post) => (
-                                            <Link
-                                              key={post.slug}
-                                              href={`/blog/${post.slug}`}
-                                              onClick={() => setBlogMenuOpen(false)}
-                                              className="ink-glide flex h-8 items-center gap-2.5 px-2 text-[13px] text-foreground/85 hover:translate-x-1 hover:text-primary"
-                                            >
-                                              <span className="shrink-0 font-mono text-[11px] tabular-nums text-muted-foreground">
-                                                {formatShortDate(post.date)}
-                                              </span>
-                                              <span className="truncate">{post.title}</span>
-                                            </Link>
-                                          ))
-                                        ) : (
-                                          <div className="px-2 py-4 text-xs text-muted-foreground">暂无该分类文章</div>
-                                        )}
-                                      </div>
-                                    </div>
-                                  </div>
-
-                                  <div className="mt-3 flex items-center justify-between border-t border-hair pt-2.5 px-1 text-xs text-muted-foreground">
-                                    <Link
-                                      href="/blog"
-                                      onClick={() => setBlogMenuOpen(false)}
-                                      className="group/ink inline-flex items-center gap-1 transition-colors hover:text-primary"
-                                    >
-                                      <span className="ink-line">查看全部文章</span>
-                                      <span aria-hidden="true" className="ink-glide group-hover/ink:translate-x-1">
-                                        →
-                                      </span>
-                                    </Link>
-                                    <span className="font-mono text-[11px] tabular-nums">{posts.length} 篇文章</span>
-                                  </div>
-                                </div>
-                              </div>
+                              <HeaderBlogCard
+                                posts={posts}
+                                categories={resolvedCategories}
+                                hoveredCategory={hoveredCategory}
+                                onHoverCategory={setHoveredCategory}
+                                onClose={handleCloseBlogMenu}
+                                surfaceRef={blogMotion.surfaceRef}
+                                contentRef={blogMotion.contentRef}
+                              />
                             </div>
                           )}
                         </li>
