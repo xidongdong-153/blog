@@ -1,8 +1,9 @@
 'use client'
 
+import type { DraftImagePlacement, DraftImages } from './ai-image-tool-message'
 import type { DraftSaveState } from './ai-tool-message'
 import type { AiAgentConfigInput, AiAgentDto, AiAgentMessage, AiToolDto, AiToolId } from '@/lib/ai-agent'
-import type { AiImageConfigDto } from '@/lib/ai-images'
+import type { AiImageAsset, AiImageConfigDto } from '@/lib/ai-images'
 import type { GeneratedPostDraft } from '@/lib/post-draft'
 import type { ManagedPost } from '@/lib/posts'
 import type { AiSummaryConfigDto } from '@/server/modules/ai/ai.types'
@@ -13,6 +14,7 @@ import { Cpu, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useMemo, useRef, useState } from 'react'
 import { aiAgentConfigInputSchema, MAX_AI_MESSAGE_LENGTH, MAX_AI_MESSAGES, MAX_AI_REQUEST_BYTES } from '@/lib/ai-agent'
+import { imageMarkdown, publicImageUrl } from '@/lib/ai-images'
 import { ApiRequestError } from '@/lib/api-error'
 import { generatedPostDraftSchema } from '@/lib/post-draft'
 import { createEmptyPost, postInputSchema } from '@/lib/posts'
@@ -38,6 +40,7 @@ import { AiSummarySettingsForm } from './ai-summary-settings-form'
 import { useModelSettings } from './use-model-settings'
 
 function buildTaskMessage(task: AiToolId | null, text: string): string {
+  if (task === 'generate-image') return `请使用 generate-image 工具，按以下要求生成图片：\n\n${text}`
   if (task === 'post-draft') {
     return `请调用文章初稿 Tool，根据以下概述生成文章初稿：\n\n${text}`
   }
@@ -96,6 +99,7 @@ export function AiWorkspace({
   const configTriggerRef = useRef<HTMLButtonElement | null>(null)
   const [clearing, setClearing] = useState(false)
   const [saves, setSaves] = useState<Record<string, DraftSaveState>>({})
+  const [draftImages, setDraftImages] = useState<Record<string, DraftImages>>({})
   const saveLocks = useRef(new Set<string>())
   const savedPosts = useRef(new Map<string, string>())
   const unknownSaves = useRef(new Set<string>())
@@ -198,6 +202,7 @@ export function AiWorkspace({
     setInput('')
     setSelectedTask(null)
     setSaves({})
+    setDraftImages({})
     savedPosts.current.clear()
     unknownSaves.current.clear()
     setNotice('')
@@ -261,6 +266,23 @@ export function AiWorkspace({
     setAgentMessage('已填入默认提示词，点击「保存配置」后生效。')
   }
 
+  function toggleDraftImage(key: string, image: AiImageAsset, placement: DraftImagePlacement) {
+    if (saveLocks.current.has(key) || savedPosts.current.has(key) || unknownSaves.current.has(key)) return
+    setDraftImages((previous) => {
+      const current = previous[key] ?? { illustrations: [] }
+      if (placement === 'cover') {
+        return {
+          ...previous,
+          [key]: { ...current, cover: current.cover?.assetId === image.assetId ? undefined : image },
+        }
+      }
+      const illustrations = current.illustrations.some((item) => item.assetId === image.assetId)
+        ? current.illustrations.filter((item) => item.assetId !== image.assetId)
+        : [...current.illustrations, image]
+      return { ...previous, [key]: { ...current, illustrations } }
+    })
+  }
+
   async function saveDraft(key: string, candidate: GeneratedPostDraft, slug: string) {
     const existingId = savedPosts.current.get(key)
     if (existingId) {
@@ -275,9 +297,17 @@ export function AiWorkspace({
     }
     const empty = createEmptyPost()
     const { slug: generatedSlug, ...fields } = parsed.data
+    const images = draftImages[key]
+    const illustrations = images?.illustrations ?? []
     const inputResult = postInputSchema.safeParse({
       slug: slug.trim() || generatedSlug,
-      document: { ...empty.document, ...fields, aiGenerated: true },
+      document: {
+        ...empty.document,
+        ...fields,
+        aiGenerated: true,
+        content: [fields.content, ...illustrations.map((image) => imageMarkdown(image))].join('\n\n'),
+        heroImage: images?.cover ? publicImageUrl(images.cover.assetId) : '',
+      },
     })
     if (!inputResult.success) {
       setSaves((current) => ({
@@ -421,6 +451,9 @@ export function AiWorkspace({
               onSend={() => void send()}
               onStop={() => void stop()}
               onOpenModels={() => selectTab('models')}
+              onOpenImages={() => selectTab('images')}
+              draftImages={draftImages}
+              onToggleImage={toggleDraftImage}
               modelReady={modelReady}
               configurationBusy={configurationBusy || clearing}
               notice={notice}
@@ -488,7 +521,7 @@ export function AiWorkspace({
           <AlertDialogHeader>
             <AlertDialogTitle>开始新对话？</AlertDialogTitle>
             <AlertDialogDescription>
-              当前对话记录与未保存的初稿预览将被清空；已经保存到文章库的草稿不受影响。
+              将清空当前对话和未保存的初稿预览。已生成的图片仍可在文章编辑器的图片库中找到。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -15,6 +15,7 @@ import {
   Code,
   FileCode,
   Heading2,
+  ImageIcon,
   Italic,
   Keyboard,
   Link2,
@@ -28,7 +29,9 @@ import {
   Undo2,
 } from 'lucide-react'
 import { useEffect, useMemo } from 'react'
+import { imageMarkdown } from '@/lib/ai-images'
 import { MAX_POST_BYTES } from '@/lib/posts'
+import { AiImagePicker } from '../ai/ai-image-picker'
 import { Button } from '../ui/button'
 import {
   DropdownMenu,
@@ -336,6 +339,30 @@ export function MarkdownEditor({
         ))}
 
         <Toolbar.Separator className="mx-1 h-4 w-px bg-hair" />
+
+        <AiImagePicker
+          label="从图片库插入正文"
+          disabled={disabled || !editor}
+          onPick={(image) => {
+            if (!editor?.isEditable) return
+            editor.commands.setTextSelection(editor.state.selection.to)
+            insertSnippet(editor, `\n\n${imageMarkdown(image)}\n\n`, '', true)
+          }}
+          focusAfterPick={() => editor?.commands.focus()}
+        >
+          <Toolbar.Button asChild>
+            <Button
+              variant="ghost"
+              size="sm"
+              disabled={disabled || !editor}
+              aria-label="从图片库插入正文"
+              className="gap-1 px-2 text-muted-foreground hover:text-foreground"
+            >
+              <ImageIcon aria-hidden="true" />
+              插图
+            </Button>
+          </Toolbar.Button>
+        </AiImagePicker>
 
         {BLOCK_ITEMS.map(({ label, icon: Icon, before, after, block }) => (
           <Tooltip key={label}>

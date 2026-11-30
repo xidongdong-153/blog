@@ -8,6 +8,7 @@ import { BLOG_CATEGORY_LABELS } from '@/lib/blog-meta'
 import { isMediaUrl } from '@/lib/posts'
 import { sanitizeCssColor } from '@/lib/utils'
 import { PaperSurface } from '../../site/paper-surface'
+import { AiImagePicker } from '../ai/ai-image-picker'
 import { Button } from '../ui/button'
 import { DatePicker } from '../ui/date-picker'
 import { Input } from '../ui/input'
@@ -175,9 +176,20 @@ export function PostPropertiesPanel({
         {/* 3. 视觉与封面 */}
         <div className="flex flex-col gap-3.5 border-t border-hair pt-4">
           <div className="flex min-w-0 flex-col gap-1.5">
-            <label htmlFor="post-cover" className="text-xs font-medium text-foreground">
-              封面 URL
-            </label>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label htmlFor="post-cover" className="text-xs font-medium text-foreground">
+                封面 URL
+              </label>
+              <AiImagePicker
+                label="从图片库选择封面"
+                disabled={busy}
+                onPick={(_image, url) => onDocumentChange('heroImage', url)}
+              >
+                <Button size="sm" variant="link" disabled={busy}>
+                  从图片库选择
+                </Button>
+              </AiImagePicker>
+            </div>
             <Input
               id="post-cover"
               value={doc.heroImage}

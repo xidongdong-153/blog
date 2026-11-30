@@ -26,6 +26,72 @@ export const aiImageGenerationInputSchema = z
   })
   .strict()
 
+export const aiImageToolInputSchema = z
+  .object({
+    prompt: aiImageGenerationInputSchema.shape.prompt.describe('自由描述画面、风格、构图、文字与其他要求'),
+    purpose: z.string().trim().max(160).nullish().describe('可选的用途，例如文章封面、某一节的插图或独立作品'),
+    alt: z.string().trim().max(240).nullish().describe('图片的简短文字描述，用于插图替代文本和图片选择器'),
+    size: z
+      .templateLiteral([z.int(), 'x', z.int()])
+      .refine((size) => /^[1-9]\d{0,4}x[1-9]\d{0,4}$/.test(size))
+      .nullish()
+      .describe('可选的宽x高像素，如 1536x1024。尺寸由图片模型支持，省略使用模型默认值'),
+    background: z.enum(['auto', 'opaque', 'transparent']).nullish().describe('可选背景，按用户需要设置'),
+    quality: z
+      .enum(['auto', 'low', 'medium', 'high', 'standard', 'hd', 'xhigh', 'max'])
+      .nullish()
+      .describe('可选质量，须由所用图片模型支持'),
+  })
+  .strict()
+
+export type AiImageToolInput = z.infer<typeof aiImageToolInputSchema>
+export const aiImageAssetIdSchema = z.uuidv4()
+export const aiImageMediaTypeSchema = z.enum(['image/png', 'image/jpeg', 'image/webp'])
+export type AiImageMediaType = z.infer<typeof aiImageMediaTypeSchema>
+
+export function imagePreviewUrl(assetId: string) {
+  return `/api/ai/images/assets/${assetId}/preview`
+}
+
+export const AI_IMAGE_PUBLIC_PATH = '/api/media/ai/'
+
+export function publicImageUrl(assetId: string) {
+  return `${AI_IMAGE_PUBLIC_PATH}${assetId}`
+}
+
+export function referencedImageAssetId(url: string, origin: string): string | undefined {
+  if (!url.includes(AI_IMAGE_PUBLIC_PATH)) return
+  const parsed = URL.parse(url, origin)
+  if (!parsed || parsed.origin !== origin || !parsed.pathname.startsWith(AI_IMAGE_PUBLIC_PATH)) return
+  const id = aiImageAssetIdSchema.safeParse(parsed.pathname.slice(AI_IMAGE_PUBLIC_PATH.length))
+  return id.success ? id.data.toLowerCase() : undefined
+}
+
+export const aiImageAssetSchema = z
+  .object({
+    assetId: aiImageAssetIdSchema,
+    previewUrl: z.string(),
+    mediaType: aiImageMediaTypeSchema,
+    alt: z.string().min(1).max(240),
+  })
+  .strict()
+  .refine((asset) => asset.previewUrl === imagePreviewUrl(asset.assetId))
+
+export type AiImageAsset = z.infer<typeof aiImageAssetSchema>
+
+export interface AiImageAssetPage {
+  items: AiImageAsset[]
+  nextCursor: number | null
+}
+
+/** 对替代文本里的 Markdown 和 MDX 标点逐字转义，避免图注变成正文语法。 */
+export function imageMarkdown(image: AiImageAsset, url = publicImageUrl(image.assetId)): string {
+  const alt = image.alt
+    .replace(/\s+/g, ' ')
+    .replace(/[\p{P}\p{S}]/gu, (char) => (char.charCodeAt(0) < 128 ? `\\${char}` : char))
+  return `![${alt}](${url})`
+}
+
 export interface AiImageConfigDto {
   baseUrl: string
   modelId: string

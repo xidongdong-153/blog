@@ -1,12 +1,14 @@
 'use client'
 
 import type { UseChatHelpers } from '@ai-sdk/react'
+import type { DraftImagePlacement, DraftImages } from './ai-image-tool-message'
 import type { DraftSaveState } from './ai-tool-message'
 import type { AiAgentDto, AiAgentMessage, AiToolDto, AiToolId } from '@/lib/ai-agent'
+import type { AiImageAsset } from '@/lib/ai-images'
 import type { GeneratedPostDraft } from '@/lib/post-draft'
 import * as Form from '@radix-ui/react-form'
 import { Avatar, Box, Callout, Flex, Grid, ScrollArea, Text } from '@radix-ui/themes'
-import { ArrowDown, ArrowRight, ArrowUp, Check, Copy, FileText, Sparkles, Square, X } from 'lucide-react'
+import { ArrowDown, ArrowRight, ArrowUp, Check, Copy, FileText, ImageIcon, Sparkles, Square, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 import { isAiModelError, MAX_AI_MESSAGE_LENGTH, MAX_AI_MESSAGES } from '@/lib/ai-agent'
 import { cn } from '@/lib/utils'
@@ -14,27 +16,38 @@ import { Button } from '../ui/button'
 import { ShinyText } from '../ui/shiny-text'
 import { Textarea } from '../ui/textarea'
 import { getAiChatError } from './ai-chat-errors'
+import { AiImageToolMessage } from './ai-image-tool-message'
 import { AiToolMessage } from './ai-tool-message'
 
-const TASK_COPY: Record<AiToolId, { label: string; description: string; placeholder: string }> = {
-  'post-draft': {
-    label: '生成文章初稿',
-    description: '输入选题、核心观点或大纲，生成带标题、分类和正文的完整初稿',
-    placeholder: '描述文章选题、核心观点或大纲要点…',
-  },
-  'article-summary': {
-    label: '提炼文章摘要',
-    description: '粘贴文章正文，生成 120–180 字纯文本导读（仅试写，不改动公开缓存）',
-    placeholder: '粘贴需要提炼摘要的文章正文…',
-  },
-}
+const TASK_COPY: Record<AiToolId, { icon: typeof FileText; label: string; description: string; placeholder: string }> =
+  {
+    'generate-image': {
+      icon: ImageIcon,
+      label: '生成图片',
+      description: '为文章配封面或插图，也可以单独创作一张图片',
+      placeholder: '描述画面、风格或要配图的段落…',
+    },
+    'post-draft': {
+      icon: FileText,
+      label: '生成文章初稿',
+      description: '输入选题、核心观点或大纲，生成带标题、分类和正文的完整初稿',
+      placeholder: '描述文章选题、核心观点或大纲要点…',
+    },
+    'article-summary': {
+      icon: Sparkles,
+      label: '提炼文章摘要',
+      description: '粘贴文章正文，生成 120–180 字纯文本导读（仅试写，不改动公开缓存）',
+      placeholder: '粘贴需要提炼摘要的文章正文…',
+    },
+  }
 
 function hasVisibleAssistantPart(parts: AiAgentMessage['parts']): boolean {
   return parts.some(
     (part) =>
       (part.type === 'text' && part.text.trim().length > 0) ||
       part.type === 'tool-article-summary' ||
-      part.type === 'tool-post-draft',
+      part.type === 'tool-post-draft' ||
+      part.type === 'tool-generate-image',
   )
 }
 
@@ -106,6 +119,9 @@ export function AiConversation({
   onSend,
   onStop,
   onOpenModels,
+  onOpenImages,
+  draftImages,
+  onToggleImage,
   modelReady,
   configurationBusy,
   notice,
@@ -123,6 +139,9 @@ export function AiConversation({
   onSend: () => void
   onStop: () => void
   onOpenModels: () => void
+  onOpenImages: () => void
+  draftImages: Record<string, DraftImages>
+  onToggleImage: (key: string, image: AiImageAsset, placement: DraftImagePlacement) => void
   modelReady: boolean
   configurationBusy: boolean
   notice: string
@@ -167,6 +186,24 @@ export function AiConversation({
     }
   }
 
+  const draftTargets = chat.messages.flatMap((message) =>
+    message.parts.flatMap((part) => {
+      if (
+        part.type !== 'tool-post-draft' ||
+        part.state !== 'output-available' ||
+        part.preliminary ||
+        !part.output?.draft?.title
+      ) {
+        return []
+      }
+      const key = `${message.id}:${part.toolCallId}`
+      const status = saves[key]?.status
+      return status === 'saving' || status === 'saved' || status === 'unknown'
+        ? []
+        : [{ key, title: part.output.draft.title }]
+    }),
+  )
+  const SelectedTaskIcon = selectedTask ? TASK_COPY[selectedTask].icon : null
   const activePlaceholder = selectedTask
     ? TASK_COPY[selectedTask].placeholder
     : '输入写作想法、粘贴正文，或选择下方快捷任务…'
@@ -222,6 +259,7 @@ export function AiConversation({
                   <Grid columns={{ initial: '1', sm: '2' }} gap="3" className="w-full max-w-xl">
                     {enabledTools.map((tool) => {
                       const copy = TASK_COPY[tool.id]
+                      const Icon = copy.icon
                       const selected = selectedTask === tool.id
                       return (
                         <button
@@ -237,11 +275,7 @@ export function AiConversation({
                           )}
                         >
                           <Flex align="center" gap="2">
-                            {tool.id === 'post-draft' ? (
-                              <FileText aria-hidden="true" className="size-4 shrink-0 text-primary" />
-                            ) : (
-                              <Sparkles aria-hidden="true" className="size-4 shrink-0 text-primary" />
-                            )}
+                            <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />
                             <Text size="2" weight="medium">
                               {copy.label}
                             </Text>
@@ -352,6 +386,20 @@ export function AiConversation({
                           </Flex>
                         )
                       }
+                      if (part.type === 'tool-generate-image') {
+                        return (
+                          <Box key={part.toolCallId} className="w-full min-w-0">
+                            <AiImageToolMessage
+                              part={part}
+                              active={chat.status === 'streaming' && isLast}
+                              draftTargets={draftTargets}
+                              draftImages={draftImages}
+                              onToggle={onToggleImage}
+                              onOpenImages={onOpenImages}
+                            />
+                          </Box>
+                        )
+                      }
                       if (part.type === 'tool-article-summary' || part.type === 'tool-post-draft') {
                         const key = `${message.id}:${part.toolCallId}`
                         return (
@@ -360,6 +408,7 @@ export function AiConversation({
                               part={part}
                               tools={tools}
                               active={chat.status === 'streaming' && isLast}
+                              images={draftImages[key]}
                               saveState={saves[key]}
                               onSlugChange={(slug) => onSlugChange(key, slug)}
                               onSave={(draft, slug) => onSave(key, draft, slug)}
@@ -451,11 +500,7 @@ export function AiConversation({
               {selectedTask && (
                 <Flex align="center" gap="2" wrap="wrap">
                   <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
-                    {selectedTask === 'post-draft' ? (
-                      <FileText aria-hidden="true" className="size-3.5" />
-                    ) : (
-                      <Sparkles aria-hidden="true" className="size-3.5" />
-                    )}
+                    {SelectedTaskIcon && <SelectedTaskIcon aria-hidden="true" className="size-3.5" />}
                     当前任务：{TASK_COPY[selectedTask].label}
                     <button
                       type="button"
@@ -508,6 +553,7 @@ export function AiConversation({
                 <Flex align="center" gap="2" wrap="wrap" className="min-w-0">
                   {enabledTools.map((tool) => {
                     const active = selectedTask === tool.id
+                    const Icon = TASK_COPY[tool.id].icon
                     return (
                       <Button
                         key={tool.id}
@@ -518,11 +564,7 @@ export function AiConversation({
                         onClick={() => handleSelectTask(tool.id)}
                         className="h-8 gap-1.5 px-2.5 text-xs"
                       >
-                        {tool.id === 'post-draft' ? (
-                          <FileText aria-hidden="true" className="size-3.5" />
-                        ) : (
-                          <Sparkles aria-hidden="true" className="size-3.5" />
-                        )}
+                        <Icon aria-hidden="true" className="size-3.5" />
                         {TASK_COPY[tool.id].label}
                       </Button>
                     )

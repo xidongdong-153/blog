@@ -4,11 +4,13 @@ import type { AppDatabase } from '@/server/infra/db/client'
 import type { PostRecord } from '@/server/infra/db/schema/posts'
 import { randomUUID } from 'node:crypto'
 import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
+import { referencedImageAssetId } from '@/lib/ai-images'
 import { postInputSchema } from '@/lib/posts'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { articleSummaries } from '@/server/infra/db/schema/ai'
+import { aiImageAssets, articleSummaries } from '@/server/infra/db/schema/ai'
 import { comments } from '@/server/infra/db/schema/comments'
 import { posts } from '@/server/infra/db/schema/posts'
+import { siteConfig } from '@/site.config'
 
 export type PostWriteTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
 type PostDatabase = Pick<AppDatabase, 'select' | 'insert' | 'update' | 'delete'>
@@ -27,6 +29,7 @@ export type PostServiceErrorCode =
   | 'POST_SLUG_LOCKED'
   | 'POST_PUBLISH_MISSING_FIELDS'
   | 'POST_INVALID_MDX'
+  | 'POST_IMAGE_NOT_FOUND'
   | 'POST_WRITE_BUSY'
 
 export class PostServiceError extends Error {
@@ -349,6 +352,7 @@ interface PreparedPostPublication {
   id: string
   revision: number
   document: PostDocument
+  imageIds: string[]
 }
 
 export async function preparePostPublication(
@@ -362,19 +366,26 @@ export async function preparePostPublication(
   if (!document.title.trim() || !document.content.trim()) {
     throw new PostServiceError(400, '发布前请填写标题和正文', 'POST_PUBLISH_MISSING_FIELDS')
   }
+  const imageIds = new Set<string>()
+  const origin = new URL(process.env.BETTER_AUTH_URL || siteConfig.url).origin
+  function collectImage(url: string) {
+    const assetId = referencedImageAssetId(url, origin)
+    if (assetId) imageIds.add(assetId)
+  }
+  collectImage(document.heroImage)
   try {
     const { validatePostCompilation } = await import('./posts-compile')
-    await validatePostCompilation(document.content)
+    await validatePostCompilation(document.content, collectImage)
   } catch (error) {
     const reason = error instanceof Error ? error.message : 'MDX 校验失败'
     throw new PostServiceError(400, `正文无法发布：${reason}`, 'POST_INVALID_MDX')
   }
-  return { id, revision, document }
+  return { id, revision, document, imageIds: [...imageIds] }
 }
 
 export async function commitPostPublication(
-  { id, revision, document }: PreparedPostPublication,
-  database: PostDatabase = defaultDb,
+  { id, revision, document, imageIds }: PreparedPostPublication,
+  database: PostWriteTransaction,
 ): Promise<ManagedPost> {
   const [row] = await database
     .update(posts)
@@ -388,6 +399,16 @@ export async function commitPostPublication(
     .where(and(eq(posts.id, id), eq(posts.revision, revision)))
     .returning()
   if (!row) return reportPostConflict(id, database, '校验期间文章发生变化，请重新预览后发布')
+  for (let start = 0; start < imageIds.length; start += 250) {
+    const ids = imageIds.slice(start, start + 250)
+    const shared = await database
+      .update(aiImageAssets)
+      .set({ shared: true })
+      .where(inArray(aiImageAssets.assetId, ids))
+      .returning({ id: aiImageAssets.assetId })
+    if (shared.length !== ids.length)
+      throw new PostServiceError(400, '文章引用的生成图片已不存在，请重新选择图片', 'POST_IMAGE_NOT_FOUND')
+  }
   return toManagedPost(row)
 }
 
@@ -397,7 +418,8 @@ export async function publishPost(
   database: AppDatabase = defaultDb,
 ): Promise<ManagedPost> {
   try {
-    return await commitPostPublication(await preparePostPublication(id, revision, database), database)
+    const prepared = await preparePostPublication(id, revision, database)
+    return await database.transaction((tx) => commitPostPublication(prepared, tx))
   } catch (error) {
     return mapWriteError(error)
   }

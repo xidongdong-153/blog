@@ -34,6 +34,7 @@ paths:
 | `/api/auth`        | auth/auth.route.ts                             | /auth          |
 | `/api/ai`          | ai/summary-config.route.ts、ai/agents.route.ts | 两者均挂在 /ai |
 | `/api/ai/images`   | ai/images.route.ts                             | /ai/images     |
+| `/api/media/ai`    | ai/images.route.ts 的 publicAiImagesRoute      | /media/ai      |
 
 表中模块路径相对于 `src/server/modules/`。新增端点放对应域，route 解析并校验请求，Service 承担业务逻辑。新增独立域在 app.ts 链式挂载；URL 小写，多词用 kebab-case。
 

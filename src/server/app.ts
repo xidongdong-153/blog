@@ -1,6 +1,6 @@
 import { Hono } from 'hono'
 import { agentsRoute } from './modules/ai/agents.route'
-import { imagesRoute } from './modules/ai/images.route'
+import { imagesRoute, publicAiImagesRoute } from './modules/ai/images.route'
 import { summaryConfigRoute } from './modules/ai/summary-config.route'
 import { authConfigRoute } from './modules/auth/auth-config.route'
 import { authRoute } from './modules/auth/auth.route'
@@ -26,6 +26,7 @@ export function createApp() {
     .route('/auth', authRoute)
     .route('/ai', summaryConfigRoute)
     .route('/ai/images', imagesRoute)
+    .route('/media/ai', publicAiImagesRoute)
     .route('/ai', agentsRoute)
 }
 

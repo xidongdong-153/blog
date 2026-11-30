@@ -35,7 +35,24 @@ Base URL 必须经过 validateAiBaseUrlAsync 校验：不含账号密码、查�
 | `PUT /api/ai/images/config`    | 接收 `{ baseUrl, modelId, apiKey?, revision }` 并返回保存后的脱敏配置。首次保存用 `revision: 0` 并提供 API Key。                        |
 | `POST /api/ai/images/generate` | 接收 `{ prompt, revision }`。提示词去掉首尾空白后最多 4000 字符。成功时返回 PNG、JPEG 或 WebP 图片字节，失败时返回 `ApiResponse` 错误。 |
 
-模型适配调用自定义 Base URL 下的 `POST /images/generations`，上游需要返回 `data[].b64_json`。请求沿用站长鉴权、来源检查、生产地址校验和重定向限制。上游请求超时为 120 秒，响应上限为 16 MiB，SDK 自动重试关闭。图片临时保留在浏览器，下载后由站长管理。[图片模型适配](../src/server/infra/ai/image-model.ts)
+模型适配调用自定义 Base URL 下的 `POST /images/generations`，上游需要返回 `data[].b64_json`。请求沿用站长鉴权、来源检查、生产地址校验和重定向限制。上游请求超时为 120 秒，响应上限为 16 MiB，SDK 自动重试关闭。配置页试生成的图片临时保留在浏览器。写作助手调用同一适配器，成功后将图片存入图片库。[图片模型适配](../src/server/infra/ai/image-model.ts)
+
+### 在写作助手中使用图片
+
+站长在 `/admin/ai` 打开「助手配置 → 可用能力 → 生成图片」。内置配置默认启用此工具，曾保存自定义配置的站长可自行开启。对话可直接要求独立创作，也可组合要求，例如「写一篇 SQLite 备份文章，画一张深色封面，并给恢复步骤配一张插图」。模型在有需要时才读取图片配置，生图配置缺失时卡片提供设置入口。
+
+`generate-image` 每次生成一张。输入只要求 `prompt`，`purpose` 可自由描述用途，`alt` 是插图替代文本。可按图像模型支持的能力指定 `size`（例如 `1536x1024`）、`quality`、`background`。成功返回 `{ assetId, previewUrl, mediaType, alt }`。图片字节保存在服务端，只将引用放入对话。相同一轮中的生图调用复用首次调用读取的配置。失败后由用户发起新一轮重试。
+
+图片卡片支持查看原图、下载、复制公开地址或公开 Markdown。有未保存的初稿时，可以按篇选一张封面或添加多张正文插图，再点「保存为草稿并编辑」。封面按文章页的 16∶9 裁切预览，正文插图按选取顺序追加到文末。新文章和已有文章也可在编辑器工具栏「插图」从图片库插入光标位置，在「文章属性 → 封面 URL」选择封面。清空对话后，图片仍在图片库。
+
+| 接口                                         | 用途与可见性                                                                                  |
+| -------------------------------------------- | --------------------------------------------------------------------------------------------- |
+| `GET /api/ai/images/assets?before=<游标>`    | 站长图片库，每页最多 18 张，按生成顺序从新到旧。首页省略游标，下一页使用响应的 `nextCursor`。 |
+| `GET /api/ai/images/assets/:assetId/preview` | 站长预览和下载原图。                                                                          |
+| `PUT /api/ai/images/assets/:assetId/share`   | 站长主动开放一张图片，重复调用返回同一 `url`。                                                |
+| `GET /api/media/ai/:assetId`                 | 稳定资源地址。私有时仅站长可读，其他人得到 404。首次分享或发布包含它的文章后可公开读取。      |
+
+草稿封面存稳定地址，正文插图使用标准 Markdown 引用同一地址。发布时从封面和编译后的正文图片收集资源 ID，在同一数据库事务里更新公开快照和图片访问状态。单独下载图片保持私有。已经开放的图片可供多篇文章或外部链接复用，撤回文章后原图地址仍有效。容器路径和备份范围见[部署与排查](deployment.md#生成图片的持久化)。
 
 ## 公开摘要缓存
 
@@ -83,13 +100,13 @@ pnpm summary:sync
 
 ## 对话与 Tool 执行
 
-- `writer` 当前支持 `article-summary`、`post-draft`，允许列表由服务端读取。目录和执行使用同一注册信息。
+- `writer` 支持 `article-summary`、`post-draft` 和 `generate-image`，允许列表由服务端读取。目录和执行使用同一注册信息。
 - `article-summary` 输入 `{ content }`，输出 `{ summary }`。调用纯 `generateSummaryText`，不写 `site_article_summaries`。原 `generateSummaryForPost` 仍负责公开缓存写入。
 - `post-draft` 输入 `{ overview }`，输出 `{ draft }`。复用 `generatePostDraft` 与内部 `submit_post_draft` 结构/MDX 校验，不自动保存或发布。
 - 使用 AI SDK 7 `ToolLoopAgent`、`createAgentUIStreamResponse` 与客户端 `useChat`。不要另造 SSE 协议或解析器。
 - 每轮固定模型和 Agent 配置快照；metadata 包含 `runId`、`modelId`、`modelRevision`、`agentRevision`。
 - 请求最多 512 KiB、40 条历史消息、单条文字最多 32000 字符；提示词最多 12000 字符。初稿概述继续限制 4000 字符。
-- 每轮最多 4 步、2 次业务 Tool 调用，串行执行，总期限 180 秒。取消信号传入模型、摘要和初稿。受限 fetch 的网络期限与任务期限协调。
+- 工具串行执行。启用生图时每轮最多 5 步、4 次工具调用，总期限 600 秒，可组合初稿和多幅配图。摘要和初稿合计仍最多调用 2 次。未启用生图时每轮最多 4 步、2 次工具调用，总期限 180 秒。取消信号传入模型请求和图片写入。
 - 上游 Base URL、重定向、凭据和响应大小限制沿用 `src/server/infra/ai/`。不输出 Key、正文或原始上游响应。
 - 普通 HTTP 失败保持 `ApiResponse.error` 并增加可选 `code`；流内错误为安全的 `{ code, message }` JSON 文本。前端按 code 提供恢复入口，不匹配错误文案。
 

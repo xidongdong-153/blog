@@ -219,6 +219,17 @@ function isMdxImgNode(node: unknown): node is MdxJsxElementNode {
   return (candidate.type === 'mdxJsxFlowElement' || candidate.type === 'mdxJsxTextElement') && candidate.name === 'img'
 }
 
+export const collectPostImageSources: Plugin<[(url: string) => void], HastRootNode> = (collect) => (tree) => {
+  visit(tree, (node) => {
+    const src = isHastElement(node, 'img')
+      ? node.properties?.src
+      : isMdxImgNode(node)
+        ? node.attributes.find((attr) => attr.name === 'src')?.value
+        : undefined
+    if (typeof src === 'string') collect(src)
+  })
+}
+
 function extractHastImgCaption(img: HastElementNode): string | null {
   const props: HastProperties = img.properties ?? {}
   const raw = typeof props.caption === 'string' ? props.caption : typeof props.title === 'string' ? props.title : ''

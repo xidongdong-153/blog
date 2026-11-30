@@ -50,6 +50,12 @@ Deployment branches and tags 明确限定 main，不配置 Required reviewers �
 
 Actions 密钥与服务器拉 GitHub 的密钥分开，公钥放 deploy 的 authorized_keys。SSH 使用 BatchMode、15 秒连接超时、StrictHostKeyChecking、IdentitiesOnly 和已核对 known_hosts，不临时 ssh-keyscan。临时目录 700，私钥和 known_hosts 600，不打印值。
 
+### 生成图片的持久化
+
+Docker 镜像默认使用 `AI_IMAGE_STORAGE_DIR=/app/data/ai-images`。[Compose](../compose.yaml) 将命名卷 `blog-data` 挂载到 `/app/data`。应用以 `node` 用户创建子目录，按资源 UUID 的前两位分目录保存原始图片，例如 `/app/data/ai-images/ab/ab123456-789a-4bcd-8abc-0123456789ab.png`。文件名和格式由服务端确定。重建或回滚容器时，使用原 Compose 项目和同一数据卷即可继续读取。`docker compose down -v` 会连同卷中的图片一起删除。
+
+本地 `pnpm dev` 默认写到仓库根的 `data/ai-images/`。自定义 `AI_IMAGE_STORAGE_DIR` 时，该目录需要对应用进程可写；在 Docker 中应位于持久卷内。SQLite 或 Turso 的 `site_ai_image_assets` 表保存图片 ID、格式、替代文本和公开状态。迁机或恢复时应同时备份站点数据库与图片目录，使用 Turso 时图片文件仍在容器挂载卷内。文章导出包仅携带图片引用。[图片访问与使用](ai.md#在写作助手中使用图片)
+
 ## 服务器发布顺序
 
 工作目录约定为 /home/deploy/code/xdd/blog，服务 xdd-blog.service，默认监听 127.0.0.1:4400。Caddy 提供 https://blog.xdd.ink 并转发 WebSocket upgrade；当前服务器与 Caddy 状态需现场确认。

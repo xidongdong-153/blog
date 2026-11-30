@@ -1,6 +1,7 @@
 import type { AiAgentMessage } from '@/lib/ai-agent'
 import { z } from 'zod/v3'
 import { AI_TOOL_IDS, MAX_AI_MESSAGE_LENGTH, MAX_AI_MESSAGES } from '@/lib/ai-agent'
+import { aiImageAssetSchema, aiImageToolInputSchema } from '@/lib/ai-images'
 import { generatedPostDraftSchema, postDraftRequestSchema } from '@/lib/post-draft'
 import { AiAgentServiceError } from './agents.errors'
 import { summaryToolInputSchema } from './tools.registry'
@@ -15,7 +16,7 @@ const messagesSchema = z.array(messageSchema).min(1).max(MAX_AI_MESSAGES)
 const textSchema = z.string().max(MAX_AI_MESSAGE_LENGTH)
 const toolPartSchema = z.object({
   toolCallId: z.string().min(1).max(200),
-  state: z.enum(['input-streaming', 'input-available', 'output-available', 'output-error']),
+  state: z.enum(['input-streaming', 'input-available', 'output-available', 'output-error', 'output-denied']),
   input: z.unknown().optional(),
   output: z.unknown().optional(),
   errorText: z.string().max(2000).optional(),
@@ -53,11 +54,7 @@ export function parseAgentMessages(input: unknown): AiAgentMessage[] {
           parts.push({ type: 'text', text: '上轮 Tool 调用未完成。' })
           continue
         }
-        const toolInput =
-          id === 'article-summary'
-            ? summaryToolInputSchema.parse(toolPart.input)
-            : postDraftRequestSchema.parse(toolPart.input)
-        if (toolPart.state === 'output-error') {
+        if (toolPart.state === 'output-error' || toolPart.state === 'output-denied') {
           parts.push({ type: 'text', text: '上轮 Tool 调用失败，未产生可用结果。' })
           continue
         }
@@ -66,19 +63,27 @@ export function parseAgentMessages(input: unknown): AiAgentMessage[] {
             type: 'tool-article-summary',
             toolCallId: toolPart.toolCallId,
             state: 'output-available',
-            input: summaryToolInputSchema.parse(toolInput),
+            input: summaryToolInputSchema.parse(toolPart.input),
             output: z
               .object({ summary: z.string().min(1).max(260) })
               .strict()
               .parse(toolPart.output),
           })
-        } else {
+        } else if (id === 'post-draft') {
           parts.push({
             type: 'tool-post-draft',
             toolCallId: toolPart.toolCallId,
             state: 'output-available',
-            input: postDraftRequestSchema.parse(toolInput),
+            input: postDraftRequestSchema.parse(toolPart.input),
             output: z.object({ draft: generatedPostDraftSchema }).strict().parse(toolPart.output),
+          })
+        } else {
+          parts.push({
+            type: 'tool-generate-image',
+            toolCallId: toolPart.toolCallId,
+            state: 'output-available',
+            input: aiImageToolInputSchema.parse(toolPart.input),
+            output: aiImageAssetSchema.parse(toolPart.output),
           })
         }
       }

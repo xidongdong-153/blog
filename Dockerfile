@@ -23,7 +23,7 @@ RUN export CI=true NODE_ENV=production \
 
 FROM base AS runtime
 
-ENV NODE_ENV=production HOST=0.0.0.0 PORT=4400 DATABASE_URL=file:/app/data/blog.db
+ENV NODE_ENV=production HOST=0.0.0.0 PORT=4400 DATABASE_URL=file:/app/data/blog.db AI_IMAGE_STORAGE_DIR=/app/data/ai-images
 RUN install -d -o node -g node /app/data
 
 COPY --from=build /app/node_modules ./node_modules

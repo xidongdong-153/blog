@@ -1,4 +1,5 @@
 import type { AiImageConfigDto } from '@/lib/ai-images'
+import type { AppDatabase } from '@/server/infra/db/client'
 import { and, eq } from 'drizzle-orm'
 import { aiImageConfigInputSchema, aiImageGenerationInputSchema } from '@/lib/ai-images'
 import { decryptCredential, encryptCredential } from '@/server/infra/ai/credential-crypto'
@@ -25,8 +26,8 @@ function configConflict() {
   return new AiImageError('AI_IMAGE_REVISION_CONFLICT', '生图配置已更新，请刷新页面后继续', 409)
 }
 
-async function readConfig() {
-  const [record] = await db.select().from(aiImageConfig).where(eq(aiImageConfig.id, IMAGE_CONFIG_ID)).limit(1)
+async function readConfig(database: AppDatabase = db) {
+  const [record] = await database.select().from(aiImageConfig).where(eq(aiImageConfig.id, IMAGE_CONFIG_ID)).limit(1)
   return record
 }
 
@@ -96,15 +97,19 @@ export async function saveAiImageConfig(input: unknown): Promise<AiImageConfigDt
   return toDto(saved)
 }
 
+export async function getConfiguredImageModel(database: AppDatabase = db, revision?: number) {
+  const config = await readConfig(database)
+  if (!config) throw new AiImageError('AI_IMAGE_CONFIG_REQUIRED', '请先在「模型配置 → 图片生成」保存图片模型')
+  if (revision !== undefined && config.revision !== revision) throw configConflict()
+  return { baseUrl: config.baseUrl, modelId: config.modelId, apiKey: decryptCredential(readCredential(config)) }
+}
+
 /** 使用已保存的模型配置生成图片，在本次请求内返回图片字节。 */
 export async function generateImageWithSavedConfig(input: unknown, signal?: AbortSignal) {
   const parsed = aiImageGenerationInputSchema.safeParse(input)
   if (!parsed.success)
     throw new AiImageError('AI_IMAGE_INVALID_REQUEST', parsed.error.issues[0]?.message ?? '生图请求无效')
 
-  const config = await readConfig()
-  if (!config) throw new AiImageError('AI_IMAGE_CONFIG_REQUIRED', '请先保存生图配置')
-  if (config.revision !== parsed.data.revision) throw configConflict()
-  const apiKey = decryptCredential(readCredential(config))
-  return generateAiImage({ baseUrl: config.baseUrl, modelId: config.modelId, apiKey }, parsed.data.prompt, signal)
+  const config = await getConfiguredImageModel(db, parsed.data.revision)
+  return generateAiImage(config, parsed.data.prompt, signal)
 }

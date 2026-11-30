@@ -1,10 +1,12 @@
 'use client'
 
+import type { DraftImages } from './ai-image-tool-message'
 import type { AiAgentMessage, AiToolDto } from '@/lib/ai-agent'
 import type { GeneratedPostDraft } from '@/lib/post-draft'
 import * as Form from '@radix-ui/react-form'
 import { Badge, Box, Flex, Heading, Text } from '@radix-ui/themes'
 import { ArrowRight, Check, ChevronDown, FileText, Sparkles, Wrench } from 'lucide-react'
+import Image from 'next/image'
 import Link from 'next/link'
 import { BLOG_CATEGORY_LABELS, calculateReadingTime } from '@/lib/blog-meta'
 import { generatedPostDraftSchema } from '@/lib/post-draft'
@@ -29,6 +31,7 @@ export function AiToolMessage({
   part,
   tools,
   active,
+  images,
   saveState,
   onSlugChange,
   onSave,
@@ -36,6 +39,7 @@ export function AiToolMessage({
   part: ToolPart
   tools: AiToolDto[]
   active: boolean
+  images?: DraftImages
   saveState?: DraftSaveState
   onSlugChange: (slug: string) => void
   onSave: (draft: GeneratedPostDraft, slug: string) => void
@@ -215,6 +219,25 @@ export function AiToolMessage({
               </Flex>
             </Flex>
 
+            {images?.cover && (
+              <figure className="grid gap-1.5">
+                <div className="relative aspect-video overflow-hidden rounded-md bg-muted/40">
+                  <Image
+                    src={images.cover.previewUrl}
+                    alt={images.cover.alt}
+                    fill
+                    unoptimized
+                    className="object-cover"
+                  />
+                </div>
+                <figcaption className="text-xs text-muted-foreground">草稿封面 · 16∶9</figcaption>
+              </figure>
+            )}
+            {Boolean(images?.illustrations.length) && (
+              <p className="text-xs text-muted-foreground">
+                正文末尾将插入 {images?.illustrations.length} 张图片，保存后可在编辑器调整位置。
+              </p>
+            )}
             <Box className="border-t border-border/60 pt-3">
               {saveState?.status === 'saved' && saveState.postId ? (
                 <Button asChild variant="outline" className="self-start">

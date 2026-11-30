@@ -1,3 +1,4 @@
+import type { AiImageMediaType, AiImageToolInput } from '@/lib/ai-images'
 import { Buffer } from 'node:buffer'
 import { createOpenAI } from '@ai-sdk/openai'
 import { APICallError, generateImage, NoImageGeneratedError } from 'ai'
@@ -7,7 +8,7 @@ const imageFetch = createRestrictedFetch({ timeoutMs: 120_000, maxResponseBytes:
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const jpegSignature = Buffer.from([0xff, 0xd8, 0xff])
 
-function imageMediaType(bytes: Uint8Array) {
+function imageMediaType(bytes: Uint8Array): AiImageMediaType | null {
   const header = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 12))
   if (header.subarray(0, pngSignature.length).equals(pngSignature)) return 'image/png'
   if (header.subarray(0, jpegSignature.length).equals(jpegSignature)) return 'image/jpeg'
@@ -28,12 +29,20 @@ export async function generateAiImage(
   config: { baseUrl: string; modelId: string; apiKey: string },
   prompt: string,
   signal?: AbortSignal,
+  options: Pick<AiImageToolInput, 'size' | 'quality' | 'background'> = {},
 ) {
   const provider = createOpenAI({ baseURL: config.baseUrl, apiKey: config.apiKey, fetch: imageFetch })
   try {
     const { image } = await generateImage({
       model: provider.image(config.modelId),
       prompt,
+      size: options.size ?? undefined,
+      providerOptions: {
+        openai: {
+          ...(options.quality && { quality: options.quality }),
+          ...(options.background && { background: options.background }),
+        },
+      },
       maxRetries: 0,
       abortSignal: signal,
     })
