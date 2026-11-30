@@ -3,7 +3,7 @@
 import type { AiAgentMessage, AiToolDto } from '@/lib/ai-agent'
 import type { GeneratedPostDraft } from '@/lib/post-draft'
 import * as Form from '@radix-ui/react-form'
-import { Badge, Box, Code, Flex, Heading, Text } from '@radix-ui/themes'
+import { Badge, Box, Flex, Heading, Text } from '@radix-ui/themes'
 import { ArrowRight, Check, ChevronDown, FileText, Sparkles, Wrench } from 'lucide-react'
 import Link from 'next/link'
 import { BLOG_CATEGORY_LABELS, calculateReadingTime } from '@/lib/blog-meta'
@@ -12,7 +12,6 @@ import { Button } from '../ui/button'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
 import { Input } from '../ui/input'
 import { ShinyText } from '../ui/shiny-text'
-import { SpotlightCard } from '../ui/spotlight-card'
 import { StarBorder } from '../ui/star-border'
 import { getAiChatError } from './ai-chat-errors'
 
@@ -25,7 +24,7 @@ export interface DraftSaveState {
 
 type ToolPart = Extract<AiAgentMessage['parts'][number], { type: 'tool-article-summary' | 'tool-post-draft' }>
 
-/** 展示一个真实 Tool 调用执行轨及其结构化产物卡，仅已校验的初稿允许保存。 */
+/** 展示工具执行状态与结构化产物卡片，仅校验通过的初稿允许保存。 */
 export function AiToolMessage({
   part,
   tools,
@@ -43,6 +42,7 @@ export function AiToolMessage({
 }) {
   const toolId = part.type === 'tool-post-draft' ? 'post-draft' : 'article-summary'
   const tool = tools.find((item) => item.id === toolId)
+  const toolName = tool?.name ?? (toolId === 'post-draft' ? '文章初稿' : '文章摘要')
   const succeeded = part.state === 'output-available' && !part.preliminary
   const failed = part.state === 'output-error' || part.state === 'output-denied'
   const pending = !succeeded && !failed
@@ -59,11 +59,11 @@ export function AiToolMessage({
     failed || invalidOutput
       ? '失败'
       : succeeded
-        ? '完成'
+        ? '已完成'
         : active
           ? part.state === 'input-streaming'
-            ? '准备输入'
-            : '执行中'
+            ? '准备参数'
+            : '生成中'
           : '已中断'
   const input = part.input
     ? 'overview' in part.input
@@ -75,43 +75,45 @@ export function AiToolMessage({
 
   return (
     <Flex direction="column" gap="3" className="min-w-0">
-      {/* Tool 调用执行轨 */}
-      <StarBorder active={isRunning} contentClassName="p-3.5 sm:p-4">
+      {/* 工具执行过程 */}
+      <StarBorder active={isRunning} contentClassName="p-3 sm:p-3.5">
         <Collapsible defaultOpen={toolId === 'article-summary' || failed || invalidOutput}>
           <CollapsibleTrigger asChild>
             <Button
               variant="ghost"
-              className="group h-auto min-h-10 w-full justify-between gap-3 whitespace-normal px-1 py-1 text-left hover:bg-transparent"
+              className="group h-auto min-h-9 w-full justify-between gap-3 whitespace-normal px-1 py-1 text-left hover:bg-transparent"
             >
               <Flex align="center" gap="2" wrap="wrap" className="min-w-0">
                 <Wrench aria-hidden="true" className="size-4 shrink-0 text-primary" />
                 <Text weight="medium" size="2">
-                  {tool?.name ?? (toolId === 'post-draft' ? '文章初稿' : '文章摘要')}
+                  {toolName}
                 </Text>
-                <Code variant="soft" size="1" className="!break-all !whitespace-normal">
-                  {toolId}
-                </Code>
                 <Badge color={failed || invalidOutput ? 'red' : succeeded ? 'jade' : active ? 'jade' : 'gray'}>
                   {status}
                 </Badge>
                 {isRunning && (
                   <ShinyText className="text-xs">
-                    {part.state === 'input-streaming' ? '正在接收输入参数…' : '正在生成结构化结果…'}
+                    {part.state === 'input-streaming' ? '正在整理输入内容…' : `正在生成${toolName}…`}
                   </ShinyText>
                 )}
               </Flex>
-              <ChevronDown
-                aria-hidden="true"
-                className="size-4 shrink-0 text-muted-foreground transition-transform duration-(--ui-duration) group-data-[state=open]:rotate-180"
-              />
+              <Flex align="center" gap="1" className="shrink-0 text-muted-foreground">
+                <Text size="1" color="gray">
+                  详情
+                </Text>
+                <ChevronDown
+                  aria-hidden="true"
+                  className="size-4 transition-transform duration-(--ui-duration) group-data-[state=open]:rotate-180"
+                />
+              </Flex>
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent>
             <Flex direction="column" gap="3" pt="3" className="mt-2 border-t border-border/60">
               <Box className="min-w-0 rounded-md border border-border/70 bg-muted/35 p-3">
                 <Flex align="center" justify="between" gap="2" mb="1">
-                  <Text size="1" weight="medium" color="gray" className="font-mono uppercase tracking-wider">
-                    Input · 输入
+                  <Text size="1" weight="medium" color="gray">
+                    输入内容
                   </Text>
                   {input && (
                     <Text size="1" color="gray" className="font-mono tabular-nums">
@@ -129,8 +131,8 @@ export function AiToolMessage({
               </Box>
               <Box className="min-w-0 rounded-md border border-border/70 bg-muted/35 p-3">
                 <Flex align="center" justify="between" gap="2" mb="1">
-                  <Text size="1" weight="medium" color="gray" className="font-mono uppercase tracking-wider">
-                    Output · 输出
+                  <Text size="1" weight="medium" color="gray">
+                    输出结果
                   </Text>
                   {draft && (
                     <Text size="1" color="gray" className="font-mono tabular-nums">
@@ -150,8 +152,8 @@ export function AiToolMessage({
                   <Flex direction="column" gap="2">
                     <Flex align="center" gap="1" className="text-muted-foreground">
                       <Sparkles aria-hidden="true" className="size-3.5" />
-                      <Text size="1" color="gray" className="font-mono">
-                        导读摘要
+                      <Text size="1" color="gray">
+                        导读摘要（仅试写，不影响公开缓存）
                       </Text>
                     </Flex>
                     <Text
@@ -183,27 +185,27 @@ export function AiToolMessage({
         </Collapsible>
       </StarBorder>
 
-      {/* 独立初稿产物卡片（Artifact Card） */}
+      {/* 初稿产物卡片 */}
       {draft && (
-        <SpotlightCard className="p-4 sm:p-5">
+        <Box className="rounded-xl border border-hair bg-background p-4 sm:p-5">
           <Flex direction="column" gap="3" className="min-w-0">
             <Flex align="center" justify="between" gap="2" wrap="wrap">
               <Flex align="center" gap="2" wrap="wrap" className="min-w-0">
-                <Text size="1" color="gray" className="font-mono uppercase tracking-wider">
-                  // DRAFT ARTIFACT · {BLOG_CATEGORY_LABELS[draft.category]}
-                </Text>
+                <Badge color="gray">{BLOG_CATEGORY_LABELS[draft.category]}</Badge>
                 {draft.tags.slice(0, 4).map((tag) => (
-                  <Code key={tag} variant="ghost" size="1" color="gray" className="!break-all !whitespace-normal">
+                  <Text key={tag} size="1" color="gray" className="break-all">
                     #{tag}
-                  </Code>
+                  </Text>
                 ))}
               </Flex>
-              <Badge color="jade">初稿就绪</Badge>
+              <Text size="1" color="gray" className="font-mono tabular-nums">
+                {calculateReadingTime(draft.content)}
+              </Text>
             </Flex>
 
             <Flex align="start" gap="3" className="min-w-0">
               <FileText aria-hidden="true" className="mt-1 size-4 shrink-0 text-primary" />
-              <Flex direction="column" gap="2" className="min-w-0 flex-1">
+              <Flex direction="column" gap="1" className="min-w-0 flex-1">
                 <Heading as="h3" size="4" className="font-serif break-words [overflow-wrap:anywhere]">
                   {draft.title}
                 </Heading>
@@ -235,10 +237,7 @@ export function AiToolMessage({
                         文章地址
                       </Form.Label>
                       <Flex gap="2" wrap="wrap" align="center">
-                        <Flex
-                          align="center"
-                          className="min-w-0 flex-1 rounded-md border border-input bg-background focus-within:border-ring focus-within:ring-2 focus-within:ring-ring"
-                        >
+                        <Flex align="center" className="min-w-0 flex-1 rounded-md border border-hair bg-background">
                           <Text
                             size="2"
                             color="gray"
@@ -270,7 +269,7 @@ export function AiToolMessage({
                         </Button>
                       </Flex>
                       <Text size="1" color="gray" id={`draft-slug-hint-${part.toolCallId}`}>
-                        小写字母、数字和连字符；保存后仍需在编辑器中发布。
+                        仅支持小写字母、数字和连字符；保存为草稿后不会自动公开发布。
                       </Text>
                     </Flex>
                   </Form.Field>
@@ -290,7 +289,7 @@ export function AiToolMessage({
               )}
             </Box>
           </Flex>
-        </SpotlightCard>
+        </Box>
       )}
     </Flex>
   )
