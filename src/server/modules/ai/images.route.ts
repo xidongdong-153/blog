@@ -1,12 +1,13 @@
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
+import { aiImageVisibilitySchema, MAX_AI_IMAGE_SEARCH_LENGTH } from '@/lib/ai-images'
 import { CredentialCryptoError } from '@/server/infra/ai/credential-crypto'
 import { SummaryModelError } from '@/server/infra/ai/summary-model'
 import { getSession, isSiteAdmin } from '@/server/modules/auth/auth.service'
 import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
 import { requireAiAdmin } from './admin-middleware'
-import { listImageAssets, readImageAsset, shareImageAsset } from './image-assets.service'
+import { listImageLibrary, readImageAsset, shareImageAsset } from './image-assets.service'
 import { AiImageError, generateImageWithSavedConfig, getAiImageConfig, saveAiImageConfig } from './images.service'
 
 async function imageResponse(assetId: string, requestHeaders?: Headers) {
@@ -61,7 +62,15 @@ export const imagesRoute = new Hono()
     if (before !== undefined && (!Number.isSafeInteger(before) || before < 1)) {
       return c.json(createFailureResponse('图片分页位置无效', undefined, 'AI_IMAGE_INVALID_REQUEST'), 400)
     }
-    return c.json(createSuccessResponse(await listImageAssets(before)))
+    const query = c.req.query('q')?.trim() ?? ''
+    if (query.length > MAX_AI_IMAGE_SEARCH_LENGTH) {
+      return c.json(createFailureResponse('图片搜索内容过长', undefined, 'AI_IMAGE_INVALID_REQUEST'), 400)
+    }
+    const visibility = aiImageVisibilitySchema.safeParse(c.req.query('visibility') ?? 'all')
+    if (!visibility.success) {
+      return c.json(createFailureResponse('图片筛选条件无效', undefined, 'AI_IMAGE_INVALID_REQUEST'), 400)
+    }
+    return c.json(createSuccessResponse(await listImageLibrary({ before, query, visibility: visibility.data })))
   })
   .get('/assets/:assetId/preview', (c) => imageResponse(c.req.param('assetId')))
   .put('/assets/:assetId/share', async (c) => {

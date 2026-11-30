@@ -1,15 +1,35 @@
-import type { AiImageAsset, AiImageAssetPage, AiImageMediaType } from '@/lib/ai-images'
+import type { SQL } from 'drizzle-orm'
+import type {
+  AiImageAsset,
+  AiImageAssetPage,
+  AiImageLibraryItem,
+  AiImageLibraryPage,
+  AiImageMediaType,
+  AiImageVisibility,
+} from '@/lib/ai-images'
 import type { AppDatabase } from '@/server/infra/db/client'
 import { randomUUID } from 'node:crypto'
 import { openAsBlob } from 'node:fs'
 import { mkdir, rm, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { desc, eq, lt } from 'drizzle-orm'
-import { AI_IMAGE_FILE_EXTENSIONS, aiImageAssetIdSchema, imagePreviewUrl, publicImageUrl } from '@/lib/ai-images'
+import { and, count, desc, eq, lt, sql } from 'drizzle-orm'
+import {
+  AI_IMAGE_FILE_EXTENSIONS,
+  AI_IMAGE_LIBRARY_PAGE_SIZE,
+  aiImageAssetIdSchema,
+  imagePreviewUrl,
+  publicImageUrl,
+} from '@/lib/ai-images'
 import { db } from '@/server/infra/db/client'
 import { aiImageAssets } from '@/server/infra/db/schema/ai'
 
 type AssetRecord = typeof aiImageAssets.$inferSelect
+
+interface ImageLibraryQuery {
+  before?: number
+  query?: string
+  visibility?: AiImageVisibility
+}
 
 function assetPath(assetId: string, mediaType: AiImageMediaType) {
   const root = process.env.AI_IMAGE_STORAGE_DIR?.trim() || 'data/ai-images'
@@ -20,6 +40,10 @@ function assetPath(assetId: string, mediaType: AiImageMediaType) {
 
 function toAsset({ assetId, mediaType, alt }: AssetRecord): AiImageAsset {
   return { assetId, previewUrl: imagePreviewUrl(assetId), mediaType, alt }
+}
+
+function toLibraryItem(record: AssetRecord): AiImageLibraryItem {
+  return { ...toAsset(record), createdAt: record.createdAt, shared: record.shared }
 }
 
 /** 只有写完并关闭文件才登记元数据，读取端不会看见写了一半的图片。 */
@@ -57,15 +81,51 @@ export async function saveImageAsset(
 }
 
 export async function listImageAssets(before?: number): Promise<AiImageAssetPage> {
-  const pageSize = 18
+  const { records, nextCursor } = await loadImageAssetPage({ before })
+  return { items: records.map(toAsset), nextCursor }
+}
+
+/** 用 instr 做子串匹配，避免用户输入的 % 与 _ 被当成 LIKE 通配符。 */
+function libraryFilter({ before, query, visibility }: ImageLibraryQuery) {
+  const filters: SQL[] = []
+  if (before !== undefined) filters.push(lt(aiImageAssets.sequence, before))
+  if (visibility === 'public') filters.push(eq(aiImageAssets.shared, true))
+  if (visibility === 'private') filters.push(eq(aiImageAssets.shared, false))
+  const needle = query?.trim().toLowerCase()
+  if (needle) {
+    filters.push(
+      sql`(instr(lower(${aiImageAssets.alt}), ${needle}) > 0 or instr(lower(${aiImageAssets.assetId}), ${needle}) = 1)`,
+    )
+  }
+  return filters.length === 0 ? undefined : and(...filters)
+}
+
+async function loadImageAssetPage(options: ImageLibraryQuery) {
   const records = await db
     .select()
     .from(aiImageAssets)
-    .where(before === undefined ? undefined : lt(aiImageAssets.sequence, before))
+    .where(libraryFilter(options))
     .orderBy(desc(aiImageAssets.sequence))
-    .limit(pageSize + 1)
-  const page = records.slice(0, pageSize)
-  return { items: page.map(toAsset), nextCursor: records.length > pageSize ? page[pageSize - 1].sequence : null }
+    .limit(AI_IMAGE_LIBRARY_PAGE_SIZE + 1)
+  const page = records.slice(0, AI_IMAGE_LIBRARY_PAGE_SIZE)
+  return {
+    records: page,
+    nextCursor: records.length > AI_IMAGE_LIBRARY_PAGE_SIZE ? page[page.length - 1].sequence : null,
+  }
+}
+
+async function countImageAssets() {
+  const [[total], [shared]] = await Promise.all([
+    db.select({ value: count() }).from(aiImageAssets),
+    db.select({ value: count() }).from(aiImageAssets).where(eq(aiImageAssets.shared, true)),
+  ])
+  return { total: Number(total?.value ?? 0), shared: Number(shared?.value ?? 0) }
+}
+
+/** 站长图片库按生成顺序倒序分页，计数不受当页筛选影响，供页头稳定展示。 */
+export async function listImageLibrary(options: ImageLibraryQuery = {}): Promise<AiImageLibraryPage> {
+  const [{ records, nextCursor }, counts] = await Promise.all([loadImageAssetPage(options), countImageAssets()])
+  return { items: records.map(toLibraryItem), nextCursor, counts }
 }
 
 export async function shareImageAsset(assetId: string) {

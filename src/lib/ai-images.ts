@@ -84,6 +84,32 @@ export interface AiImageAssetPage {
   nextCursor: number | null
 }
 
+/** 图片库每页数量，与选图弹层共用。 */
+export const AI_IMAGE_LIBRARY_PAGE_SIZE = 18
+
+/** 图片库搜索词上限，防止把超长输入带进 LIKE 查询。 */
+export const MAX_AI_IMAGE_SEARCH_LENGTH = 120
+
+export const aiImageVisibilitySchema = z.enum(['all', 'public', 'private'])
+export type AiImageVisibility = z.infer<typeof aiImageVisibilitySchema>
+
+/** 图片库条目比 Tool 输出多出生成时间与公开状态，不扩展 Tool 契约以免旧结果校验失败。 */
+export interface AiImageLibraryItem extends AiImageAsset {
+  createdAt: string
+  shared: boolean
+}
+
+export interface AiImageLibraryCounts {
+  total: number
+  shared: number
+}
+
+export interface AiImageLibraryPage {
+  items: AiImageLibraryItem[]
+  nextCursor: number | null
+  counts: AiImageLibraryCounts
+}
+
 /** 对替代文本里的 Markdown 和 MDX 标点逐字转义，避免图注变成正文语法。 */
 export function imageMarkdown(image: AiImageAsset, url = publicImageUrl(image.assetId)): string {
   const alt = image.alt

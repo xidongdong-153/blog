@@ -8,6 +8,7 @@ import { Button } from './ui/button'
 const ADMIN_NAV_ITEMS = [
   { href: '/admin', label: '总览' },
   { href: '/admin/posts', label: '文章' },
+  { href: '/admin/images', label: '图片' },
   { href: '/admin/ai', label: 'AI' },
   { href: '/admin/mcp', label: 'MCP 授权' },
 ]

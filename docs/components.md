@@ -155,6 +155,8 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
   - 标题直接写模块名称，不堆砌装饰性英文 eyebrow/kicker；不向界面暴露内部并发锁字段（如 `版本 rN`）或研发视角标签。
 - **样式技术栈边界**：新增后台页面与通用组件优先使用标准 Tailwind + `admin/ui/`；不再为普通后台页引入新的 Radix Themes 依赖，避免样式体系混用。
 
+- **图片库**：`/admin/images` 用网格浏览生成图片，筛选与搜索写入 URL 查询参数，首屏 RSC 读取、后续页按游标续读。详情浮层复用 `site/use-overlay-motion.ts`、`PaperSurface` 与 `site/overlay-scroll-lock.ts`，从缩略图展开并归还焦点。缩略图与详情直接读取站长预览接口，不经过 Next 图片优化。
+
 ## Admin AI 组件
 
 在遵循上方「Admin 通用界面与表单约定」的基础上，`/admin/ai`（`_components/admin/ai/`）的特有约定如下：
@@ -208,6 +210,7 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
 | 工位、访客与文章在读说明                                    | `home/presence.tsx`、`visitor/visitor-stats.tsx`、`visitor/article-viewer-count.tsx`     |
 | 年度记录节点、首页图标标签                                  | `home/yearly-timeline.tsx`、`home/hero.tsx`                                              |
 | 后台确认框、下拉及子菜单、日历与快捷键浮窗、Tooltip、Select | `admin/ui/` 共享组件；覆盖文章管理、编辑器和 AI 设置入口                                 |
+| 后台图片详情                                                | `admin/images/image-detail-dialog.tsx`；从缩略图展开并收回                               |
 | 后台写作助手配置弹框                                        | `admin/ai/ai-agent-config-panel.tsx`；复用 `site/use-search-motion.ts` 与 `PaperSurface` |
 | 后台文章属性抽屉、通知                                      | `admin/posts/post-editor.tsx`、`admin/admin-ui-provider.tsx`                             |
 

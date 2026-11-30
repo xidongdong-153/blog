@@ -83,8 +83,8 @@ function ImageChoices({ label, onPick }: Pick<ImagePickerProps, 'label' | 'onPic
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-medium">{label}</h3>
         <Button asChild variant="link" size="sm">
-          <Link href="/admin/ai" target="_blank" rel="noopener noreferrer">
-            去生成图片
+          <Link href="/admin/images" target="_blank" rel="noopener noreferrer">
+            打开图片库
           </Link>
         </Button>
       </div>
