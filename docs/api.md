@@ -33,6 +33,7 @@ paths:
 | `/api/comments`    | comments/comments.route.ts                     | /comments      |
 | `/api/auth`        | auth/auth.route.ts                             | /auth          |
 | `/api/ai`          | ai/summary-config.route.ts、ai/agents.route.ts | 两者均挂在 /ai |
+| `/api/ai/images`   | ai/images.route.ts                             | /ai/images     |
 
 表中模块路径相对于 `src/server/modules/`。新增端点放对应域，route 解析并校验请求，Service 承担业务逻辑。新增独立域在 app.ts 链式挂载；URL 小写，多词用 kebab-case。
 
@@ -81,7 +82,7 @@ export function createFailureResponse(error: string, requestId?: string, code?: 
 
 `meta.timestamp` 是毫秒时间戳。前端保留 HTTP 状态与稳定错误码，不靠提示文案匹配恢复入口。
 
-已有协议例外保持原样：活动 GET 直接返回 PublicPresence，友链返回 success/message 或 success/error，认证由 Better Auth 原生 Handler 处理，AI 对话使用 SDK 原生 UI message SSE。不能给这些协议机械套同一外壳。
+已有协议例外保持原样：活动 GET 直接返回 PublicPresence，友链返回 success/message 或 success/error，认证由 Better Auth 原生 Handler 处理，AI 对话使用 SDK 原生 UI message SSE，图片生成成功时返回图片字节。
 
 route 捕获 Service 的领域错误并映射状态码；文章版本冲突、评论、友链与 AI 的错误范围以各 route 和公共 Schema 为准。不把数据库异常或上游敏感响应原样透传给浏览器。AI 的稳定错误码见[AI 文档](ai.md)。
 

@@ -39,7 +39,7 @@ paths:
 | schema/mcp-posts.ts | 文章写入请求的参数摘要和逐篇回执。每个请求号归属于一个站长和客户端。   |
 | schema/comments.ts  | site_comments：评论、平铺回复、置顶、软删除与删除凭证哈希              |
 | schema/links.ts     | site_friend_links：友链、待审状态与一次性审核令牌                      |
-| schema/ai.ts        | 默认模型配置、文章摘要缓存、写作 Agent 配置                            |
+| schema/ai.ts        | 默认文本模型配置、生图模型配置、文章摘要缓存、写作 Agent 配置          |
 | schema/visitors.ts  | 访客与文章访问数据；实际表名以该文件为准                               |
 | schema/system.ts    | system_health_checks：健康检查历史预留表                               |
 | schema/presence.ts  | site_presence_latest：单台 Mac 的最新活动、启动代次、序号与过期时间    |

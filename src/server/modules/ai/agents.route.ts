@@ -3,8 +3,8 @@ import type { AuthSession } from '@/server/modules/auth/auth.service'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { MAX_AI_REQUEST_BYTES } from '@/lib/ai-agent'
-import { getSession, isSiteAdmin } from '@/server/modules/auth/auth.service'
 import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
+import { requireAiAdmin } from './admin-middleware'
 import { AiAgentServiceError } from './agents.errors'
 import { chatWithWriterAgent, getAiAgents, saveWriterAgent } from './agents.service'
 import { getAiTools } from './tools.registry'
@@ -16,21 +16,7 @@ export function createAgentsRoute(
   } = {},
 ) {
   const route = new Hono()
-  route.use('*', async (c, next) => {
-    c.header('Cache-Control', 'private, no-store, max-age=0')
-    c.header('X-Robots-Tag', 'noindex, nofollow')
-    const session = await (options.session ?? getSession)(c.req.raw.headers)
-    if (!session?.user?.id) return c.json(createFailureResponse('请先登录', undefined, 'AI_AUTH_REQUIRED'), 401)
-    if (!isSiteAdmin(session.user))
-      return c.json(createFailureResponse('仅站长可使用 AI', undefined, 'AI_FORBIDDEN'), 403)
-    if (!['GET', 'HEAD'].includes(c.req.method)) {
-      const expectedOrigin = new URL(process.env.BETTER_AUTH_URL || c.req.url).origin
-      const origin = c.req.header('Origin')
-      if ((origin && origin !== expectedOrigin) || c.req.header('Sec-Fetch-Site') === 'cross-site')
-        return c.json(createFailureResponse('请求来源不受支持', undefined, 'AI_ORIGIN_REJECTED'), 403)
-    }
-    await next()
-  })
+  route.use('*', requireAiAdmin(options.session))
   route.use(
     '*',
     bodyLimit({

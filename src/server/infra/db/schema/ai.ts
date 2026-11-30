@@ -19,6 +19,19 @@ export const aiSummaryConfig = sqliteTable('site_ai_summary_config', {
 export type AiSummaryConfigRecord = typeof aiSummaryConfig.$inferSelect
 export type NewAiSummaryConfigRecord = typeof aiSummaryConfig.$inferInsert
 
+export const aiImageConfig = sqliteTable('site_ai_image_config', {
+  id: text('id').primaryKey(),
+  baseUrl: text('base_url').notNull(),
+  modelId: text('model_id').notNull(),
+  credentialCiphertext: text('credential_ciphertext').notNull(),
+  credentialIv: text('credential_iv').notNull(),
+  credentialAuthTag: text('credential_auth_tag').notNull(),
+  credentialMask: text('credential_mask').notNull(),
+  revision: integer('revision').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
 export const articleSummaries = sqliteTable('site_article_summaries', {
   slug: text('slug').primaryKey(),
   contentHash: text('content_hash').notNull(),

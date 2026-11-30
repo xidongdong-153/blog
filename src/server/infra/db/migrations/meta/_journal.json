@@ -64,6 +64,13 @@
       "when": 1796005131833,
       "tag": "0008_owner_mcp",
       "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1796017411855,
+      "tag": "0009_ai_image_config",
+      "breakpoints": true
     }
   ]
 }

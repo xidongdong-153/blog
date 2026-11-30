@@ -243,6 +243,15 @@ export async function validateAiBaseUrlAsync(rawUrl: string, options?: { isProdu
 export interface RestrictedFetchOptions {
   isProduction?: boolean
   timeoutMs?: number
+  maxResponseBytes?: number
+}
+
+function responseTooLarge(maxBytes: number): SummaryModelError {
+  return new SummaryModelError(
+    'UPSTREAM_RESPONSE_TOO_LARGE',
+    `上游模型服务响应内容超出安全大小限制 (${maxBytes / (1024 * 1024)} MiB)`,
+    502,
+  )
 }
 
 function createSizeLimitedStream(stream: ReadableStream<Uint8Array>, maxBytes: number): ReadableStream<Uint8Array> {
@@ -252,9 +261,7 @@ function createSizeLimitedStream(stream: ReadableStream<Uint8Array>, maxBytes: n
       transform(chunk, controller) {
         totalBytes += chunk.byteLength
         if (totalBytes > maxBytes) {
-          controller.error(
-            new SummaryModelError('UPSTREAM_RESPONSE_TOO_LARGE', '上游模型服务响应内容超出安全大小限制 (1 MiB)', 502),
-          )
+          controller.error(responseTooLarge(maxBytes))
           return
         }
         controller.enqueue(chunk)
@@ -269,6 +276,7 @@ function createSizeLimitedStream(stream: ReadableStream<Uint8Array>, maxBytes: n
 export function createRestrictedFetch(options?: RestrictedFetchOptions): typeof globalThis.fetch {
   const isProd = options?.isProduction ?? process.env.NODE_ENV === 'production'
   const timeoutMs = options?.timeoutMs ?? 20_000
+  const maxResponseBytes = options?.maxResponseBytes ?? MAX_SUMMARY_RESPONSE_BYTES
 
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const urlString = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
@@ -305,13 +313,13 @@ export function createRestrictedFetch(options?: RestrictedFetchOptions): typeof 
     const contentLength = response.headers.get('content-length')
     if (contentLength) {
       const parsedLength = Number.parseInt(contentLength, 10)
-      if (!Number.isNaN(parsedLength) && parsedLength > MAX_SUMMARY_RESPONSE_BYTES) {
+      if (!Number.isNaN(parsedLength) && parsedLength > maxResponseBytes) {
         try {
           await response.body?.cancel()
         } catch {
           // ignore
         }
-        throw new SummaryModelError('UPSTREAM_RESPONSE_TOO_LARGE', '上游模型服务响应内容超出安全大小限制 (1 MiB)', 502)
+        throw responseTooLarge(maxResponseBytes)
       }
     }
 
@@ -319,7 +327,7 @@ export function createRestrictedFetch(options?: RestrictedFetchOptions): typeof 
       return response
     }
 
-    const limitedStream = createSizeLimitedStream(response.body, MAX_SUMMARY_RESPONSE_BYTES)
+    const limitedStream = createSizeLimitedStream(response.body, maxResponseBytes)
     const limitedResponse = new Response(limitedStream, {
       status: response.status,
       statusText: response.statusText,

@@ -1,26 +1,41 @@
 ---
-description: '默认模型与凭据、摘要缓存、写作 Agent、Tool 和安全错误契约'
+description: '默认模型与凭据、摘要缓存、写作 Agent、Tool 和图片生成'
 status: implemented
 paths:
   - 'src/server/modules/ai/**'
   - 'src/server/infra/ai/**'
   - 'src/server/infra/db/schema/ai.ts'
   - 'src/lib/ai-agent.ts'
+  - 'src/lib/ai-images.ts'
   - 'src/lib/ai-summary.ts'
   - 'src/app/(site)/admin/ai/**'
   - 'src/app/(site)/_components/admin/ai/**'
   - 'scripts/sync-summaries.ts'
 ---
 
-# AI 模型、摘要与写作
+# AI 模型、摘要、写作与生图
 
 ## 默认模型与凭据
 
-/admin/ai 管理唯一 default 模型，摘要、文章初稿和写作 Agent 共用，不维护第二套模型配置。site_ai_summary_config 保存协议、Base URL、模型 ID、凭据密文/IV/认证 Tag/掩码、状态与 revision；site_ai_agent_configs 保存 Agent 配置和 ISO 时间。表定义见 [AI Schema](../src/server/infra/db/schema/ai.ts)。
+`/admin/ai` 的「模型配置」管理摘要、文章初稿和写作 Agent 共用的默认文本模型。`site_ai_summary_config` 保存协议、Base URL、模型 ID、密钥密文、IV、认证 Tag、掩码、状态和 revision。`site_ai_agent_configs` 保存 Agent 配置和 ISO 时间。表定义见 [AI Schema](../src/server/infra/db/schema/ai.ts)。
 
 协议为 openai-completions、openai-responses、anthropic-messages。模型适配与安全边界在 [summary-model.ts](../src/server/infra/ai/summary-model.ts)，凭据使用 [credential-crypto.ts](../src/server/infra/ai/credential-crypto.ts)的 AES-256-GCM 与 32 字节 Base64 主密钥。
 
 Base URL 必须经过 validateAiBaseUrlAsync 校验：不含账号密码、查询或 hash；生产阻断内网、私有网段和云元数据地址。受限 fetch 设置明确期限、响应大小上限与 redirect manual；模型错误分类为安全 code，不向浏览器传 Key、Prompt 或原始上游响应。连接检查只能证明对应文本请求可用，不能证明支持 Tool calling。
+
+## 图片生成
+
+站长在 AI 工作台的「模型配置 → 图片生成」填写服务地址、模型 ID 和 API Key 并保存，直达地址为 `/admin/ai?tab=images`。服务地址填写 API 前缀，例如 `https://api.openai.com/v1`。试生成使用已保存的配置，每次生成一张图，可在当前页预览和下载。刷新页面后可以读取已保存的配置。
+
+生图配置保存在 `site_ai_image_config`，使用 `AI_CREDENTIAL_ENCRYPTION_KEY` 加密。浏览器读取服务地址、模型 ID、密钥掩码和 revision。更新服务来源（协议、主机或端口）时需提供新密钥。并发保存或使用过期配置生成都会收到 `409 AI_IMAGE_REVISION_CONFLICT`。
+
+| 接口                           | 请求与结果                                                                                                                              |
+| ------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/ai/images/config`    | 返回脱敏配置。首次配置前返回 `null`。                                                                                                   |
+| `PUT /api/ai/images/config`    | 接收 `{ baseUrl, modelId, apiKey?, revision }` 并返回保存后的脱敏配置。首次保存用 `revision: 0` 并提供 API Key。                        |
+| `POST /api/ai/images/generate` | 接收 `{ prompt, revision }`。提示词去掉首尾空白后最多 4000 字符。成功时返回 PNG、JPEG 或 WebP 图片字节，失败时返回 `ApiResponse` 错误。 |
+
+模型适配调用自定义 Base URL 下的 `POST /images/generations`，上游需要返回 `data[].b64_json`。请求沿用站长鉴权、来源检查、生产地址校验和重定向限制。上游请求超时为 120 秒，响应上限为 16 MiB，SDK 自动重试关闭。图片临时保留在浏览器，下载后由站长管理。[图片模型适配](../src/server/infra/ai/image-model.ts)
 
 ## 公开摘要缓存
 
@@ -64,7 +79,7 @@ pnpm summary:sync
 
 `getAiAgents(database?)` 读取配置，没有记录时返回内置默认值，不在 GET 中写库。`saveWriterAgent(input, database?)` 在 revision 为 0 时首次插入，后续以旧 revision 为条件更新。
 
-`site_ai_agent_configs` 保存 Agent ID、默认模型引用、提示词、Tool ID 列表、revision 和 ISO 时间。`site_ai_summary_config` 仍保存唯一默认模型及加密凭据，不维护第二份模型配置。
+`site_ai_agent_configs` 保存 Agent ID、默认模型引用、提示词、Tool ID 列表、revision 和 ISO 时间。写作 Agent 使用 `site_ai_summary_config` 中的默认文本模型。
 
 ## 对话与 Tool 执行
 

@@ -2,6 +2,7 @@
 
 import type { DraftSaveState } from './ai-tool-message'
 import type { AiAgentConfigInput, AiAgentDto, AiAgentMessage, AiToolDto, AiToolId } from '@/lib/ai-agent'
+import type { AiImageConfigDto } from '@/lib/ai-images'
 import type { GeneratedPostDraft } from '@/lib/post-draft'
 import type { ManagedPost } from '@/lib/posts'
 import type { AiSummaryConfigDto } from '@/server/modules/ai/ai.types'
@@ -31,11 +32,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { AiAgentConfigPanel } from './ai-agent-config-panel'
 import { fetchAiChat } from './ai-chat-errors'
 import { AiConversation } from './ai-conversation'
+import { AiImageWorkspace } from './ai-image-workspace'
 import { aiRequest } from './ai-request'
 import { AiSummarySettingsForm } from './ai-summary-settings-form'
 import { useModelSettings } from './use-model-settings'
-
-type WorkspaceTab = 'agents' | 'models'
 
 function buildTaskMessage(task: AiToolId | null, text: string): string {
   if (task === 'post-draft') {
@@ -47,16 +47,18 @@ function buildTaskMessage(task: AiToolId | null, text: string): string {
   return text
 }
 
-/** 站长 AI 工作台：写作助手直达对话，右侧按需展开助手配置，顶层与默认模型配置平级切换。 */
+/** 站长 AI 工作台，提供写作助手、默认模型配置和图片生成。 */
 export function AiWorkspace({
   initialAgents,
   initialModelConfig,
+  initialImageConfig,
   tools,
   defaultSystemPrompt,
   masterKeyAvailable,
 }: {
   initialAgents: AiAgentDto[]
   initialModelConfig: AiSummaryConfigDto | null
+  initialImageConfig: AiImageConfigDto | null
   tools: AiToolDto[]
   defaultSystemPrompt: string
   masterKeyAvailable: boolean
@@ -64,7 +66,8 @@ export function AiWorkspace({
   const router = useRouter()
   const searchParams = useSearchParams()
   const tabParam = searchParams.get('tab')
-  const tab: WorkspaceTab = tabParam === 'models' || tabParam === 'model' ? 'models' : 'agents'
+  const showingImages = tabParam === 'images'
+  const tab = showingImages || tabParam === 'models' || tabParam === 'model' ? 'models' : 'agents'
 
   const [agent, setAgent] = useState(initialAgents.find((item) => item.id === 'writer') ?? null)
   const [configOpen, setConfigOpen] = useState(false)
@@ -132,9 +135,8 @@ export function AiWorkspace({
   const effectiveSelectedTask = selectedTask && agent?.toolIds.includes(selectedTask) ? selectedTask : null
 
   function selectTab(value: string) {
-    const next: WorkspaceTab = value === 'models' ? 'models' : 'agents'
     const url = new URL(window.location.href)
-    if (next === 'models') url.searchParams.set('tab', 'models')
+    if (value === 'models' || value === 'images') url.searchParams.set('tab', value)
     else url.searchParams.delete('tab')
     url.searchParams.delete('agent')
     window.history.replaceState(null, '', `${url.pathname}${url.search}${url.hash}`)
@@ -334,14 +336,7 @@ export function AiWorkspace({
             写作助手
             {agentDirty && <Badge color="gray">未保存</Badge>}
           </TabsTrigger>
-          <TabsTrigger value="models">
-            模型配置
-            {model.dirty ? (
-              <Badge color="gray">未保存</Badge>
-            ) : !modelReady ? (
-              <Badge color="amber">待配置</Badge>
-            ) : null}
-          </TabsTrigger>
+          <TabsTrigger value="models">模型配置</TabsTrigger>
         </TabsList>
 
         <TabsContent value="agents" className="min-w-0">
@@ -459,8 +454,26 @@ export function AiWorkspace({
           </Flex>
         </TabsContent>
 
-        <TabsContent value="models" className="min-w-0">
-          <AiSummarySettingsForm state={model} running={running} />
+        <TabsContent value="models" forceMount hidden={tab !== 'models'} className="min-w-0">
+          <Tabs value={showingImages ? 'images' : 'models'} onValueChange={selectTab} className="min-w-0 gap-4">
+            <TabsList aria-label="模型类型" className="max-w-full self-start">
+              <TabsTrigger value="models">
+                默认模型
+                {model.dirty ? (
+                  <Badge color="gray">未保存</Badge>
+                ) : !modelReady ? (
+                  <Badge color="amber">待配置</Badge>
+                ) : null}
+              </TabsTrigger>
+              <TabsTrigger value="images">图片生成</TabsTrigger>
+            </TabsList>
+            <TabsContent value="models" className="min-w-0">
+              {tab === 'models' && <AiSummarySettingsForm state={model} running={running} />}
+            </TabsContent>
+            <TabsContent value="images" forceMount hidden={!showingImages} className="min-w-0">
+              <AiImageWorkspace initialConfig={initialImageConfig} masterKeyAvailable={masterKeyAvailable} />
+            </TabsContent>
+          </Tabs>
         </TabsContent>
       </Tabs>
 
