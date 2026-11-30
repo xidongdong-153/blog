@@ -58,6 +58,7 @@ export function AiToolMessage({
     part.type === 'tool-article-summary' && succeeded && typeof part.output.summary === 'string'
       ? part.output.summary.trim()
       : ''
+  const summarySaved = part.type === 'tool-article-summary' && succeeded && part.output.saved
   const invalidOutput = succeeded && !(draft || summary)
   const status =
     failed || invalidOutput
@@ -157,7 +158,7 @@ export function AiToolMessage({
                     <Flex align="center" gap="1" className="text-muted-foreground">
                       <Sparkles aria-hidden="true" className="size-3.5" />
                       <Text size="1" color="gray">
-                        导读摘要（仅试写，不影响公开缓存）
+                        {summarySaved ? '已保存公开摘要' : '导读摘要'}
                       </Text>
                     </Flex>
                     <Text

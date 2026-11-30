@@ -17,29 +17,43 @@ import { ShinyText } from '../ui/shiny-text'
 import { Textarea } from '../ui/textarea'
 import { getAiChatError } from './ai-chat-errors'
 import { AiImageToolMessage } from './ai-image-tool-message'
+import { AiPostToolMessage, isPostToolPart } from './ai-post-tool-message'
 import { AiToolMessage } from './ai-tool-message'
 
-const TASK_COPY: Record<AiToolId, { icon: typeof FileText; label: string; description: string; placeholder: string }> =
-  {
-    'generate-image': {
-      icon: ImageIcon,
-      label: '生成图片',
-      description: '为文章配封面或插图，也可以单独创作一张图片',
-      placeholder: '描述画面、风格或要配图的段落…',
-    },
-    'post-draft': {
-      icon: FileText,
-      label: '生成文章初稿',
-      description: '输入选题、核心观点或大纲，生成带标题、分类和正文的完整初稿',
-      placeholder: '描述文章选题、核心观点或大纲要点…',
-    },
-    'article-summary': {
-      icon: Sparkles,
-      label: '提炼文章摘要',
-      description: '粘贴文章正文，生成 120–180 字纯文本导读（仅试写，不改动公开缓存）',
-      placeholder: '粘贴需要提炼摘要的文章正文…',
-    },
-  }
+const TASK_COPY = {
+  'post-list': {
+    icon: FileText,
+    label: '查找文章',
+    description: '按标题、地址或发布状态查找文章',
+    placeholder: '输入文章标题、slug 或搜索条件…',
+  },
+  'generate-image': {
+    icon: ImageIcon,
+    label: '生成图片',
+    description: '为文章配封面或插图，也可以单独创作一张图片',
+    placeholder: '描述画面、风格或要配图的段落…',
+  },
+  'post-draft': {
+    icon: FileText,
+    label: '生成文章初稿',
+    description: '从选题或大纲生成可审阅的初稿',
+    placeholder: '描述文章选题、核心观点或大纲要点…',
+  },
+  'article-summary': {
+    icon: Sparkles,
+    label: '生成文章摘要',
+    description: '输入文章标题、slug 或粘贴正文',
+    placeholder: '指定文章，或粘贴需要提炼摘要的正文…',
+  },
+} satisfies Partial<
+  Record<AiToolId, { icon: typeof FileText; label: string; description: string; placeholder: string }>
+>
+
+export type AiQuickTaskId = keyof typeof TASK_COPY
+
+function isQuickTask(id: AiToolId): id is AiQuickTaskId {
+  return Object.hasOwn(TASK_COPY, id)
+}
 
 function hasVisibleAssistantPart(parts: AiAgentMessage['parts']): boolean {
   return parts.some(
@@ -47,7 +61,8 @@ function hasVisibleAssistantPart(parts: AiAgentMessage['parts']): boolean {
       (part.type === 'text' && part.text.trim().length > 0) ||
       part.type === 'tool-article-summary' ||
       part.type === 'tool-post-draft' ||
-      part.type === 'tool-generate-image',
+      part.type === 'tool-generate-image' ||
+      isPostToolPart(part),
   )
 }
 
@@ -107,7 +122,7 @@ function ThinkingBubble({ label }: { label: string }) {
   )
 }
 
-/** 写作助手对话视图与内嵌输入区；消息与输入由工作区持有，切页签不丢失。 */
+/** 文章 Agent 的对话视图与输入区。 */
 export function AiConversation({
   agent,
   tools,
@@ -133,8 +148,8 @@ export function AiConversation({
   tools: AiToolDto[]
   chat: UseChatHelpers<AiAgentMessage>
   input: string
-  selectedTask: AiToolId | null
-  onSelectTask: (task: AiToolId | null) => void
+  selectedTask: AiQuickTaskId | null
+  onSelectTask: (task: AiQuickTaskId | null) => void
   onInputChange: (value: string) => void
   onSend: () => void
   onStop: () => void
@@ -157,7 +172,7 @@ export function AiConversation({
   const composing = useRef(false)
   const error = chat.error ? getAiChatError(chat.error) : null
   const limitReached = chat.messages.length >= MAX_AI_MESSAGES - 1
-  const enabledTools = tools.filter((tool) => agent.toolIds.includes(tool.id))
+  const quickTasks = agent.toolIds.filter(isQuickTask)
   const previousParts = [...chat.messages].reverse().find((message) => message.role === 'user')?.parts ?? []
   const previousInput = previousParts
     .filter((part) => part.type === 'text')
@@ -176,7 +191,7 @@ export function AiConversation({
     setShowLatest(false)
   }
 
-  function handleSelectTask(toolId: AiToolId) {
+  function handleSelectTask(toolId: AiQuickTaskId) {
     const next = selectedTask === toolId ? null : toolId
     onSelectTask(next)
     if (next) {
@@ -206,7 +221,7 @@ export function AiConversation({
   const SelectedTaskIcon = selectedTask ? TASK_COPY[selectedTask].icon : null
   const activePlaceholder = selectedTask
     ? TASK_COPY[selectedTask].placeholder
-    : '输入写作想法、粘贴正文，或选择下方快捷任务…'
+    : '输入文章标题、要改的内容，或选择下方快捷任务…'
 
   const lastMessage = chat.messages[chat.messages.length - 1]
   const showStandalonePending = running && lastMessage?.role !== 'assistant'
@@ -224,7 +239,7 @@ export function AiConversation({
           atBottom.current = target.scrollHeight - target.scrollTop - target.clientHeight < 80
           setShowLatest(!atBottom.current)
         }}
-        aria-label="与写作助手的对话"
+        aria-label="与文章 Agent 的对话"
         tabIndex={0}
       >
         <Flex direction="column" gap="4" className="w-full min-w-0 max-w-full px-4 py-5 pb-6 sm:px-6">
@@ -236,7 +251,7 @@ export function AiConversation({
                     先配置默认模型
                   </Text>
                   <Text size="2" color="gray" className="leading-relaxed">
-                    完成模型配置并通过连通性测试后，即可在此起草文章、提炼摘要或自由讨论选题。
+                    模型启用后，可在这里查找和编辑文章、生成摘要或配图。
                   </Text>
                 </Flex>
                 <Button onClick={onOpenModels}>
@@ -249,24 +264,21 @@ export function AiConversation({
                 <Flex direction="column" align="center" gap="2" className="text-center">
                   <Avatar src={agent.avatar} fallback="写" size="4" radius="full" alt={agent.name} />
                   <Text size="4" weight="medium" className="font-serif">
-                    今天想写点什么？
-                  </Text>
-                  <Text size="2" color="gray">
-                    可以直接对话，或先选一个常用任务。
+                    你想处理哪篇文章？
                   </Text>
                 </Flex>
-                {enabledTools.length > 0 && (
+                {quickTasks.length > 0 && (
                   <Grid columns={{ initial: '1', sm: '2' }} gap="3" className="w-full max-w-xl">
-                    {enabledTools.map((tool) => {
-                      const copy = TASK_COPY[tool.id]
+                    {quickTasks.map((id) => {
+                      const copy = TASK_COPY[id]
                       const Icon = copy.icon
-                      const selected = selectedTask === tool.id
+                      const selected = selectedTask === id
                       return (
                         <button
-                          key={tool.id}
+                          key={id}
                           type="button"
                           disabled={running}
-                          onClick={() => handleSelectTask(tool.id)}
+                          onClick={() => handleSelectTask(id)}
                           className={cn(
                             'flex w-full flex-col items-start gap-2 rounded-xl border p-4 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
                             selected
@@ -354,7 +366,7 @@ export function AiConversation({
                 />
                 <Flex direction="column" align="start" gap="2" className="min-w-0 flex-1 max-w-[86%] sm:max-w-[78%]">
                   {showInlinePending ? (
-                    <ThinkingBubble label={chat.status === 'submitted' ? '正在连接写作助手…' : '正在思考…'} />
+                    <ThinkingBubble label={chat.status === 'submitted' ? '正在连接文章 Agent…' : '正在思考…'} />
                   ) : (
                     message.parts.map((part, partIndex) => {
                       if (part.type === 'text' && part.text.trim().length > 0) {
@@ -400,6 +412,15 @@ export function AiConversation({
                           </Box>
                         )
                       }
+                      if (isPostToolPart(part)) {
+                        return (
+                          <AiPostToolMessage
+                            key={part.toolCallId}
+                            part={part}
+                            active={chat.status === 'streaming' && isLast}
+                          />
+                        )
+                      }
                       if (part.type === 'tool-article-summary' || part.type === 'tool-post-draft') {
                         const key = `${message.id}:${part.toolCallId}`
                         return (
@@ -434,7 +455,7 @@ export function AiConversation({
                 alt={agent.name}
                 className="mt-0.5 shrink-0 ring-1 ring-hair shadow-xs"
               />
-              <ThinkingBubble label="正在连接写作助手…" />
+              <ThinkingBubble label="正在连接文章 Agent…" />
             </Flex>
           )}
         </Flex>
@@ -514,13 +535,13 @@ export function AiConversation({
                 </Flex>
               )}
 
-              <Form.Label className="sr-only" htmlFor="ai-writer-message">
+              <Form.Label className="sr-only" htmlFor="ai-article-message">
                 消息
               </Form.Label>
               <Form.Control asChild>
                 <Textarea
                   ref={messageInputRef}
-                  id="ai-writer-message"
+                  id="ai-article-message"
                   value={input}
                   maxLength={MAX_AI_MESSAGE_LENGTH}
                   rows={3}
@@ -551,21 +572,21 @@ export function AiConversation({
 
               <Flex justify="between" align="center" gap="2" wrap="wrap">
                 <Flex align="center" gap="2" wrap="wrap" className="min-w-0">
-                  {enabledTools.map((tool) => {
-                    const active = selectedTask === tool.id
-                    const Icon = TASK_COPY[tool.id].icon
+                  {quickTasks.map((id) => {
+                    const active = selectedTask === id
+                    const Icon = TASK_COPY[id].icon
                     return (
                       <Button
-                        key={tool.id}
+                        key={id}
                         variant={active ? 'secondary' : 'outline'}
                         size="sm"
                         disabled={running || !modelReady}
                         aria-pressed={active}
-                        onClick={() => handleSelectTask(tool.id)}
+                        onClick={() => handleSelectTask(id)}
                         className="h-8 gap-1.5 px-2.5 text-xs"
                       >
                         <Icon aria-hidden="true" className="size-3.5" />
-                        {TASK_COPY[tool.id].label}
+                        {TASK_COPY[id].label}
                       </Button>
                     )
                   })}

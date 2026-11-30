@@ -15,6 +15,7 @@ import {
 } from '@/server/infra/ai/summary-model'
 import { db as defaultDb } from '@/server/infra/db/client'
 import { articleSummaries } from '@/server/infra/db/schema/ai'
+import { getManagedPostByKey, PostServiceError } from '@/server/modules/posts/posts.service'
 import { getReadySummaryConfig } from './summary-config.service'
 
 export const SUMMARY_SYSTEM_PROMPT =
@@ -94,36 +95,16 @@ export async function upsertArticleSummary(
     protocol: SummaryProtocol
     model: string
   },
-  database: AppDatabase = defaultDb,
+  database: Pick<AppDatabase, 'insert'> = defaultDb,
 ): Promise<ArticleSummaryRecord> {
   const now = new Date()
 
-  const existing = await getArticleSummaryBySlug(data.slug, database)
-  if (existing) {
-    await database
-      .update(articleSummaries)
-      .set({
-        contentHash: data.contentHash,
-        summary: data.summary,
-        protocol: data.protocol,
-        model: data.model,
-        updatedAt: now,
-      })
-      .where(eq(articleSummaries.slug, data.slug))
-  } else {
-    await database.insert(articleSummaries).values({
-      slug: data.slug,
-      contentHash: data.contentHash,
-      summary: data.summary,
-      protocol: data.protocol,
-      model: data.model,
-      createdAt: now,
-      updatedAt: now,
-    })
-  }
-
-  const updated = await getArticleSummaryBySlug(data.slug, database)
-  return updated!
+  const [updated] = await database
+    .insert(articleSummaries)
+    .values({ ...data, createdAt: now, updatedAt: now })
+    .onConflictDoUpdate({ target: articleSummaries.slug, set: { ...data, updatedAt: now } })
+    .returning()
+  return updated
 }
 
 export interface GenerateSummaryOptions {
@@ -189,25 +170,31 @@ export async function generateSummaryText(
 }
 
 export async function generateSummaryForPost(
-  post: BlogPost,
+  post: Pick<BlogPost, 'slug' | 'content'>,
   config: ReadySummaryConfig,
-  options?: GenerateSummaryOptions,
+  options?: GenerateSummaryOptions & { publishedPostId?: string },
 ): Promise<ArticleSummaryRecord> {
   const database = options?.database ?? defaultDb
-  const trimmedText = await generateSummaryText(post.content, config, options)
+  const summary = await generateSummaryText(post.content, config, options)
   options?.signal?.throwIfAborted()
-  const contentHash = computeArticleContentHash(post.content)
+  const data = {
+    slug: post.slug,
+    contentHash: computeArticleContentHash(post.content),
+    summary,
+    protocol: config.protocol,
+    model: config.modelId,
+  }
+  const publishedPostId = options?.publishedPostId
+  if (!publishedPostId) return upsertArticleSummary(data, database)
 
-  return await upsertArticleSummary(
-    {
-      slug: post.slug,
-      contentHash,
-      summary: trimmedText,
-      protocol: config.protocol,
-      model: config.modelId,
-    },
-    database,
-  )
+  return database.transaction(async (tx) => {
+    const current = await getManagedPostByKey({ id: publishedPostId }, tx)
+    if (current.published?.content !== post.content || current.published.disableAiSummary) {
+      throw new PostServiceError(409, '公开版本已变化，请重新生成摘要')
+    }
+    options?.signal?.throwIfAborted()
+    return upsertArticleSummary(data, tx)
+  })
 }
 
 export interface SyncSummariesResult {

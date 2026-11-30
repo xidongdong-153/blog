@@ -1,23 +1,27 @@
 ---
-description: '默认模型与凭据、摘要缓存、写作 Agent、Tool 和图片生成'
+description: '默认模型与凭据、文章 Agent、摘要缓存、素材管理和图片生成'
 status: implemented
 paths:
   - 'src/server/modules/ai/**'
   - 'src/server/infra/ai/**'
   - 'src/server/infra/db/schema/ai.ts'
   - 'src/lib/ai-agent.ts'
+  - 'src/lib/ai-article.ts'
+  - 'src/lib/ai-assets.ts'
   - 'src/lib/ai-images.ts'
   - 'src/lib/ai-summary.ts'
   - 'src/app/(site)/admin/ai/**'
   - 'src/app/(site)/_components/admin/ai/**'
+  - 'src/app/(site)/admin/assets/**'
+  - 'src/app/(site)/_components/admin/assets/**'
   - 'scripts/sync-summaries.ts'
 ---
 
-# AI 模型、摘要、写作与生图
+# AI 模型、文章 Agent 与素材
 
 ## 默认模型与凭据
 
-`/admin/ai` 的「模型配置」管理摘要、文章初稿和写作 Agent 共用的默认文本模型。`site_ai_summary_config` 保存协议、Base URL、模型 ID、密钥密文、IV、认证 Tag、掩码、状态和 revision。`site_ai_agent_configs` 保存 Agent 配置和 ISO 时间。表定义见 [AI Schema](../src/server/infra/db/schema/ai.ts)。
+`/admin/ai` 的「模型配置」管理摘要、文章初稿和文章 Agent 共用的默认文本模型。`site_ai_summary_config` 保存协议、Base URL、模型 ID、密钥密文、IV、认证 Tag、掩码、状态和 revision。`site_ai_agent_configs` 保存 Agent 配置和 ISO 时间。表定义见 [AI Schema](../src/server/infra/db/schema/ai.ts)。
 
 协议为 openai-completions、openai-responses、anthropic-messages。模型适配与安全边界在 [summary-model.ts](../src/server/infra/ai/summary-model.ts)，凭据使用 [credential-crypto.ts](../src/server/infra/ai/credential-crypto.ts)的 AES-256-GCM 与 32 字节 Base64 主密钥。
 
@@ -35,32 +39,34 @@ Base URL 必须经过 validateAiBaseUrlAsync 校验：不含账号密码、查�
 | `PUT /api/ai/images/config`    | 接收 `{ baseUrl, modelId, apiKey?, revision }` 并返回保存后的脱敏配置。首次保存用 `revision: 0` 并提供 API Key。                        |
 | `POST /api/ai/images/generate` | 接收 `{ prompt, revision }`。提示词去掉首尾空白后最多 4000 字符。成功时返回 PNG、JPEG 或 WebP 图片字节，失败时返回 `ApiResponse` 错误。 |
 
-模型适配调用自定义 Base URL 下的 `POST /images/generations`，上游需要返回 `data[].b64_json`。请求沿用站长鉴权、来源检查、生产地址校验和重定向限制。上游请求超时为 120 秒，响应上限为 16 MiB，SDK 自动重试关闭。配置页试生成的图片临时保留在浏览器。写作助手调用同一适配器，成功后将图片存入图片库。[图片模型适配](../src/server/infra/ai/image-model.ts)
+模型适配调用自定义 Base URL 下的 `POST /images/generations`，读取 `data[].b64_json`。请求沿用站长鉴权、来源检查、生产地址校验和重定向限制。上游请求超时为 120 秒，响应上限为 16 MiB。模型配置页的试生成结果临时保存在浏览器，文章 Agent 生图成功后自动存入素材库。[图片模型适配](../src/server/infra/ai/image-model.ts)
 
-### 在写作助手中使用图片
+### Agent 生图与文章配图
 
-站长在 `/admin/ai` 打开「助手配置 → 可用能力 → 生成图片」。内置配置默认启用此工具，曾保存自定义配置的站长可自行开启。对话可直接要求独立创作，也可组合要求，例如「写一篇 SQLite 备份文章，画一张深色封面，并给恢复步骤配一张插图」。模型在有需要时才读取图片配置，生图配置缺失时卡片提供设置入口。
+在 `/admin/ai` 的「文章 Agent」对话中，可以要求单独生图、设置文章封面或在工作稿正文特定段落后插图。`generate-image` 每次生成一张，输入包括 `prompt` 和可选的用途、替代文本、尺寸、质量、背景。成功返回 `{ assetId, previewUrl, mediaType, alt }`。图片保存在服务端，对话保留图片引用。
 
-`generate-image` 每次生成一张。输入只要求 `prompt`，`purpose` 可自由描述用途，`alt` 是插图替代文本。可按图像模型支持的能力指定 `size`（例如 `1536x1024`）、`quality`、`background`。成功返回 `{ assetId, previewUrl, mediaType, alt }`。图片字节保存在服务端，只将引用放入对话。相同一轮中的生图调用复用首次调用读取的配置。失败后由用户发起新一轮重试。
+图片卡片可预览、下载、复制公开链接或 Markdown。未保存的初稿可选封面或将多张图追加到正文末尾，再保存草稿。编辑器的「插图」可在光标处插入素材，「文章属性 → 封面 URL」可选择封面。
 
-图片卡片支持查看原图、下载、复制公开地址或公开 Markdown。有未保存的初稿时，可以按篇选一张封面或添加多张正文插图，再点「保存为草稿并编辑」。封面按文章页的 16∶9 裁切预览，正文插图按选取顺序追加到文末。新文章和已有文章也可在编辑器工具栏「插图」从图片库插入光标位置，在「文章属性 → 封面 URL」选择封面。清空对话后，图片仍在图片库。
+### 素材库
 
-### 图片库
+`/admin/assets` 汇总文章 Agent 生成的图片和手动上传的图片。支持素材类型、公开状态、描述或 ID 前缀筛选，并按加入顺序倒序分页。打开详情可编辑图片描述、下载、复制链接或 Markdown。新素材默认仅站长可读。公开地址可供多篇文章和外部页面复用，撤回文章后地址仍有效。
 
-`/admin/images` 汇总写作助手与配置页生成的图片，页头显示总数和已公开数量，可按「全部 / 已公开 / 仅自己」筛选，并按描述或图片 ID 搜索。首屏由 RSC 读取一页，后续页使用响应的 `nextCursor` 续读，每页最多 18 张。
+删除会移除素材条目和原图。若素材 ID 出现在文章工作稿或公开快照的封面、正文中，删除返回 409。编辑素材描述会更新之后插入或复制的 Markdown，已有文章保留各自的替代文本。
 
-点开缩略图在浮层中查看原图、格式、生成时间与图片 ID，可下载、打开原图、复制公开地址或 Markdown。私有图片先就地确认再公开，文案说明地址可被任何人访问且不会随文章撤回失效。页面不提供撤回公开，也不提供删除或修改描述；图片文件缺失时仍展示元数据。选图弹层的「打开图片库」指向此页面。
+素材类型由 `AI_ASSET_TYPES` 和数据库 `type` 字段定义，当前类型是 `image`，上传支持 PNG、JPEG 和 WebP（最多 12 MiB）。旧图片自动归为 `image`。原 `/admin/images` 地址重定向到素材库的图片筛选，旧预览路径和原图地址继续使用。[素材类型](../src/lib/ai-assets.ts) · [素材服务](../src/server/modules/ai/assets.service.ts)
 
-图片库条目使用 `AiImageLibraryItem`（在 `AiImageAsset` 上增加 `createdAt`、`shared`），不扩展 `aiImageAssetSchema`，避免 Tool 输出校验依赖页面字段。读取、搜索与公开状态判断在 [image-assets.service.ts](../src/server/modules/ai/image-assets.service.ts)，页面与浮层在 `src/app/(site)/_components/admin/images/`。
+| 接口                                  | 用途                                                                                                                          |
+| ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/ai/assets`                  | 支持 `type`、`visibility`、`q` 和 `before`。每页最多 18 项，下一页使用 `nextCursor`。计数按类型统计，独立于搜索词和公开状态。 |
+| `POST /api/ai/assets`                 | multipart 上传，字段为 `type=image`、`alt` 和 `file`。                                                                        |
+| `GET /api/ai/assets/:assetId`         | 读取素材详情。                                                                                                                |
+| `PATCH /api/ai/assets/:assetId`       | 提交 `{ alt }` 编辑图片描述。                                                                                                 |
+| `DELETE /api/ai/assets/:assetId`      | 删除素材及文件，仍被文章引用时返回 `409 AI_ASSET_IN_USE`。                                                                    |
+| `GET /api/ai/assets/:assetId/preview` | 站长预览与下载。                                                                                                              |
+| `PUT /api/ai/assets/:assetId/share`   | 开放原图读取并返回稳定地址。                                                                                                  |
+| `GET /api/media/ai/:assetId`          | 稳定地址。私有素材对站长可见，其他访客收到 404。                                                                              |
 
-| 接口                                         | 用途与可见性                                                                                                                                                                                                                                                              |
-| -------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/ai/images/assets`                  | 站长图片库，每页最多 18 张，按生成顺序从新到旧。支持 `before` 游标、`q` 搜索和 `visibility` 筛选（all/public/private）；`q` 匹配描述或图片 ID 前缀，最多 120 字符。响应包含不受筛选影响的 `counts.total` / `counts.shared`。首页省略游标，下一页使用响应的 `nextCursor`。 |
-| `GET /api/ai/images/assets/:assetId/preview` | 站长预览和下载原图。                                                                                                                                                                                                                                                      |
-| `PUT /api/ai/images/assets/:assetId/share`   | 站长主动开放一张图片，重复调用返回同一 `url`。                                                                                                                                                                                                                            |
-| `GET /api/media/ai/:assetId`                 | 稳定资源地址。私有时仅站长可读，其他人得到 404。首次分享或发布包含它的文章后可公开读取。                                                                                                                                                                                  |
-
-草稿封面存稳定地址，正文插图使用标准 Markdown 引用同一地址。发布时从封面和编译后的正文图片收集资源 ID，在同一数据库事务里更新公开快照和图片访问状态。单独下载图片保持私有。已经开放的图片可供多篇文章或外部链接复用，撤回文章后原图地址仍有效。容器路径和备份范围见[部署与排查](deployment.md#生成图片的持久化)。
+封面和正文存稳定地址。发布时从封面和编译后的正文收集图片 ID，在公开文章的同一事务内开放图片。文件保存与备份见[部署与排查](deployment.md#素材持久化)。
 
 ## 公开摘要缓存
 
@@ -87,36 +93,30 @@ pnpm summary:sync
 
 成功生成、通过校验后才 upsert，不先删旧缓存。命令退出 0 只代表 best-effort 不阻断部署，不证明全部生成成功，也不证明模型或数据库在线。
 
-## 写作 Agent 范围
+## 文章 Agent
 
-`/admin/ai` 管理默认模型、内置写作 Agent 和 Tool。HTTP 接口统一由 `src/server/modules/ai/agents.route.ts` 挂载到 Hono；初始页面数据由 RSC 直接调用 service。
+`/admin/ai` 默认打开「文章 Agent」。默认文本模型由「模型配置」管理，工具开关与系统提示词由「助手配置」管理。
 
-共享 schema、DTO 和限制位于 `src/lib/ai-agent.ts`。服务端注册及执行在 `src/server/modules/ai/`，不把执行函数或解密后的凭据传给客户端。
+| 接口                               | 请求与结果                                                                               |
+| ---------------------------------- | ---------------------------------------------------------------------------------------- |
+| `GET /api/ai/agents`               | 返回 `AiAgentDto[]`，包含内置的 `article`。                                              |
+| `PUT /api/ai/agents/article`       | 接收 `{ revision, modelConfigId: 'default', systemPrompt, toolIds }`，返回保存后的配置。 |
+| `GET /api/ai/tools`                | 返回工具名称、用途和输入输出说明。                                                       |
+| `POST /api/ai/agents/article/chat` | 接收 SDK 的 `{ messages }`，返回 UI message SSE。                                        |
 
-## Agent 接口与存储
+原 `/agents/writer` 配置和对话地址指向同一 Agent。迁移将已保存的 `writer` 改为 `article`，保留自定义提示词和旧工具选择，并加入文章查改增四项工具。保存配置使用 revision 条件更新。[数据库迁移](../src/server/infra/db/migrations/0011_ai_assets_article_agent.sql)
 
-| 接口                              | 请求与结果                                                                                 |
-| --------------------------------- | ------------------------------------------------------------------------------------------ |
-| `GET /api/ai/agents`              | 返回 `AiAgentDto[]`，目前只有 `writer`。                                                   |
-| `PUT /api/ai/agents/writer`       | 接收 `{ revision, modelConfigId: 'default', systemPrompt, toolIds }`，返回更新后的 Agent。 |
-| `GET /api/ai/tools`               | 返回注册 Tool 的名称、用途、输入输出说明。                                                 |
-| `POST /api/ai/agents/writer/chat` | 接收 SDK 的 `{ messages }`，返回原生 UI message SSE。                                      |
+| 工具              | 操作                                                                                                                 |
+| ----------------- | -------------------------------------------------------------------------------------------------------------------- |
+| `post-list`       | 按标题、slug 或状态分页查找文章，返回 ID、标题和工作稿版本。                                                         |
+| `post-read`       | 按 ID 或完整 slug 读取工作稿或公开版本的文章属性和正文，使用 `nextOffset` 续读长正文。                               |
+| `post-create`     | 根据 slug、文章属性和正文直接创建工作稿。                                                                            |
+| `post-update`     | 使用当前工作稿版本只保存指定字段，可替换整篇正文、精确替换片段或插入图片。发布在原编辑器中进行。                     |
+| `article-summary` | 按文章 ID、slug 或给出的完整正文生成摘要。指定文章时默认用工作稿。明确要求保存公开摘要时，用已发布正文更新摘要缓存。 |
+| `post-draft`      | 根据概述生成可审阅的初稿，用户可从卡片保存为新工作稿。                                                               |
+| `generate-image`  | 每次生成一张图片并保存到素材库。                                                                                     |
 
-`getAiAgents(database?)` 读取配置，没有记录时返回内置默认值，不在 GET 中写库。`saveWriterAgent(input, database?)` 在 revision 为 0 时首次插入，后续以旧 revision 为条件更新。
-
-`site_ai_agent_configs` 保存 Agent ID、默认模型引用、提示词、Tool ID 列表、revision 和 ISO 时间。写作 Agent 使用 `site_ai_summary_config` 中的默认文本模型。
-
-## 对话与 Tool 执行
-
-- `writer` 支持 `article-summary`、`post-draft` 和 `generate-image`，允许列表由服务端读取。目录和执行使用同一注册信息。
-- `article-summary` 输入 `{ content }`，输出 `{ summary }`。调用纯 `generateSummaryText`，不写 `site_article_summaries`。原 `generateSummaryForPost` 仍负责公开缓存写入。
-- `post-draft` 输入 `{ overview }`，输出 `{ draft }`。复用 `generatePostDraft` 与内部 `submit_post_draft` 结构/MDX 校验，不自动保存或发布。
-- 使用 AI SDK 7 `ToolLoopAgent`、`createAgentUIStreamResponse` 与客户端 `useChat`。不要另造 SSE 协议或解析器。
-- 每轮固定模型和 Agent 配置快照；metadata 包含 `runId`、`modelId`、`modelRevision`、`agentRevision`。
-- 请求最多 512 KiB、40 条历史消息、单条文字最多 32000 字符；提示词最多 12000 字符。初稿概述继续限制 4000 字符。
-- 工具串行执行。启用生图时每轮最多 5 步、4 次工具调用，总期限 600 秒，可组合初稿和多幅配图。摘要和初稿合计仍最多调用 2 次。未启用生图时每轮最多 4 步、2 次工具调用，总期限 180 秒。取消信号传入模型请求和图片写入。
-- 上游 Base URL、重定向、凭据和响应大小限制沿用 `src/server/infra/ai/`。不输出 Key、正文或原始上游响应。
-- 普通 HTTP 失败保持 `ApiResponse.error` 并增加可选 `code`；流内错误为安全的 `{ code, message }` JSON 文本。前端按 code 提供恢复入口，不匹配错误文案。
+每轮固定模型和 Agent 配置快照。AI SDK 串行执行工具，每轮最多 8 次工具调用，其中最多 4 次生图。启用生图时总期限 600 秒，其余为 180 秒。请求最多 512 KiB、40 条历史消息、单条文字 32000 字符，系统提示词最多 12000 字符。摘要缓存成功写入后使用已发布正文的哈希匹配读者页面。[工具定义](../src/server/modules/ai/tools.registry.ts) · [文章工具规则](../src/lib/ai-article.ts)
 
 ## 校验与错误
 
@@ -150,9 +150,7 @@ pnpm summary:sync
 
 ## 容易写错的地方
 
-错误：聊天摘要直接调用 `generateSummaryForPost`，把一次试写更新到公开缓存。
-
-正确：聊天调用 `generateSummaryText`；公开摘要同步继续通过缓存包装函数处理正文哈希和落库。
+聊天摘要默认调用 `generateSummaryText`。公开摘要的同步和显式保存使用 `generateSummaryForPost` 写入缓存。
 
 错误：以 `error.includes('AI 设置')` 判断是否展示配置入口。
 

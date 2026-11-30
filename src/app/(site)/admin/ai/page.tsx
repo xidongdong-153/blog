@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { AiWorkspace } from '@/app/(site)/_components/admin/ai/ai-workspace'
 import { AiThemeProvider } from '@/app/(site)/_components/admin/ui/ai-theme-provider'
-import { WRITER_AGENT } from '@/server/modules/ai/agents.registry'
+import { ARTICLE_AGENT } from '@/server/modules/ai/agents.registry'
 import { getAiAgents } from '@/server/modules/ai/agents.service'
 import { getAiImageConfig } from '@/server/modules/ai/images.service'
 import { getAiSummaryConfig, isAiMasterKeyAvailable } from '@/server/modules/ai/summary-config.service'
@@ -25,7 +25,7 @@ export default async function AiPage() {
         initialModelConfig={modelConfig}
         initialImageConfig={imageConfig}
         tools={getAiTools()}
-        defaultSystemPrompt={WRITER_AGENT.systemPrompt}
+        defaultSystemPrompt={ARTICLE_AGENT.systemPrompt}
         masterKeyAvailable={isAiMasterKeyAvailable()}
       />
     </AiThemeProvider>

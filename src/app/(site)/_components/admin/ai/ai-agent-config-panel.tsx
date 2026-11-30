@@ -15,7 +15,7 @@ import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/colla
 import { Switch } from '../ui/switch'
 import { Textarea } from '../ui/textarea'
 
-/** 写作助手配置弹框：复用站内搜索面板的触发源展开动效、磨砂遮罩与焦点归还。 */
+/** 文章 Agent 配置弹框：复用站内搜索面板的触发源展开动效、磨砂遮罩与焦点归还。 */
 export function AiAgentConfigPanel({
   open,
   triggerRef,

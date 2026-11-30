@@ -126,7 +126,7 @@ export function AdminPortalMatrix({ aiService, engagement, system }: AdminPortal
       statusTone: isAiReady ? 'ok' : aiService.status === 'needs_check' ? 'warn' : 'error',
       icon: <Cpu className="size-4" aria-hidden="true" />,
       title: 'AI',
-      description: '管理模型、写作 Agent 与 Tool。',
+      description: '配置模型和文章 Agent。',
       meta: [
         { label: '协议', value: aiService.protocol },
         { label: '模型', value: aiService.modelId || '未配置模型' },

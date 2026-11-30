@@ -1,8 +1,9 @@
 'use client'
 
+import type { AiQuickTaskId } from './ai-conversation'
 import type { DraftImagePlacement, DraftImages } from './ai-image-tool-message'
 import type { DraftSaveState } from './ai-tool-message'
-import type { AiAgentConfigInput, AiAgentDto, AiAgentMessage, AiToolDto, AiToolId } from '@/lib/ai-agent'
+import type { AiAgentConfigInput, AiAgentDto, AiAgentMessage, AiToolDto } from '@/lib/ai-agent'
 import type { AiImageAsset, AiImageConfigDto } from '@/lib/ai-images'
 import type { GeneratedPostDraft } from '@/lib/post-draft'
 import type { ManagedPost } from '@/lib/posts'
@@ -13,7 +14,13 @@ import { DefaultChatTransport } from 'ai'
 import { Cpu, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useMemo, useRef, useState } from 'react'
-import { aiAgentConfigInputSchema, MAX_AI_MESSAGE_LENGTH, MAX_AI_MESSAGES, MAX_AI_REQUEST_BYTES } from '@/lib/ai-agent'
+import {
+  AI_AGENT_ID,
+  aiAgentConfigInputSchema,
+  MAX_AI_MESSAGE_LENGTH,
+  MAX_AI_MESSAGES,
+  MAX_AI_REQUEST_BYTES,
+} from '@/lib/ai-agent'
 import { imageMarkdown, publicImageUrl } from '@/lib/ai-images'
 import { ApiRequestError } from '@/lib/api-error'
 import { generatedPostDraftSchema } from '@/lib/post-draft'
@@ -39,18 +46,21 @@ import { aiRequest } from './ai-request'
 import { AiSummarySettingsForm } from './ai-summary-settings-form'
 import { useModelSettings } from './use-model-settings'
 
-function buildTaskMessage(task: AiToolId | null, text: string): string {
+const ARTICLE_AGENT_PATH = `/agents/${AI_AGENT_ID}`
+
+function buildTaskMessage(task: AiQuickTaskId | null, text: string): string {
+  if (task === 'post-list') return `请按以下条件查找或列出文章：\n\n${text}`
   if (task === 'generate-image') return `请使用 generate-image 工具，按以下要求生成图片：\n\n${text}`
   if (task === 'post-draft') {
     return `请调用文章初稿 Tool，根据以下概述生成文章初稿：\n\n${text}`
   }
   if (task === 'article-summary') {
-    return `请调用文章摘要 Tool，为以下正文生成摘要：\n\n${text}`
+    return `请调用文章摘要 Tool，按以下要求为指定文章或正文生成摘要：\n\n${text}`
   }
   return text
 }
 
-/** 站长 AI 工作台，提供写作助手、默认模型配置和图片生成。 */
+/** 站长 AI 工作台，提供文章 Agent、默认模型配置和图片生成。 */
 export function AiWorkspace({
   initialAgents,
   initialModelConfig,
@@ -72,7 +82,7 @@ export function AiWorkspace({
   const showingImages = tabParam === 'images'
   const tab = showingImages || tabParam === 'models' || tabParam === 'model' ? 'models' : 'agents'
 
-  const [agent, setAgent] = useState(initialAgents.find((item) => item.id === 'writer') ?? null)
+  const [agent, setAgent] = useState(initialAgents.find((item) => item.id === AI_AGENT_ID) ?? null)
   const [configOpen, setConfigOpen] = useState(false)
   const [agentDraft, setAgentDraft] = useState<AiAgentConfigInput>({
     revision: agent?.revision ?? 0,
@@ -91,7 +101,7 @@ export function AiWorkspace({
   const [agentError, setAgentError] = useState('')
   const [agentMessage, setAgentMessage] = useState('')
   const [input, setInput] = useState('')
-  const [selectedTask, setSelectedTask] = useState<AiToolId | null>(null)
+  const [selectedTask, setSelectedTask] = useState<AiQuickTaskId | null>(null)
   const [notice, setNotice] = useState('')
   const [session, setSession] = useState(0)
   const [clearOpen, setClearOpen] = useState(false)
@@ -107,11 +117,11 @@ export function AiWorkspace({
   const runEpoch = useRef(0)
 
   const transport = useMemo(
-    () => new DefaultChatTransport<AiAgentMessage>({ api: '/api/ai/agents/writer/chat', fetch: fetchAiChat }),
+    () => new DefaultChatTransport<AiAgentMessage>({ api: `/api/ai${ARTICLE_AGENT_PATH}/chat`, fetch: fetchAiChat }),
     [],
   )
   const chat = useChat<AiAgentMessage>({
-    id: `writer-${session}`,
+    id: `${AI_AGENT_ID}-${session}`,
     transport,
     throttle: 60,
     onFinish: ({ isAbort, isDisconnect, isError }) => {
@@ -222,7 +232,7 @@ export function AiWorkspace({
     setAgentError('')
     setAgentMessage('')
     try {
-      const next = await aiRequest<AiAgentDto>('/agents/writer', 'PUT', parsed.data)
+      const next = await aiRequest<AiAgentDto>(ARTICLE_AGENT_PATH, 'PUT', parsed.data)
       setAgent(next)
       setAgentDraft({
         revision: next.revision,
@@ -347,7 +357,7 @@ export function AiWorkspace({
   if (!agent) {
     return (
       <Callout.Root color="red" role="alert">
-        <Callout.Text>写作助手暂不可用，请刷新页面重试。</Callout.Text>
+        <Callout.Text>文章 Agent 暂不可用，请刷新页面重试。</Callout.Text>
       </Callout.Root>
     )
   }
@@ -363,7 +373,7 @@ export function AiWorkspace({
       <Tabs value={tab} onValueChange={selectTab} className="min-w-0 gap-5">
         <TabsList variant="line" aria-label="AI 工作台" className="max-w-full flex-wrap border-b border-border pb-1">
           <TabsTrigger value="agents">
-            写作助手
+            文章 Agent
             {agentDirty && <Badge color="gray">未保存</Badge>}
           </TabsTrigger>
           <TabsTrigger value="models">模型配置</TabsTrigger>
@@ -521,7 +531,7 @@ export function AiWorkspace({
           <AlertDialogHeader>
             <AlertDialogTitle>开始新对话？</AlertDialogTitle>
             <AlertDialogDescription>
-              将清空当前对话和未保存的初稿预览。已生成的图片仍可在文章编辑器的图片库中找到。
+              将清空当前对话和未保存的初稿预览。已保存的工作稿和图片可在文章或素材中继续使用。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

@@ -30,8 +30,8 @@ const PROTOCOL_SHORT_LABELS: Record<SummaryProtocol, string> = {
 }
 
 const SHARED_CAPABILITIES = [
-  { name: '写作助手对话', note: '/admin/ai 实时对话与工具调用' },
-  { name: '文章初稿生成', note: '文章编辑器与写作助手初稿' },
+  { name: '文章 Agent 对话', note: '/admin/ai 实时对话与工具调用' },
+  { name: '文章初稿生成', note: '文章编辑器与文章 Agent' },
   { name: '公开摘要同步', note: 'pnpm summary:sync 批量生成' },
 ] as const
 
@@ -44,7 +44,7 @@ function parseHost(url: string | undefined): string | null {
   }
 }
 
-/** 维护写作助手、文章初稿与公开摘要共用的默认模型配置；桌面端左表单、右实时状态摘要。 */
+/** 维护文章 Agent、文章初稿与公开摘要共用的默认模型配置；桌面端左表单、右实时状态摘要。 */
 export function AiSummarySettingsForm({ state, running }: { state: ModelSettingsState; running: boolean }) {
   const busy = Boolean(state.operation) || running
   const clearTriggerRef = useRef<HTMLButtonElement | null>(null)
@@ -377,7 +377,7 @@ export function AiSummarySettingsForm({ state, running }: { state: ModelSettings
                 <Flex direction="column" gap="3" className="border-t border-hair pt-5">
                   {running && (
                     <Text size="2" color="gray">
-                      写作助手正在回复中，结束后可修改模型配置。
+                      文章 Agent 正在回复中，结束后可修改模型配置。
                     </Text>
                   )}
                   {state.error && (
@@ -525,7 +525,7 @@ export function AiSummarySettingsForm({ state, running }: { state: ModelSettings
           <AlertDialogHeader>
             <AlertDialogTitle>清除已保存的 API Key？</AlertDialogTitle>
             <AlertDialogDescription>
-              清除后默认模型会立即停用，写作助手、文章初稿与公开摘要都将暂停，直到重新输入 Key 并验证通过。
+              清除后默认模型会立即停用，文章 Agent、文章初稿与公开摘要都将暂停，直到重新输入 Key 并验证通过。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

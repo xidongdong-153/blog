@@ -43,18 +43,20 @@ function AlertDialogOverlay({ className, ...props }: React.ComponentProps<typeof
 
 function AlertDialogContent({
   className,
+  overlayClassName,
   size = 'default',
   ref,
   onCloseAutoFocus,
   ...props
 }: React.ComponentProps<typeof AlertDialogPrimitive.Content> & {
+  overlayClassName?: string
   size?: 'default' | 'sm'
 }) {
   const motionRef = useOverlayContent(ref)
   const returnFocus = useOverlayReturnFocus(onCloseAutoFocus)
   return (
     <AlertDialogPortal>
-      <AlertDialogOverlay />
+      <AlertDialogOverlay className={overlayClassName} />
       <AlertDialogPrimitive.Content
         data-slot="alert-dialog-content"
         ref={motionRef}

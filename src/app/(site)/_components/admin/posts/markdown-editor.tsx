@@ -341,7 +341,7 @@ export function MarkdownEditor({
         <Toolbar.Separator className="mx-1 h-4 w-px bg-hair" />
 
         <AiImagePicker
-          label="从图片库插入正文"
+          label="从素材库插入正文"
           disabled={disabled || !editor}
           onPick={(image) => {
             if (!editor?.isEditable) return
@@ -355,7 +355,7 @@ export function MarkdownEditor({
               variant="ghost"
               size="sm"
               disabled={disabled || !editor}
-              aria-label="从图片库插入正文"
+              aria-label="从素材库插入正文"
               className="gap-1 px-2 text-muted-foreground hover:text-foreground"
             >
               <ImageIcon aria-hidden="true" />

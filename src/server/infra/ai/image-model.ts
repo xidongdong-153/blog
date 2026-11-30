@@ -8,7 +8,7 @@ const imageFetch = createRestrictedFetch({ timeoutMs: 120_000, maxResponseBytes:
 const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
 const jpegSignature = Buffer.from([0xff, 0xd8, 0xff])
 
-function imageMediaType(bytes: Uint8Array): AiImageMediaType | null {
+export function detectImageMediaType(bytes: Uint8Array): AiImageMediaType | null {
   const header = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 12))
   if (header.subarray(0, pngSignature.length).equals(pngSignature)) return 'image/png'
   if (header.subarray(0, jpegSignature.length).equals(jpegSignature)) return 'image/jpeg'
@@ -47,7 +47,7 @@ export async function generateAiImage(
       abortSignal: signal,
     })
     const bytes = image.uint8Array
-    const mediaType = imageMediaType(bytes)
+    const mediaType = detectImageMediaType(bytes)
     if (!mediaType) throw invalidImageResponse()
     return { bytes, mediaType }
   } catch (error) {

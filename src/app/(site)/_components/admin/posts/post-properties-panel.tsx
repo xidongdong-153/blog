@@ -181,12 +181,12 @@ export function PostPropertiesPanel({
                 封面 URL
               </label>
               <AiImagePicker
-                label="从图片库选择封面"
+                label="从素材库选择封面"
                 disabled={busy}
                 onPick={(_image, url) => onDocumentChange('heroImage', url)}
               >
                 <Button size="sm" variant="link" disabled={busy}>
-                  从图片库选择
+                  从素材库选择
                 </Button>
               </AiImagePicker>
             </div>

@@ -2,12 +2,18 @@ import type { AppDatabase } from '@/server/infra/db/client'
 import type { AuthSession } from '@/server/modules/auth/auth.service'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { MAX_AI_REQUEST_BYTES } from '@/lib/ai-agent'
+import { AI_AGENT_ID, MAX_AI_REQUEST_BYTES } from '@/lib/ai-agent'
 import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
 import { requireAiAdmin } from './admin-middleware'
 import { AiAgentServiceError } from './agents.errors'
-import { chatWithWriterAgent, getAiAgents, saveWriterAgent } from './agents.service'
+import { chatWithArticleAgent, getAiAgents, saveArticleAgent } from './agents.service'
 import { getAiTools } from './tools.registry'
+
+function isArticleAgent(agentId: string): boolean {
+  return agentId === AI_AGENT_ID || agentId === 'writer'
+}
+
+const agentNotFound = () => createFailureResponse('Agent 不存在', undefined, 'AI_AGENT_NOT_FOUND')
 
 export function createAgentsRoute(
   options: {
@@ -32,18 +38,20 @@ export function createAgentsRoute(
     return c.json(createFailureResponse('AI 操作失败，请稍后重试', undefined, 'AI_INTERNAL_ERROR'), 500)
   })
   route.get('/agents', async (c) => c.json(createSuccessResponse(await getAiAgents(options.database))))
-  route.put('/agents/writer', async (c) => {
-    const saved = await saveWriterAgent(await c.req.json(), options.database)
+  route.put('/agents/:agentId', async (c) => {
+    if (!isArticleAgent(c.req.param('agentId'))) return c.json(agentNotFound(), 404)
+    const saved = await saveArticleAgent(await c.req.json(), options.database)
     return c.json(createSuccessResponse(saved))
   })
   route.get('/tools', (c) => c.json(createSuccessResponse(getAiTools())))
-  route.post('/agents/writer/chat', async (c) => {
+  route.post('/agents/:agentId/chat', async (c) => {
+    if (!isArticleAgent(c.req.param('agentId'))) return c.json(agentNotFound(), 404)
     const body: unknown = await c.req.json()
     if (!body || typeof body !== 'object' || !('messages' in body))
       throw new AiAgentServiceError('AI_INVALID_REQUEST', '请提供对话消息')
-    return chatWithWriterAgent(body.messages, { database: options.database, signal: c.req.raw.signal })
+    return chatWithArticleAgent(body.messages, { database: options.database, signal: c.req.raw.signal })
   })
-  route.all('/agents/*', (c) => c.json(createFailureResponse('Agent 不存在', undefined, 'AI_AGENT_NOT_FOUND'), 404))
+  route.all('/agents/*', (c) => c.json(agentNotFound(), 404))
   return route
 }
 

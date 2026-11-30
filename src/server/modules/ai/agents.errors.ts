@@ -1,13 +1,14 @@
 import { CredentialCryptoError } from '@/server/infra/ai/credential-crypto'
 import { classifyAiError, SummaryModelError } from '@/server/infra/ai/summary-model'
 import { PostDraftServiceError } from '@/server/modules/posts/posts-draft.service'
+import { isPostWriteBusy, PostServiceError } from '@/server/modules/posts/posts.service'
 import { AiImageError } from './images.service'
 
 export class AiAgentServiceError extends Error {
   constructor(
     readonly code: string,
     message: string,
-    readonly statusCode: 400 | 401 | 403 | 408 | 409 | 413 | 500 | 502 | 503 | 504 = 400,
+    readonly statusCode: 400 | 401 | 403 | 404 | 408 | 409 | 413 | 500 | 502 | 503 | 504 = 400,
   ) {
     super(message)
     this.name = 'AiAgentServiceError'
@@ -16,8 +17,10 @@ export class AiAgentServiceError extends Error {
 
 export function safeAgentError(error: unknown): AiAgentServiceError {
   if (error instanceof AiAgentServiceError) return error
-  if (error instanceof PostDraftServiceError)
+  if (error instanceof PostDraftServiceError || error instanceof PostServiceError)
     return new AiAgentServiceError(error.code, error.message, error.statusCode)
+  if (isPostWriteBusy(error))
+    return new AiAgentServiceError('POST_WRITE_BUSY', '文章正在被其他请求修改，请稍后重试', 409)
   const classified = classifyAiError(error)
   if (classified.code === 'UPSTREAM_TIMEOUT')
     return new AiAgentServiceError('AI_RUN_TIMEOUT', 'AI 运行超时，请缩短内容后重试', 504)

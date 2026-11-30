@@ -1,20 +1,19 @@
-import type { AiImageLibraryItem } from '@/lib/ai-images'
+import type { AiAssetLibraryItem } from '@/lib/ai-assets'
 import Image from 'next/image'
 import { formatDate } from '@/lib/date'
 
-const MEDIA_TYPE_LABELS: Record<AiImageLibraryItem['mediaType'], string> = {
+const MEDIA_TYPE_LABELS: Record<AiAssetLibraryItem['mediaType'], string> = {
   'image/png': 'PNG',
   'image/jpeg': 'JPEG',
   'image/webp': 'WebP',
 }
 
-/** 图片库网格卡片：缩略图、描述与公开状态，点击交给上层打开详情浮层。 */
 export function ImageLibraryCard({
   image,
   onOpen,
 }: {
-  image: AiImageLibraryItem
-  onOpen: (image: AiImageLibraryItem, trigger: HTMLButtonElement) => void
+  image: AiAssetLibraryItem
+  onOpen: (image: AiAssetLibraryItem, trigger: HTMLButtonElement) => void
 }) {
   return (
     <li className="min-w-0">

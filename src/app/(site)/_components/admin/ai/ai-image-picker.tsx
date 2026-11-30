@@ -62,7 +62,7 @@ function ImageChoices({ label, onPick }: Pick<ImagePickerProps, 'label' | 'onPic
 
   useEffect(() => {
     const controller = new AbortController()
-    const path = before === null ? '/images/assets' : `/images/assets?before=${before}`
+    const path = before === null ? '/assets?type=image' : `/assets?type=image&before=${before}`
     void aiRequest<AiImageAssetPage>(path, 'GET', undefined, controller.signal)
       .then((page) => {
         if (controller.signal.aborted) return
@@ -70,7 +70,7 @@ function ImageChoices({ label, onPick }: Pick<ImagePickerProps, 'label' | 'onPic
         setNextCursor(page.nextCursor)
       })
       .catch(() => {
-        if (!controller.signal.aborted) setLoadError('图片库加载失败。')
+        if (!controller.signal.aborted) setLoadError('素材库加载失败。')
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false)
@@ -83,8 +83,8 @@ function ImageChoices({ label, onPick }: Pick<ImagePickerProps, 'label' | 'onPic
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="text-sm font-medium">{label}</h3>
         <Button asChild variant="link" size="sm">
-          <Link href="/admin/images" target="_blank" rel="noopener noreferrer">
-            打开图片库
+          <Link href="/admin/assets?type=image" target="_blank" rel="noopener noreferrer">
+            打开素材库
           </Link>
         </Button>
       </div>
@@ -112,7 +112,7 @@ function ImageChoices({ label, onPick }: Pick<ImagePickerProps, 'label' | 'onPic
         </p>
       )}
       {!loading && !loadError && !items.length && (
-        <p className="text-sm text-muted-foreground">写作助手生成的图片会出现在这里。</p>
+        <p className="text-sm text-muted-foreground">上传和文章 Agent 生成的图片会出现在这里。</p>
       )}
       {loadError ? (
         <div className="flex items-center gap-2 text-sm" role="alert">

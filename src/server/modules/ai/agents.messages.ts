@@ -1,10 +1,20 @@
 import type { AiAgentMessage } from '@/lib/ai-agent'
 import { z } from 'zod/v3'
 import { AI_TOOL_IDS, MAX_AI_MESSAGE_LENGTH, MAX_AI_MESSAGES } from '@/lib/ai-agent'
+import {
+  articleSummaryToolInputSchema,
+  articleSummaryToolOutputSchema,
+  postCreateToolInputSchema,
+  postListToolInputSchema,
+  postListToolOutputSchema,
+  postReadToolInputSchema,
+  postReadToolOutputSchema,
+  postUpdateToolInputSchema,
+  postWriteToolOutputSchema,
+} from '@/lib/ai-article'
 import { aiImageAssetSchema, aiImageToolInputSchema } from '@/lib/ai-images'
 import { generatedPostDraftSchema, postDraftRequestSchema } from '@/lib/post-draft'
 import { AiAgentServiceError } from './agents.errors'
-import { summaryToolInputSchema } from './tools.registry'
 
 const partSchema = z.object({ type: z.string().max(100) }).passthrough()
 const messageSchema = z.object({
@@ -58,33 +68,63 @@ export function parseAgentMessages(input: unknown): AiAgentMessage[] {
           parts.push({ type: 'text', text: '上轮 Tool 调用失败，未产生可用结果。' })
           continue
         }
-        if (id === 'article-summary') {
-          parts.push({
-            type: 'tool-article-summary',
-            toolCallId: toolPart.toolCallId,
-            state: 'output-available',
-            input: summaryToolInputSchema.parse(toolPart.input),
-            output: z
-              .object({ summary: z.string().min(1).max(260) })
-              .strict()
-              .parse(toolPart.output),
-          })
-        } else if (id === 'post-draft') {
-          parts.push({
-            type: 'tool-post-draft',
-            toolCallId: toolPart.toolCallId,
-            state: 'output-available',
-            input: postDraftRequestSchema.parse(toolPart.input),
-            output: z.object({ draft: generatedPostDraftSchema }).strict().parse(toolPart.output),
-          })
-        } else {
-          parts.push({
-            type: 'tool-generate-image',
-            toolCallId: toolPart.toolCallId,
-            state: 'output-available',
-            input: aiImageToolInputSchema.parse(toolPart.input),
-            output: aiImageAssetSchema.parse(toolPart.output),
-          })
+        const completed = { toolCallId: toolPart.toolCallId, state: 'output-available' as const }
+        switch (id) {
+          case 'post-list':
+            parts.push({
+              ...completed,
+              type: 'tool-post-list',
+              input: postListToolInputSchema.parse(toolPart.input),
+              output: postListToolOutputSchema.parse(toolPart.output),
+            })
+            break
+          case 'post-read':
+            parts.push({
+              ...completed,
+              type: 'tool-post-read',
+              input: postReadToolInputSchema.parse(toolPart.input),
+              output: postReadToolOutputSchema.parse(toolPart.output),
+            })
+            break
+          case 'post-create':
+            parts.push({
+              ...completed,
+              type: 'tool-post-create',
+              input: postCreateToolInputSchema.parse(toolPart.input),
+              output: postWriteToolOutputSchema.parse(toolPart.output),
+            })
+            break
+          case 'post-update':
+            parts.push({
+              ...completed,
+              type: 'tool-post-update',
+              input: postUpdateToolInputSchema.parse(toolPart.input),
+              output: postWriteToolOutputSchema.parse(toolPart.output),
+            })
+            break
+          case 'article-summary':
+            parts.push({
+              ...completed,
+              type: 'tool-article-summary',
+              input: articleSummaryToolInputSchema.parse(toolPart.input),
+              output: articleSummaryToolOutputSchema.parse(toolPart.output),
+            })
+            break
+          case 'post-draft':
+            parts.push({
+              ...completed,
+              type: 'tool-post-draft',
+              input: postDraftRequestSchema.parse(toolPart.input),
+              output: z.object({ draft: generatedPostDraftSchema }).strict().parse(toolPart.output),
+            })
+            break
+          case 'generate-image':
+            parts.push({
+              ...completed,
+              type: 'tool-generate-image',
+              input: aiImageToolInputSchema.parse(toolPart.input),
+              output: aiImageAssetSchema.parse(toolPart.output),
+            })
         }
       }
       if (!parts.length) throw new Error('empty message')

@@ -7,7 +7,7 @@ import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-o
 import { referencedImageAssetId } from '@/lib/ai-images'
 import { postInputSchema } from '@/lib/posts'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { aiImageAssets, articleSummaries } from '@/server/infra/db/schema/ai'
+import { aiAssets, articleSummaries } from '@/server/infra/db/schema/ai'
 import { comments } from '@/server/infra/db/schema/comments'
 import { posts } from '@/server/infra/db/schema/posts'
 import { siteConfig } from '@/site.config'
@@ -402,10 +402,10 @@ export async function commitPostPublication(
   for (let start = 0; start < imageIds.length; start += 250) {
     const ids = imageIds.slice(start, start + 250)
     const shared = await database
-      .update(aiImageAssets)
+      .update(aiAssets)
       .set({ shared: true })
-      .where(inArray(aiImageAssets.assetId, ids))
-      .returning({ id: aiImageAssets.assetId })
+      .where(and(inArray(aiAssets.assetId, ids), eq(aiAssets.type, 'image'), isNull(aiAssets.deletedAt)))
+      .returning({ id: aiAssets.assetId })
     if (shared.length !== ids.length)
       throw new PostServiceError(400, '文章引用的生成图片已不存在，请重新选择图片', 'POST_IMAGE_NOT_FOUND')
   }

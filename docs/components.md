@@ -155,13 +155,13 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
   - 标题直接写模块名称，不堆砌装饰性英文 eyebrow/kicker；不向界面暴露内部并发锁字段（如 `版本 rN`）或研发视角标签。
 - **样式技术栈边界**：新增后台页面与通用组件优先使用标准 Tailwind + `admin/ui/`；不再为普通后台页引入新的 Radix Themes 依赖，避免样式体系混用。
 
-- **图片库**：`/admin/images` 用网格浏览生成图片，筛选与搜索写入 URL 查询参数，首屏 RSC 读取、后续页按游标续读。详情浮层复用 `site/use-overlay-motion.ts`、`PaperSurface` 与 `site/overlay-scroll-lock.ts`，从缩略图展开并归还焦点。缩略图与详情直接读取站长预览接口，不经过 Next 图片优化。
+- **素材库**在 `/admin/assets` 管理图片。类型、公开状态和搜索词写入 URL，首屏由 RSC 读取，后续页按游标续读。详情浮层复用 `site/use-overlay-motion.ts`、`PaperSurface` 与 `site/overlay-scroll-lock.ts`，从缩略图展开并归还焦点。删除使用共享 `AlertDialog`。
 
 ## Admin AI 组件
 
 在遵循上方「Admin 通用界面与表单约定」的基础上，`/admin/ai`（`_components/admin/ai/`）的特有约定如下：
 
-- 顶层收拢为 **写作助手** 与 **模型配置** 两个 Tab（兼容 `?tab=models` 外链），打开默认直达写作助手对话，不保留单 Agent 卡片中转页与独立 `Tool 列表` Tab。
+- 顶层提供 **文章 Agent** 与 **模型配置** 两个 Tab。默认直达文章 Agent 对话，`?tab=models` 直达模型配置。
 - 工作区主体挂载 `AiThemeProvider` 同步站点明暗主题；`ai-agent-config-panel.tsx` 负责助手配置弹框，内含系统提示词（支持「恢复默认」与「放弃修改」）及原 Tool 能力开关与折叠的输入/输出说明。
 - **默认模型配置**（`ai-summary-settings-form.tsx`、`use-model-settings.ts`）：第 1 步「连接与凭据」提供常见服务商快捷预设、随协议联动的地址示例及更换域名不沿用旧 Key 提醒；第 2 步「选择模型」支持自由输入与可搜索弹窗挑选（保存保留已拉取列表）；主操作「保存并测试启用」按顺序调用 `PUT /summary-config` 与 `POST /summary-config/check`，右栏吸顶展示当前模型、接口协议、服务域名、凭据掩码、上次验证时间（`checkedAt`）与共用范围。
 - **对话与气泡排版**（`ai-conversation.tsx`、`ai-tool-message.tsx`）：1 对 1 私聊去掉每条消息上方的重复名字行，头像与气泡顶部对齐；统一合并空助手消息与加载占位，避免流式首字前或提前停止后出现双头像或空行。用户气泡采用松烟墨青渐变（深色模式转为低饱和青玄墨沁玻璃底与细青边），助手气泡与思考态对齐 `PaperSurface` 纸面质感并附带悬停复制按钮。快捷写作工具（生成文章初稿 / 提炼文章摘要 / 生成图片）以可取消的任务标签挂载在输入框上方，不覆盖已有输入。
@@ -210,8 +210,8 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
 | 工位、访客与文章在读说明                                    | `home/presence.tsx`、`visitor/visitor-stats.tsx`、`visitor/article-viewer-count.tsx`     |
 | 年度记录节点、首页图标标签                                  | `home/yearly-timeline.tsx`、`home/hero.tsx`                                              |
 | 后台确认框、下拉及子菜单、日历与快捷键浮窗、Tooltip、Select | `admin/ui/` 共享组件；覆盖文章管理、编辑器和 AI 设置入口                                 |
-| 后台图片详情                                                | `admin/images/image-detail-dialog.tsx`；从缩略图展开并收回                               |
-| 后台写作助手配置弹框                                        | `admin/ai/ai-agent-config-panel.tsx`；复用 `site/use-search-motion.ts` 与 `PaperSurface` |
+| 后台图片详情                                                | `admin/assets/image-detail-dialog.tsx`；从缩略图展开并收回                               |
+| 后台文章 Agent 配置弹框                                     | `admin/ai/ai-agent-config-panel.tsx`；复用 `site/use-search-motion.ts` 与 `PaperSurface` |
 | 后台文章属性抽屉、通知                                      | `admin/posts/post-editor.tsx`、`admin/admin-ui-provider.tsx`                             |
 
 上表路径均相对 `src/app/(site)/_components/`。正文内的 `details`、章节折叠与浏览器原生选择器不属于浮层。

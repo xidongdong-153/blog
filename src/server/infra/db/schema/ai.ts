@@ -1,4 +1,4 @@
-import type { AiImageMediaType } from '@/lib/ai-images'
+import type { AiAssetType } from '@/lib/ai-assets'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 export const aiSummaryConfig = sqliteTable('site_ai_summary_config', {
@@ -33,13 +33,15 @@ export const aiImageConfig = sqliteTable('site_ai_image_config', {
   updatedAt: text('updated_at').notNull(),
 })
 
-export const aiImageAssets = sqliteTable('site_ai_image_assets', {
+export const aiAssets = sqliteTable('site_ai_image_assets', {
   sequence: integer('sequence').primaryKey({ autoIncrement: true }),
   assetId: text('asset_id').notNull().unique(),
-  mediaType: text('media_type').$type<AiImageMediaType>().notNull(),
+  mediaType: text('media_type').notNull(),
   alt: text('alt').notNull(),
   shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
   createdAt: text('created_at').notNull(),
+  type: text('type').$type<AiAssetType>().notNull().default('image'),
+  deletedAt: text('deleted_at'),
 })
 
 export const articleSummaries = sqliteTable('site_article_summaries', {

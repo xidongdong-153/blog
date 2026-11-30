@@ -2,24 +2,58 @@ import type { ReadySummaryConfig } from './summary-config.service'
 import type { AiToolDto, AiToolId } from '@/lib/ai-agent'
 import type { AppDatabase } from '@/server/infra/db/client'
 import { tool, zodSchema } from 'ai'
-import { z } from 'zod/v3'
-import { AI_MAX_TOOL_CALLS, MAX_AI_MESSAGE_LENGTH } from '@/lib/ai-agent'
+import { AI_MAX_IMAGE_TOOL_CALLS, AI_MAX_TOOL_CALLS } from '@/lib/ai-agent'
+import {
+  articleSummaryToolInputSchema,
+  postCreateToolInputSchema,
+  postListToolInputSchema,
+  postReadToolInputSchema,
+  postUpdateToolInputSchema,
+} from '@/lib/ai-article'
 import { aiImageToolInputSchema } from '@/lib/ai-images'
 import { postDraftRequestSchema } from '@/lib/post-draft'
 import { generateAiImage } from '@/server/infra/ai/image-model'
 import { generatePostDraft } from '@/server/modules/posts/posts-draft.service'
 import { AiAgentServiceError, imageToolError, safeAgentError } from './agents.errors'
-import { saveImageAsset } from './image-assets.service'
+import { createArticle, listArticles, readArticle, summarizeArticle, updateArticle } from './article-tools.service'
+import { saveImageAsset } from './assets.service'
 import { getConfiguredImageModel } from './images.service'
-import { generateSummaryText } from './summary.service'
 
 const TOOLS: AiToolDto[] = [
   {
+    id: 'post-list',
+    name: '查找文章',
+    description: '按标题、地址或状态查找文章',
+    inputDescription: '搜索词、状态、页码均可省略',
+    outputDescription: '文章标题、ID、地址、工作稿版本与发布状态',
+  },
+  {
+    id: 'post-read',
+    name: '读取文章',
+    description: '读取文章属性和 MDX 正文',
+    inputDescription: '文章 ID 或完整 slug，可选择工作稿或公开版本',
+    outputDescription: '属性、正文、工作稿版本与长文续读位置',
+  },
+  {
+    id: 'post-create',
+    name: '创建文章',
+    description: '把属性和正文保存为新工作稿',
+    inputDescription: '文章 slug 与需要填写的文章字段',
+    outputDescription: '新工作稿的 ID、标题和版本号',
+  },
+  {
+    id: 'post-update',
+    name: '修改文章',
+    description: '更新工作稿属性和正文，支持替换段落与插图',
+    inputDescription: '文章 ID、当前工作稿版本和要修改的字段或正文片段',
+    outputDescription: '更新后的工作稿标题和版本号',
+  },
+  {
     id: 'article-summary',
     name: '文章摘要',
-    description: '生成纯文本摘要，保留文章的核心信息',
-    inputDescription: '完整正文，最多 32000 字符',
-    outputDescription: '80 至 260 字的纯文本摘要，不写入文章缓存',
+    description: '为正文生成纯文本摘要，可保存公开文章摘要',
+    inputDescription: '正文、文章 ID 或完整 slug',
+    outputDescription: '80 至 260 字摘要；明确要求保存时写入已发布文章的摘要缓存',
   },
   {
     id: 'post-draft',
@@ -37,41 +71,67 @@ const TOOLS: AiToolDto[] = [
   },
 ]
 
-export const summaryToolInputSchema = z
-  .object({
-    content: z.string().trim().min(1, '请提供需要摘要的正文').max(MAX_AI_MESSAGE_LENGTH),
-  })
-  .strict()
-
 export function getAiTools(): AiToolDto[] {
   return TOOLS.map((item) => ({ ...item }))
 }
 
-export function createWriterTools(options: {
+export function createArticleTools(options: {
   config: ReadySummaryConfig
   database: AppDatabase
   enabledToolIds: AiToolId[]
-  maxCalls: number
   signal: AbortSignal
 }) {
   let calls = 0
-  let textCalls = 0
+  let imageCalls = 0
   let imageConfig: ReturnType<typeof getConfiguredImageModel> | undefined
   let imageFailure: AiAgentServiceError | undefined
   function beforeTool(id: AiToolId, toolSignal?: AbortSignal) {
     const signal = toolSignal ? AbortSignal.any([options.signal, toolSignal]) : options.signal
     signal.throwIfAborted()
     if (!options.enabledToolIds.includes(id)) throw new AiAgentServiceError('AI_TOOL_DISABLED', '此 Tool 已停用')
-    if (calls >= options.maxCalls || (id !== 'generate-image' && textCalls >= AI_MAX_TOOL_CALLS))
+    if (calls >= AI_MAX_TOOL_CALLS || (id === 'generate-image' && imageCalls >= AI_MAX_IMAGE_TOOL_CALLS))
       throw new AiAgentServiceError('AI_TOOL_LIMIT', '本轮 Tool 调用已达上限，请开启下一轮对话')
     calls++
-    if (id !== 'generate-image') textCalls++
+    if (id === 'generate-image') imageCalls++
     return signal
   }
   return {
+    'post-list': tool({
+      description: '按标题或 slug 查找文章，每页 20 篇，返回文章 ID 和工作稿版本。',
+      inputSchema: zodSchema(postListToolInputSchema),
+      execute: (input, { abortSignal }) => {
+        beforeTool('post-list', abortSignal)
+        return listArticles(input, options.database)
+      },
+    }),
+    'post-read': tool({
+      description: '按文章 ID 或完整 slug 读取属性与 MDX 正文。默认读取工作稿，长文章用 nextOffset 继续读取。',
+      inputSchema: zodSchema(postReadToolInputSchema),
+      execute: (input, { abortSignal }) => {
+        beforeTool('post-read', abortSignal)
+        return readArticle(input, options.database)
+      },
+    }),
+    'post-create': tool({
+      description: '站长明确要求创建时，把给定的属性和 MDX 正文直接保存为新工作稿。',
+      inputSchema: zodSchema(postCreateToolInputSchema),
+      execute: (input, { abortSignal }) => {
+        beforeTool('post-create', abortSignal)
+        return createArticle(input, options.database)
+      },
+    }),
+    'post-update': tool({
+      description:
+        '站长明确要求修改时，使用最新工作稿版本按字段更新。精确修改片段用 replaceText；在正文插入已生成图片用 insertImage。',
+      inputSchema: zodSchema(postUpdateToolInputSchema),
+      execute: (input, { abortSignal }) => {
+        const signal = beforeTool('post-update', abortSignal)
+        return updateArticle(input, options.database, signal)
+      },
+    }),
     'generate-image': tool({
       description:
-        '根据用户需要生成一张图片，保存到站长图片库。可以独立作图，也可以配合初稿生成封面或不同章节的插图。写清画面和风格，只有需要时才指定可选参数。返回私有预览，由用户选用或分享。',
+        '按用户需要生成一张图片并保存到素材库。可独立作图、用作封面，或配合 post-update 插入正文。返回素材 ID 和私有预览。',
       inputSchema: zodSchema(aiImageToolInputSchema),
       execute: async (input, { abortSignal }) => {
         const signal = beforeTool('generate-image', abortSignal)
@@ -83,7 +143,13 @@ export function createWriterTools(options: {
           const prompt = input.purpose ? `${input.prompt}\n\n图片用途：${input.purpose}` : input.prompt
           const image = await generateAiImage(config, prompt, signal, input)
           try {
-            return await saveImageAsset(image, input.alt || 'AI 生成图片', options.database, signal)
+            const { assetId, previewUrl, mediaType, alt } = await saveImageAsset(
+              image,
+              input.alt || 'AI 生成图片',
+              options.database,
+              signal,
+            )
+            return { assetId, previewUrl, mediaType, alt }
           } catch {
             signal.throwIfAborted()
             throw new AiAgentServiceError(
@@ -99,14 +165,12 @@ export function createWriterTools(options: {
       },
     }),
     'article-summary': tool({
-      description: '根据完整文章正文生成准确的中文纯文本摘要。不会保存文章或修改公开摘要。',
-      inputSchema: zodSchema(summaryToolInputSchema),
-      execute: async ({ content }, { abortSignal }) => {
+      description: '为指定文章或粘贴的正文生成中文纯文本摘要。站长明确要求保存时才使用已发布正文写入公开摘要。',
+      inputSchema: zodSchema(articleSummaryToolInputSchema),
+      execute: async (input, { abortSignal }) => {
         const signal = beforeTool('article-summary', abortSignal)
         try {
-          const summary = await generateSummaryText(content, options.config, { signal })
-          signal.throwIfAborted()
-          return { summary }
+          return await summarizeArticle(input, options.config, options.database, signal)
         } catch (error) {
           throw safeAgentError(error)
         }

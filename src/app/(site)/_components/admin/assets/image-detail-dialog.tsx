@@ -1,44 +1,56 @@
 'use client'
 
-import type { RefObject } from 'react'
-import type { AiImageLibraryItem } from '@/lib/ai-images'
-import { Download, ExternalLink, X } from 'lucide-react'
+import type { FormEvent, RefObject } from 'react'
+import type { AiAssetLibraryItem } from '@/lib/ai-assets'
+import { Download, ExternalLink, Trash2, X } from 'lucide-react'
 import Image from 'next/image'
 import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { AI_IMAGE_FILE_EXTENSIONS, imageMarkdown } from '@/lib/ai-images'
+import { AI_IMAGE_FILE_EXTENSIONS, imageMarkdown, MAX_AI_IMAGE_ALT_LENGTH } from '@/lib/ai-images'
 import { formatDate } from '@/lib/date'
 import { lockOverlayScroll } from '../../site/overlay-scroll-lock'
 import { PaperSurface } from '../../site/paper-surface'
 import { useOverlayMotion } from '../../site/use-overlay-motion'
-import { shareAiImage } from '../ai/ai-request'
+import { aiRequest, shareAiImage } from '../ai/ai-request'
+import {
+  AlertDialog,
+  AlertDialogCancel,
+  AlertDialogContent,
+  AlertDialogDescription,
+  AlertDialogFooter,
+  AlertDialogHeader,
+  AlertDialogTitle,
+} from '../ui/alert-dialog'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 
-const MEDIA_TYPE_LABELS: Record<AiImageLibraryItem['mediaType'], string> = {
+const MEDIA_TYPE_LABELS: Record<AiAssetLibraryItem['mediaType'], string> = {
   'image/png': 'PNG',
   'image/jpeg': 'JPEG',
   'image/webp': 'WebP',
 }
 
 interface ImageDetailDialogProps {
-  image: AiImageLibraryItem
+  image: AiAssetLibraryItem
   open: boolean
   triggerRef: RefObject<HTMLElement | null>
   onClose: () => void
-  onShared: (assetId: string) => void
+  onChange: (image: AiAssetLibraryItem) => void
+  onDelete: () => void
 }
 
-/**
- * 图片详情浮层：从缩略图位置展开，展示原图、元信息与复用操作。
- * 私有图片先就地确认再公开；公开地址可能已被外部引用，因此不提供撤回。
- */
-export function ImageDetailDialog({ image, open, triggerRef, onClose, onShared }: ImageDetailDialogProps) {
+export function ImageDetailDialog({ image, open, triggerRef, onClose, onChange, onDelete }: ImageDetailDialogProps) {
   const [mounted, setMounted] = useState(false)
-  const [copying, setCopying] = useState(false)
+  const [operation, setOperation] = useState<'copy' | 'save' | 'delete' | null>(null)
+  const [alt, setAlt] = useState(image.alt)
   const [notice, setNotice] = useState('')
+  const [error, setError] = useState('')
   const [manualCopy, setManualCopy] = useState('')
   const [pendingShare, setPendingShare] = useState<{ markdown: boolean } | null>(null)
+  const [confirmDelete, setConfirmDelete] = useState(false)
+  const [deleteError, setDeleteError] = useState('')
+  const deleteTrigger = useRef<HTMLButtonElement>(null)
+  const busy = operation !== null
   const closeRef = useRef<HTMLButtonElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   const { present, anchorRef, surfaceRef, contentRef, backdropRef } = useOverlayMotion({
@@ -58,21 +70,29 @@ export function ImageDetailDialog({ image, open, triggerRef, onClose, onShared }
   }, [present])
 
   useEffect(() => {
-    setNotice('')
-    setManualCopy('')
-    setPendingShare(null)
-  }, [image.assetId])
+    if (!open) return
+    setAlt(image.alt)
+  }, [open, image.alt])
 
   useEffect(() => {
     if (!open) return
+    setNotice('')
+    setError('')
+    setManualCopy('')
+    setPendingShare(null)
     const frame = window.requestAnimationFrame(() => closeRef.current?.focus({ preventScroll: true }))
+    return () => window.cancelAnimationFrame(frame)
+  }, [open])
+
+  useEffect(() => {
+    if (!open || confirmDelete) return
 
     function handleKeyDown(event: KeyboardEvent) {
       if (event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
-        onClose()
+        if (!busy) onClose()
         return
       }
       if (event.key === 'Tab' && dialogRef.current) {
@@ -99,18 +119,16 @@ export function ImageDetailDialog({ image, open, triggerRef, onClose, onShared }
     }
 
     window.addEventListener('keydown', handleKeyDown, true)
-    return () => {
-      window.cancelAnimationFrame(frame)
-      window.removeEventListener('keydown', handleKeyDown, true)
-    }
-  }, [open, onClose])
+    return () => window.removeEventListener('keydown', handleKeyDown, true)
+  }, [busy, confirmDelete, open, onClose])
 
   useEffect(() => {
     if (!open && triggerRef.current?.isConnected) triggerRef.current.focus({ preventScroll: true })
   }, [open, triggerRef])
 
   async function copyPublic(markdown: boolean) {
-    setCopying(true)
+    setOperation('copy')
+    setError('')
     setNotice('')
     setManualCopy('')
     setPendingShare(null)
@@ -125,11 +143,44 @@ export function ImageDetailDialog({ image, open, triggerRef, onClose, onShared }
         setManualCopy(text)
         setNotice('地址已就绪，请手动复制。')
       }
-      onShared(image.assetId)
+      if (!image.shared) onChange({ ...image, shared: true })
     } catch (error) {
-      setNotice(error instanceof Error ? error.message : '生成公开地址失败，请重试。')
+      setError(error instanceof Error ? error.message : '生成公开地址失败，请重试。')
     } finally {
-      setCopying(false)
+      setOperation(null)
+    }
+  }
+
+  async function saveDescription(event: FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    if (busy || !alt.trim() || alt.trim() === image.alt) return
+    setOperation('save')
+    setError('')
+    setNotice('')
+    setManualCopy('')
+    try {
+      const updated = await aiRequest<AiAssetLibraryItem>(`/assets/${image.assetId}`, 'PATCH', { alt })
+      onChange(updated)
+      setNotice('图片描述已保存。')
+    } catch (error) {
+      setError(error instanceof Error ? error.message : '图片描述保存失败。')
+    } finally {
+      setOperation(null)
+    }
+  }
+
+  async function removeAsset() {
+    if (busy) return
+    setOperation('delete')
+    setDeleteError('')
+    try {
+      await aiRequest(`/assets/${image.assetId}`, 'DELETE')
+      setConfirmDelete(false)
+      onDelete()
+    } catch (error) {
+      setDeleteError(error instanceof Error ? error.message : '素材删除失败。')
+    } finally {
+      setOperation(null)
     }
   }
 
@@ -145,7 +196,7 @@ export function ImageDetailDialog({ image, open, triggerRef, onClose, onShared }
       inert={!open}
       aria-labelledby="image-detail-title"
       data-state={open ? 'open' : 'closed'}
-      onClick={open ? onClose : undefined}
+      onClick={open && !busy && !confirmDelete ? onClose : undefined}
       className="fixed inset-0 z-[100] flex items-start justify-center overflow-y-auto p-4 data-[state=closed]:pointer-events-none sm:items-center"
     >
       <div ref={backdropRef} aria-hidden="true" className="fixed inset-0 bg-background/85 backdrop-blur-md" />
@@ -172,7 +223,7 @@ export function ImageDetailDialog({ image, open, triggerRef, onClose, onShared }
                 <kbd className="hidden rounded border border-border/80 bg-muted/60 px-1.5 py-0.5 font-mono text-xs text-muted-foreground sm:inline-block">
                   Esc
                 </kbd>
-                <Button variant="ghost" size="icon-sm" aria-label="关闭图片详情" onClick={onClose}>
+                <Button variant="ghost" size="icon-sm" aria-label="关闭图片详情" disabled={busy} onClick={onClose}>
                   <X aria-hidden="true" />
                 </Button>
               </div>
@@ -197,7 +248,26 @@ export function ImageDetailDialog({ image, open, triggerRef, onClose, onShared }
               </a>
 
               <div className="grid gap-4 px-5 py-4">
-                <p className="text-sm leading-6 break-words text-foreground">{image.alt}</p>
+                <form className="flex flex-wrap items-end gap-2" onSubmit={(event) => void saveDescription(event)}>
+                  <label className="grid min-w-48 flex-1 gap-1.5 text-sm font-medium">
+                    图片描述
+                    <Input
+                      value={alt}
+                      onChange={(event) => setAlt(event.target.value)}
+                      maxLength={MAX_AI_IMAGE_ALT_LENGTH}
+                      required
+                      disabled={busy}
+                    />
+                  </label>
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    pending={operation === 'save'}
+                    disabled={busy || !alt.trim() || alt.trim() === image.alt}
+                  >
+                    保存描述
+                  </Button>
+                </form>
 
                 <dl className="grid grid-cols-1 gap-x-4 gap-y-2 border-t border-hair pt-4 font-mono text-xs sm:grid-cols-2">
                   <div className="flex min-w-0 gap-2">
@@ -205,7 +275,7 @@ export function ImageDetailDialog({ image, open, triggerRef, onClose, onShared }
                     <dd className="min-w-0 text-foreground">{MEDIA_TYPE_LABELS[image.mediaType]}</dd>
                   </div>
                   <div className="flex min-w-0 gap-2">
-                    <dt className="shrink-0 text-muted-foreground">生成时间</dt>
+                    <dt className="shrink-0 text-muted-foreground">添加时间</dt>
                     <dd className="min-w-0 text-foreground">
                       <time dateTime={image.createdAt}>{formatDate(image.createdAt)}</time>
                     </dd>
@@ -222,7 +292,7 @@ export function ImageDetailDialog({ image, open, triggerRef, onClose, onShared }
                       公开后，任何拿到地址的人都能访问，且不会随文章撤回失效。
                     </p>
                     <div className="flex flex-wrap items-center gap-2">
-                      <Button size="sm" pending={copying} onClick={() => void copyPublic(pendingShare.markdown)}>
+                      <Button size="sm" disabled={busy} onClick={() => void copyPublic(pendingShare.markdown)}>
                         确认公开
                       </Button>
                       <Button size="sm" variant="outline" onClick={() => setPendingShare(null)}>
@@ -247,7 +317,7 @@ export function ImageDetailDialog({ image, open, triggerRef, onClose, onShared }
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={copying}
+                      disabled={busy}
                       onClick={() => (image.shared ? void copyPublic(false) : setPendingShare({ markdown: false }))}
                     >
                       {image.shared ? '复制公开地址' : '公开并复制地址'}
@@ -255,14 +325,37 @@ export function ImageDetailDialog({ image, open, triggerRef, onClose, onShared }
                     <Button
                       size="sm"
                       variant="ghost"
-                      disabled={copying}
+                      disabled={busy}
                       onClick={() => (image.shared ? void copyPublic(true) : setPendingShare({ markdown: true }))}
                     >
                       {image.shared ? '复制 Markdown' : '公开并复制 Markdown'}
                     </Button>
+                    <Button
+                      ref={deleteTrigger}
+                      size="sm"
+                      variant="ghost"
+                      className="text-destructive hover:text-destructive"
+                      disabled={busy}
+                      onClick={() => {
+                        setDeleteError('')
+                        setConfirmDelete(true)
+                      }}
+                    >
+                      <Trash2 aria-hidden="true" /> 删除素材
+                    </Button>
                   </div>
                 )}
 
+                {operation === 'copy' && (
+                  <p role="status" className="text-xs text-muted-foreground">
+                    正在获取公开地址…
+                  </p>
+                )}
+                {error && (
+                  <p role="alert" className="text-sm text-destructive">
+                    {error}
+                  </p>
+                )}
                 {notice && (
                   <p role="status" className="text-xs text-muted-foreground">
                     {notice}
@@ -281,6 +374,40 @@ export function ImageDetailDialog({ image, open, triggerRef, onClose, onShared }
           </div>
         </div>
       </div>
+      <AlertDialog
+        triggerRef={deleteTrigger}
+        open={open && confirmDelete}
+        onOpenChange={(next) => {
+          if (!next && !busy) setConfirmDelete(false)
+        }}
+      >
+        <AlertDialogContent
+          className="z-[110]"
+          overlayClassName="z-[110]"
+          onClick={(event) => event.stopPropagation()}
+          onEscapeKeyDown={(event) => {
+            if (busy) event.preventDefault()
+          }}
+        >
+          <AlertDialogHeader>
+            <AlertDialogTitle>删除图片素材？</AlertDialogTitle>
+            <AlertDialogDescription className="break-words">
+              将永久删除「{image.alt}」和原图。已分发的图片链接会失效。
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          {deleteError && (
+            <p role="alert" className="text-sm text-destructive">
+              {deleteError}
+            </p>
+          )}
+          <AlertDialogFooter>
+            <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
+            <Button variant="destructive" pending={operation === 'delete'} onClick={() => void removeAsset()}>
+              确认删除
+            </Button>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
     </div>,
     document.body,
   )
