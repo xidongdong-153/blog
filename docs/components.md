@@ -138,13 +138,13 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
 
 ## Admin AI 组件
 
-- `/admin/ai` 的业务组件位于 `_components/admin/ai/`。交互复用 `admin/ui` 的 shadcn/Radix；布局、排版、头像、状态和滚动使用 Radix Themes，表单语义使用 Radix Form。业务 JSX 不直接拼原生标签，也不新建 Div/Box 等同义包装规避要求。
-- `AiThemeProvider` 限制组件库主题范围，并同步站点明暗主题；Portal 内使用 Themes 组件时也需提供主题。公开页面不依赖该 provider。
-- Agent 角色条由真实 DTO 驱动，当前仅内置写作 Agent，不渲染虚构角色或未实现按钮。头像资源来源与授权保留在 SVG metadata 中。
-- 对话、输入、Agent 配置和模型表单状态由 workspace 持有，切换 Tabs 不丢状态。临时会话刷新后清空，新建对话在存在未保存初稿时确认。
-- 使用 AI SDK 官方 `useChat` 与 typed tool parts；只有成功且通过 schema 的完整初稿显示保存入口，取消或半成品不允许保存。普通 Enter 换行，Ctrl/Meta+Enter 发送，输入法组合期间不发送。
-- 窄屏同时检查滚动区内部内容的实际宽度。Radix Themes 未分层的 `.rt-ScrollAreaViewport > * { width: fit-content }` 会覆盖 Tailwind 层内的普通 `w-full`，即使整页 `scrollWidth` 正常也会裁切消息。聊天竖向滚动区局部约束内部内容宽度，不全局改写库样式；长中文、模型 ID 和 Tool 结果都必须在 viewport 内完整换行。除元素边界外，还要比较文字容器的 `scrollWidth/clientWidth`，避免 Badge 外框正常但内部 `white-space: nowrap` 仍裁切文字。
-- AI 错误按稳定 code 选择恢复入口，不通过提示文案匹配。新 API/存储/取消边界见[AI Agent 与 Tool](ai.md)。
+- `/admin/ai` 的业务组件位于 `_components/admin/ai/`。顶层收拢为 **写作助手** 与 **模型配置** 两个 Tab（兼容 `?tab=models` 外链），打开默认直达写作助手对话，不保留单 Agent 卡片中转页与独立 `Tool 列表` Tab。
+- 交互控件复用 `admin/ui`（`Input`、`Textarea` 已移除聚焦高亮边框与外轮廓，聚焦仅保留柔和底色变化）；工作区主体复用 `AiThemeProvider` 同步站点明暗主题；通过 `createPortal(..., document.body)` 脱离 `AiThemeProvider` 的弹框（如 `ai-agent-config-panel.tsx`）直接使用 Tailwind 间距与字阶，避免依赖缺失的 Radix Themes CSS token。
+- **助手配置弹框**（`ai-agent-config-panel.tsx`）：点击写作助手顶栏「助手配置」触发，复用站内搜索同款 `useSearchMotion`、`PaperSurface` 与 `lockOverlayScroll`，支持 `Esc` / 点击遮罩关闭、Tab 焦点捕获与归还；内含系统提示词（支持「恢复默认」与「放弃修改」）及原 Tool 能力开关与折叠的输入/输出说明。
+- **默认模型配置**（`ai-summary-settings-form.tsx`、`use-model-settings.ts`）：桌面端采用左配置表单 + 右吸顶「生效状态」双栏布局（展示当前模型、接口协议、服务域名、凭据掩码、上次验证时间 `checkedAt` 与共用范围）。表单按依赖顺序分为「1. 连接与凭据（含常见服务商快捷预设、随协议联动的地址示例、更换域名不沿用旧 Key 提示）」与「2. 选择模型（自由输入 + 可搜索弹窗挑选，保存保留已拉取列表）」；主操作「保存并测试启用」按顺序调用 `PUT /summary-config` 与 `POST /summary-config/check` 并实时反馈阶段文案，保留「仅保存」与「放弃修改」次操作。
+- **对话与气泡排版**（`ai-conversation.tsx`、`ai-tool-message.tsx`）：1 对 1 私聊去掉每条消息上方的重复名字行，头像与气泡顶部对齐；统一合并空助手消息与加载占位，避免流式首字前或提前停止后出现双头像或空行。用户气泡采用松烟墨青渐变（深色模式转为低饱和青玄墨沁玻璃底与细青边），助手气泡与思考态对齐 `PaperSurface` 纸面质感并附带悬停复制按钮。快捷写作工具（生成文章初稿 / 提炼文章摘要）以可取消的任务标签挂载在输入框上方，不覆盖已有输入。
+- 对话、输入、Agent 配置和模型表单状态由 `AiWorkspace` 持有，切换 Tabs 不丢状态；新建对话在存在消息时弹确认框，并说明已保存草稿不受影响。使用 AI SDK 官方 `useChat` 与 typed tool parts；仅成功且通过 schema 校验的完整初稿显示保存入口，普通 Enter 换行、Ctrl/Meta+Enter 发送、输入法组合期间不发送。
+- 窄屏同时检查滚动区内部内容的实际宽度：聊天竖向滚动区局部约束 `.rt-ScrollAreaViewport > div` 宽度，不全局改写库样式，确保长中文、模型 ID 与工具结果在 viewport 内完整换行。AI 错误按稳定 code 选择恢复入口，不通过提示文案匹配；接口、存储与取消边界见[AI 模型与写作](ai.md)。
 
 ## Metadata
 
@@ -180,15 +180,16 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
 
 来源：用户确认搜索按钮展开／收回效果后，要求所有应用内浮层沿用这一交互。浮层从真实触发按钮、链接或图片的位置展开，关闭时收回原入口；无固定触发入口的通知按自身位置展开与收起。
 
-| 类型                                                        | 入口与实现                                                                             |
-| ----------------------------------------------------------- | -------------------------------------------------------------------------------------- |
-| 搜索、登录、友链申请                                        | `site/command-search-modal.tsx`、`site/auth-modal.tsx`、`links/friend-apply-modal.tsx` |
-| 图片灯箱、移动文章目录                                      | `blog/image-zoom.tsx`、`blog/floating-action-group.tsx`；图片以原图为起终点            |
-| 页头文章预览、移动导航、账号菜单                            | `site/site-header.tsx`、`site/header-auth.tsx`                                         |
-| 工位、访客与文章在读说明                                    | `home/presence.tsx`、`visitor/visitor-stats.tsx`、`visitor/article-viewer-count.tsx`   |
-| 年度记录节点、首页图标标签                                  | `home/yearly-timeline.tsx`、`home/hero.tsx`                                            |
-| 后台确认框、下拉及子菜单、日历与快捷键浮窗、Tooltip、Select | `admin/ui/` 共享组件；覆盖文章管理、编辑器和 AI 设置入口                               |
-| 后台文章属性抽屉、通知                                      | `admin/posts/post-editor.tsx`、`admin/admin-ui-provider.tsx`                           |
+| 类型                                                        | 入口与实现                                                                               |
+| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
+| 搜索、登录、友链申请                                        | `site/command-search-modal.tsx`、`site/auth-modal.tsx`、`links/friend-apply-modal.tsx`   |
+| 图片灯箱、移动文章目录                                      | `blog/image-zoom.tsx`、`blog/floating-action-group.tsx`；图片以原图为起终点              |
+| 页头文章预览、移动导航、账号菜单                            | `site/site-header.tsx`、`site/header-auth.tsx`                                           |
+| 工位、访客与文章在读说明                                    | `home/presence.tsx`、`visitor/visitor-stats.tsx`、`visitor/article-viewer-count.tsx`     |
+| 年度记录节点、首页图标标签                                  | `home/yearly-timeline.tsx`、`home/hero.tsx`                                              |
+| 后台确认框、下拉及子菜单、日历与快捷键浮窗、Tooltip、Select | `admin/ui/` 共享组件；覆盖文章管理、编辑器和 AI 设置入口                                 |
+| 后台写作助手配置弹框                                        | `admin/ai/ai-agent-config-panel.tsx`；复用 `site/use-search-motion.ts` 与 `PaperSurface` |
+| 后台文章属性抽屉、通知                                      | `admin/posts/post-editor.tsx`、`admin/admin-ui-provider.tsx`                             |
 
 上表路径均相对 `src/app/(site)/_components/`。正文内的 `details`、章节折叠与浏览器原生选择器不属于浮层。
 
