@@ -1,11 +1,11 @@
 import type { Metadata } from 'next'
 import { AiWorkspace } from '@/app/(site)/_components/admin/ai/ai-workspace'
 import { AiThemeProvider } from '@/app/(site)/_components/admin/ui/ai-theme-provider'
-import { ARTICLE_AGENT } from '@/server/modules/ai/agents.registry'
-import { getAiAgents } from '@/server/modules/ai/agents.service'
-import { getAiImageConfig } from '@/server/modules/ai/images.service'
-import { getAiSummaryConfig, isAiMasterKeyAvailable } from '@/server/modules/ai/summary-config.service'
-import { getAiTools } from '@/server/modules/ai/tools.registry'
+import { getAiAgents } from '@/server/modules/ai/agents/article/article-config.service'
+import { ARTICLE_AGENT } from '@/server/modules/ai/agents/article/article.agent'
+import { getAiImageConfig } from '@/server/modules/ai/images/images.service'
+import { getAiSummaryConfig, isAiMasterKeyAvailable } from '@/server/modules/ai/text-model/summary-config.service'
+import { getAiTools } from '@/server/modules/ai/tools/tools.registry'
 import { requirePostAdmin } from '@/server/modules/posts/posts-admin'
 
 export const metadata: Metadata = { title: 'AI' }

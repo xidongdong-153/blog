@@ -19,6 +19,20 @@ paths:
 
 # AI 模型、文章 Agent 与素材
 
+## 模块目录
+
+后端 AI 代码按职责放在 `src/server/modules/ai/` 下。Agent 编排对话并指定本轮启用的工具，每个工具调用对应的业务服务。
+
+| 目录          | 职责                                                                                                 |
+| ------------- | ---------------------------------------------------------------------------------------------------- |
+| `agents/`     | 对话与配置的 HTTP 入口。`agents/article/` 保存文章 Agent 的定义、配置读写、消息校验和 SSE 对话编排。 |
+| `tools/`      | 工具清单、每轮执行限制，以及文章操作、摘要、初稿和生图工具。文章工具复用 posts 模块的业务服务。      |
+| `text-model/` | Agent、初稿和摘要共用的默认文本模型配置。                                                            |
+| `summary/`    | 摘要生成、公开缓存与离线同步。                                                                       |
+| `images/`     | 图片模型配置和后台试生图。                                                                           |
+| `assets/`     | 素材库、图片存储和公开读取。                                                                         |
+| `shared/`     | AI 模块内共用的鉴权中间件和 Agent 错误转换。                                                         |
+
 ## 默认模型与凭据
 
 `/admin/ai` 的「模型配置」管理摘要、文章初稿和文章 Agent 共用的默认文本模型。`site_ai_summary_config` 保存协议、Base URL、模型 ID、密钥密文、IV、认证 Tag、掩码、状态和 revision。`site_ai_agent_configs` 保存 Agent 配置和 ISO 时间。表定义见 [AI Schema](../src/server/infra/db/schema/ai.ts)。
@@ -53,7 +67,7 @@ Base URL 必须经过 validateAiBaseUrlAsync 校验：不含账号密码、查�
 
 删除会移除素材条目和原图。若素材 ID 出现在文章工作稿或公开快照的封面、正文中，删除返回 409。编辑素材描述会更新之后插入或复制的 Markdown，已有文章保留各自的替代文本。
 
-素材类型由 `AI_ASSET_TYPES` 和数据库 `type` 字段定义，当前类型是 `image`，上传支持 PNG、JPEG 和 WebP（最多 12 MiB）。旧图片自动归为 `image`。原 `/admin/images` 地址重定向到素材库的图片筛选，旧预览路径和原图地址继续使用。[素材类型](../src/lib/ai-assets.ts) · [素材服务](../src/server/modules/ai/assets.service.ts)
+素材类型由 `AI_ASSET_TYPES` 和数据库 `type` 字段定义，当前类型是 `image`，上传支持 PNG、JPEG 和 WebP（最多 12 MiB）。旧图片自动归为 `image`。原 `/admin/images` 地址重定向到素材库的图片筛选，旧预览路径和原图地址继续使用。[素材类型](../src/lib/ai-assets.ts) · [素材服务](../src/server/modules/ai/assets/assets.service.ts)
 
 | 接口                                  | 用途                                                                                                                          |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -70,7 +84,7 @@ Base URL 必须经过 validateAiBaseUrlAsync 校验：不含账号密码、查�
 
 ## 公开摘要缓存
 
-[summary.service.ts](../src/server/modules/ai/summary.service.ts)生成摘要并管理缓存，[sync-summaries.ts](../scripts/sync-summaries.ts)是显式命令入口，正文哈希来自 [ai-summary.ts](../src/lib/ai-summary.ts)。页面只读取缓存，不在用户请求中调用模型，也不把摘要写回 MDX。
+[summary.service.ts](../src/server/modules/ai/summary/summary.service.ts)生成摘要并管理缓存，[sync-summaries.ts](../scripts/sync-summaries.ts)是显式命令入口，正文哈希来自 [ai-summary.ts](../src/lib/ai-summary.ts)。页面只读取缓存，不在用户请求中调用模型，也不把摘要写回 MDX。
 
 ```bash
 pnpm summary:sync
@@ -116,7 +130,7 @@ pnpm summary:sync
 | `post-draft`      | 根据概述生成可审阅的初稿，用户可从卡片保存为新工作稿。                                                               |
 | `generate-image`  | 每次生成一张图片并保存到素材库。                                                                                     |
 
-每轮固定模型和 Agent 配置快照。AI SDK 串行执行工具，每轮最多 8 次工具调用，其中最多 4 次生图。启用生图时总期限 600 秒，其余为 180 秒。请求最多 512 KiB、40 条历史消息、单条文字 32000 字符，系统提示词最多 12000 字符。摘要缓存成功写入后使用已发布正文的哈希匹配读者页面。[工具定义](../src/server/modules/ai/tools.registry.ts) · [文章工具规则](../src/lib/ai-article.ts)
+每轮固定模型和 Agent 配置快照。AI SDK 串行执行工具，每轮最多 8 次工具调用，其中最多 4 次生图。启用生图时总期限 600 秒，其余为 180 秒。请求最多 512 KiB、40 条历史消息、单条文字 32000 字符，系统提示词最多 12000 字符。摘要缓存成功写入后使用已发布正文的哈希匹配读者页面。[工具注册](../src/server/modules/ai/tools/tools.registry.ts) · [文章工具规则](../src/lib/ai-article.ts)
 
 ## 校验与错误
 
@@ -156,4 +170,4 @@ pnpm summary:sync
 
 正确：客户端保留 HTTP 状态和稳定错误码，使用 `isAiModelError(code)` 选择入口。
 
-源码入口：[共享 Agent Schema](../src/lib/ai-agent.ts)、[对话路由](../src/server/modules/ai/agents.route.ts)、[配置 Service](../src/server/modules/ai/agents.service.ts)、[Tool 注册](../src/server/modules/ai/tools.registry.ts)。
+Agent 的请求与消息类型见 [共享 Agent Schema](../src/lib/ai-agent.ts)。服务端入口见 [对话路由](../src/server/modules/ai/agents/agents.route.ts) · [配置服务](../src/server/modules/ai/agents/article/article-config.service.ts) · [对话服务](../src/server/modules/ai/agents/article/article-chat.service.ts)。

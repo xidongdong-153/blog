@@ -1,6 +1,10 @@
 'use client'
 
-import type { AiSummaryConfigDto, SummaryProtocol, UpstreamModelItem } from '@/server/modules/ai/ai.types'
+import type {
+  AiSummaryConfigDto,
+  SummaryProtocol,
+  UpstreamModelItem,
+} from '@/server/modules/ai/text-model/summary-config.types'
 import { useRef, useState } from 'react'
 import { aiRequest } from './ai-request'
 

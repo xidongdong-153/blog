@@ -1,7 +1,7 @@
 'use client'
 
 import type { ModelSettingsState } from './use-model-settings'
-import type { SummaryProtocol } from '@/server/modules/ai/ai.types'
+import type { SummaryProtocol } from '@/server/modules/ai/text-model/summary-config.types'
 import * as Form from '@radix-ui/react-form'
 import { Badge, Box, Callout, Code, Flex, Grid, Heading, Text } from '@radix-ui/themes'
 import { AlertCircle, Check, ChevronDown, LoaderCircle, RefreshCw, Search, ShieldCheck, Trash2 } from 'lucide-react'

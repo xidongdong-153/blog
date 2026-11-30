@@ -3,8 +3,8 @@ import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { CredentialCryptoError } from '@/server/infra/ai/credential-crypto'
 import { SummaryModelError } from '@/server/infra/ai/summary-model'
+import { requireAiAdmin } from '@/server/modules/ai/shared/admin-middleware'
 import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
-import { requireAiAdmin } from './admin-middleware'
 import { AiImageError, generateImageWithSavedConfig, getAiImageConfig, saveAiImageConfig } from './images.service'
 
 export const imagesRoute = new Hono()

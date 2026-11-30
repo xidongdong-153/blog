@@ -1,6 +1,6 @@
 import type { Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
-import type { SummaryProtocol } from './ai.types'
+import type { SummaryProtocol } from './summary-config.types'
 import { Hono } from 'hono'
 import { getSession, isSiteAdmin } from '@/server/modules/auth/auth.service'
 import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'

@@ -1,8 +1,8 @@
-import type { ReadySummaryConfig } from './summary-config.service'
 import type { BlogPost } from '@/lib/content'
 import type { SummaryProtocol } from '@/server/infra/ai/types'
 import type { AppDatabase } from '@/server/infra/db/client'
 import type { ArticleSummaryRecord } from '@/server/infra/db/schema/ai'
+import type { ReadySummaryConfig } from '@/server/modules/ai/text-model/summary-config.service'
 import { generateText } from 'ai'
 import { eq } from 'drizzle-orm'
 import { computeArticleContentHash } from '@/lib/ai-summary'
@@ -15,8 +15,8 @@ import {
 } from '@/server/infra/ai/summary-model'
 import { db as defaultDb } from '@/server/infra/db/client'
 import { articleSummaries } from '@/server/infra/db/schema/ai'
+import { getReadySummaryConfig } from '@/server/modules/ai/text-model/summary-config.service'
 import { getManagedPostByKey, PostServiceError } from '@/server/modules/posts/posts.service'
-import { getReadySummaryConfig } from './summary-config.service'
 
 export const SUMMARY_SYSTEM_PROMPT =
   '根据提供的中文技术文章生成准确摘要，只输出中文纯文本 2 至 3 句、约 120 至 180 字，不使用 Markdown、不添加“本文介绍”等空话，不编造正文没有的信息。'

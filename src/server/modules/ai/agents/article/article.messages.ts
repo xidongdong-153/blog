@@ -14,7 +14,7 @@ import {
 } from '@/lib/ai-article'
 import { aiImageAssetSchema, aiImageToolInputSchema } from '@/lib/ai-images'
 import { generatedPostDraftSchema, postDraftRequestSchema } from '@/lib/post-draft'
-import { AiAgentServiceError } from './agents.errors'
+import { AiAgentServiceError } from '@/server/modules/ai/shared/agents.errors'
 
 const partSchema = z.object({ type: z.string().max(100) }).passthrough()
 const messageSchema = z.object({

@@ -1,8 +1,6 @@
-import { CredentialCryptoError } from '@/server/infra/ai/credential-crypto'
-import { classifyAiError, SummaryModelError } from '@/server/infra/ai/summary-model'
+import { classifyAiError } from '@/server/infra/ai/summary-model'
 import { PostDraftServiceError } from '@/server/modules/posts/posts-draft.service'
 import { isPostWriteBusy, PostServiceError } from '@/server/modules/posts/posts.service'
-import { AiImageError } from './images.service'
 
 export class AiAgentServiceError extends Error {
   constructor(
@@ -37,24 +35,6 @@ export function safeAgentError(error: unknown): AiAgentServiceError {
   if (classified.code === 'UPSTREAM_UNAVAILABLE')
     return new AiAgentServiceError('AI_UPSTREAM_UNAVAILABLE', '无法连接 AI 模型，请稍后重试', 503)
   return new AiAgentServiceError('AI_GENERATION_FAILED', 'AI 生成失败，请稍后重试或检查模型配置', 502)
-}
-
-export function imageToolError(error: unknown): AiAgentServiceError {
-  if (error instanceof AiImageError) return new AiAgentServiceError(error.code, error.message, error.statusCode)
-  if (error instanceof CredentialCryptoError)
-    return new AiAgentServiceError('AI_IMAGE_CONFIG_INVALID', '请检查图片模型密钥与服务端加密配置')
-  if (error instanceof SummaryModelError) {
-    if (['AUTH_FAILED', 'CONFIG_INVALID', 'INVALID_BASE_URL'].includes(error.code)) {
-      return new AiAgentServiceError('AI_IMAGE_CONFIG_INVALID', error.message)
-    }
-    if (error.code === 'UPSTREAM_TIMEOUT')
-      return new AiAgentServiceError('AI_RUN_TIMEOUT', '图片模型响应超时，本轮已停止生图', 504)
-    if (error.code === 'UPSTREAM_UNAVAILABLE')
-      return new AiAgentServiceError('AI_IMAGE_GENERATION_FAILED', error.message, 503)
-    if (error.code !== 'REQUEST_ABORTED')
-      return new AiAgentServiceError('AI_IMAGE_GENERATION_FAILED', error.message, 502)
-  }
-  return safeAgentError(error)
 }
 
 export function agentErrorText(error: unknown): string {

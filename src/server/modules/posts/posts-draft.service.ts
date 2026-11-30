@@ -1,6 +1,6 @@
 import type { GeneratedPostDraft } from '@/lib/post-draft'
 import type { AppDatabase } from '@/server/infra/db/client'
-import type { ReadySummaryConfig } from '@/server/modules/ai/summary-config.service'
+import type { ReadySummaryConfig } from '@/server/modules/ai/text-model/summary-config.service'
 import { randomUUID } from 'node:crypto'
 import { generateText, stepCountIs, ToolChoiceViolationError } from 'ai'
 import { eq } from 'drizzle-orm'
@@ -8,7 +8,7 @@ import { generatedPostDraftSchema, postDraftRequestSchema } from '@/lib/post-dra
 import { classifyAiError, createRestrictedFetch, createSummaryModel } from '@/server/infra/ai/summary-model'
 import { db as defaultDb } from '@/server/infra/db/client'
 import { posts } from '@/server/infra/db/schema/posts'
-import { getReadySummaryConfig } from '@/server/modules/ai/summary-config.service'
+import { getReadySummaryConfig } from '@/server/modules/ai/text-model/summary-config.service'
 import { postDraftTool } from './posts-draft.tool'
 
 const DRAFT_TIMEOUT_MS = 120_000

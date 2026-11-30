@@ -1,4 +1,8 @@
-import type { AiSummaryConfigDto, GetAvailableSummaryModelsInput, SaveAiSummaryConfigInput } from './ai.types'
+import type {
+  AiSummaryConfigDto,
+  GetAvailableSummaryModelsInput,
+  SaveAiSummaryConfigInput,
+} from './summary-config.types'
 import type { SummaryModelFactoryConfig } from '@/server/infra/ai/summary-model'
 import type { SummaryProtocol, UpstreamModelItem } from '@/server/infra/ai/types'
 import type { AppDatabase } from '@/server/infra/db/client'

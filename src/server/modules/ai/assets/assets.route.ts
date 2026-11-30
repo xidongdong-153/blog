@@ -11,9 +11,9 @@ import {
 import { aiImageAltSchema, aiImageAssetIdSchema } from '@/lib/ai-images'
 import { detectImageMediaType } from '@/server/infra/ai/image-model'
 import { db } from '@/server/infra/db/client'
+import { requireAiAdmin } from '@/server/modules/ai/shared/admin-middleware'
 import { getSession, isSiteAdmin } from '@/server/modules/auth/auth.service'
 import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
-import { requireAiAdmin } from './admin-middleware'
 import {
   deleteAsset,
   getAssetDetails,

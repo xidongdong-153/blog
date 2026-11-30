@@ -1,7 +1,5 @@
 import type { z } from 'zod/v3'
-import type { ReadySummaryConfig } from './summary-config.service'
 import type {
-  articleSummaryToolInputSchema,
   postCreateToolInputSchema,
   postListToolInputSchema,
   postReadToolInputSchema,
@@ -12,6 +10,7 @@ import type { AppDatabase } from '@/server/infra/db/client'
 import { ARTICLE_READ_LENGTH } from '@/lib/ai-article'
 import { imageMarkdown } from '@/lib/ai-images'
 import { postDocumentPatchSchema } from '@/lib/posts'
+import { readAsset } from '@/server/modules/ai/assets/assets.service'
 import {
   createPost,
   getManagedPostByKey,
@@ -19,15 +18,13 @@ import {
   patchPost,
   PostServiceError,
 } from '@/server/modules/posts/posts.service'
-import { readAsset } from './assets.service'
-import { generateSummaryForPost, generateSummaryText } from './summary.service'
 
 function articleReference(post: ManagedPost, title = post.document.title) {
   const { id, slug, revision, published } = post
   return { id, slug, title, revision, published: Boolean(published) }
 }
 
-function articleKey({ id, slug }: { id?: string; slug?: string }) {
+export function articleKey({ id, slug }: { id?: string; slug?: string }) {
   if (id) return { id }
   if (slug) return { slug }
   throw new PostServiceError(400, '请提供文章 ID 或 slug')
@@ -123,25 +120,4 @@ export async function updateArticle(
     return patchPost(id, revision, { slug, document: patch }, tx)
   })
   return { post: articleReference(post) }
-}
-
-export async function summarizeArticle(
-  input: z.output<typeof articleSummaryToolInputSchema>,
-  config: ReadySummaryConfig,
-  database: AppDatabase,
-  signal: AbortSignal,
-) {
-  if (input.content) return { summary: await generateSummaryText(input.content, config, { signal }) }
-  const post = await getManagedPostByKey(articleKey(input), database)
-  const document = input.save ? post.published : post.document
-  if (!document) throw new PostServiceError(400, '请先发布文章，再保存公开摘要')
-  if (!document.content.trim()) throw new PostServiceError(400, '请先填写文章正文')
-  if (!input.save) return { summary: await generateSummaryText(document.content, config, { signal }) }
-  if (document.disableAiSummary) throw new PostServiceError(400, '这篇文章已关闭 AI 摘要')
-  const record = await generateSummaryForPost({ slug: post.slug, content: document.content }, config, {
-    database,
-    publishedPostId: post.id,
-    signal,
-  })
-  return { summary: record.summary, saved: true }
 }

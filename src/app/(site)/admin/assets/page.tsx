@@ -2,7 +2,7 @@ import type { Metadata } from 'next'
 import type { AiAssetLibraryPage } from '@/lib/ai-assets'
 import { AssetLibrary } from '@/app/(site)/_components/admin/assets/asset-library'
 import { aiAssetTypeSchema, aiAssetVisibilitySchema, MAX_AI_ASSET_SEARCH_LENGTH } from '@/lib/ai-assets'
-import { listAssetLibrary } from '@/server/modules/ai/assets.service'
+import { listAssetLibrary } from '@/server/modules/ai/assets/assets.service'
 import { requirePostAdmin } from '@/server/modules/posts/posts-admin'
 
 export const dynamic = 'force-dynamic'
