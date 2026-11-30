@@ -2,6 +2,18 @@ import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
 import { db } from '@/server/infra/db/client'
 import { account, session, user, verification } from '@/server/infra/db/schema/auth'
+import {
+  jwks,
+  oauthAccessToken,
+  oauthClient,
+  oauthClientAssertion,
+  oauthClientResource,
+  oauthConsent,
+  oauthRefreshToken,
+  oauthResource,
+} from '@/server/infra/db/schema/mcp-auth'
+import { AUTH_BASE_PATH, AUTH_ORIGIN } from './mcp-auth-settings'
+import { mcpAuthorizationPolicy, mcpAuthPlugins, mcpDisabledAuthPaths } from './mcp-auth.config'
 
 function getSocialProviders() {
   const providers: Record<string, { clientId: string; clientSecret: string }> = {}
@@ -28,16 +40,8 @@ function getSocialProviders() {
 }
 
 function getTrustedOrigins(): string[] {
-  const origins = new Set<string>(['http://localhost:4400', 'http://127.0.0.1:4400'])
-  const siteUrl = process.env.BETTER_AUTH_URL?.trim()
-  if (siteUrl) {
-    try {
-      origins.add(new URL(siteUrl).origin)
-    } catch {
-      origins.add(siteUrl)
-    }
-  }
-  return Array.from(origins)
+  if (process.env.NODE_ENV === 'production') return [AUTH_ORIGIN]
+  return [...new Set([AUTH_ORIGIN, 'http://localhost:4400', 'http://127.0.0.1:4400'])]
 }
 
 export function getAuthSecret(options?: { secret?: string; nodeEnv?: string }): string {
@@ -59,16 +63,28 @@ export function getAuthSecret(options?: { secret?: string; nodeEnv?: string }): 
 
 export const auth = betterAuth({
   appName: '喜东东的博客',
-  basePath: '/api/auth',
-  baseURL: process.env.BETTER_AUTH_URL?.trim() || 'http://localhost:4400',
+  basePath: AUTH_BASE_PATH,
+  baseURL: AUTH_ORIGIN,
   secret: getAuthSecret(),
+  disabledPaths: mcpDisabledAuthPaths,
+  hooks: { before: mcpAuthorizationPolicy },
+  plugins: mcpAuthPlugins,
   database: drizzleAdapter(db, {
     provider: 'sqlite',
+    transaction: true,
     schema: {
       user,
       session,
       account,
       verification,
+      jwks,
+      oauthClient,
+      oauthClientAssertion,
+      oauthClientResource,
+      oauthConsent,
+      oauthAccessToken,
+      oauthRefreshToken,
+      oauthResource,
     },
   }),
   account: {

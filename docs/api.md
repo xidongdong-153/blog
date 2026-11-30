@@ -1,9 +1,12 @@
 ---
-description: 'Hono HTTP 路由、ApiResponse、进程内 Service 调用与外部适配边界'
+description: 'Hono HTTP 路由、站长文章 MCP 与 OAuth 接入、进程内 Service 调用'
 status: implemented
 paths:
   - 'src/server/app.ts'
   - 'src/app/api/**'
+  - 'src/app/.well-known/**'
+  - 'src/app/(site)/oauth/mcp/**'
+  - 'src/app/(site)/admin/mcp/**'
   - 'src/server/modules/**'
   - 'src/server/shared/response.ts'
   - 'src/server/infra/email.ts'
@@ -22,6 +25,7 @@ paths:
 | ------------------ | ---------------------------------------------- | -------------- |
 | `/api/system`      | system/system.route.ts                         | /system        |
 | `/api/admin/posts` | posts/posts.route.ts                           | /admin/posts   |
+| `/api/mcp`         | mcp/mcp.route.ts                               | /mcp           |
 | `/api/presence`    | presence/presence.route.ts                     | /presence      |
 | `/api/links`       | links/links.route.ts                           | /links         |
 | `/api/visitors`    | visitors/visitors.route.ts                     | /visitors      |
@@ -31,6 +35,29 @@ paths:
 | `/api/ai`          | ai/summary-config.route.ts、ai/agents.route.ts | 两者均挂在 /ai |
 
 表中模块路径相对于 `src/server/modules/`。新增端点放对应域，route 解析并校验请求，Service 承担业务逻辑。新增独立域在 app.ts 链式挂载；URL 小写，多词用 kebab-case。
+
+## 站长文章 MCP
+
+在支持远程 MCP 和 OAuth 的客户端中选择 Streamable HTTP，填写 `BETTER_AUTH_URL` 对应站点的 `/api/mcp` 地址。后台「MCP 授权」页可复制完整地址。客户端通过 `401` 响应里的 `WWW-Authenticate` 找到授权服务器，通过客户端元数据文档（CIMD）或动态注册（DCR）登记。站长在博客里用已启用的 GitHub 或 Google 账号登录，核对客户端、回调地址和权限后同意。
+
+授权采用授权码与 PKCE S256。站长邮箱必须已验证且与 `ADMIN_EMAIL` 匹配。客户端用针对本站 `/api/mcp` 签发的令牌访问。只填地址连接时，默认申请四项文章管理权限及续期权限。客户端也可明确申请较小范围，例如 `posts:read`。站长确认后即可直接操作，权限不足时工具返回 `403 insufficient_scope` 并列出所需权限。站长可在 `/admin/mcp` 撤销某个客户端，原访问令牌和刷新令牌随即失效。
+
+| 工具                               | 权限            | 请求与结果                                                                                                                                        |
+| ---------------------------------- | --------------- | ------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `posts_list`                       | `posts:read`    | `query` 搜索工作稿标题或 slug。`status` 支持 `all`、`draft`、`published`、`unpublished_changes`。`page` 从 1 开始，每页 20 篇，返回状态和版本号。 |
+| `posts_get`                        | `posts:read`    | 给 `id` 或完整 `slug`，通过 `version` 选择 `draft` 或 `published`。返回所选版本的 MDX 和属性。                                                    |
+| `posts_create`                     | `posts:write`   | 给 `slug` 和 `document`。新文章进入草稿，空草稿可传 `{}`。省略日期时取首次提交的 UTC 日期。                                                       |
+| `posts_update`                     | `posts:write`   | 给 `id`、当前 `revision` 及要改的 `slug` 或 `document` 字段。保存只修改工作稿。                                                                   |
+| `posts_publish` / `posts_withdraw` | `posts:publish` | 给 `items`，每项含 `id` 和 `revision`。发布会校验 MDX 并更新公开版本，撤回保留工作稿和评论。                                                      |
+| `posts_delete`                     | `posts:delete`  | `items` 与发布相同。永久删除文章、关联评论和摘要。                                                                                                |
+
+每次写入都要提供 `requestId`。发布、撤回和删除每次接收 1 至 20 篇文章，逐篇提交。返回的 `results` 与输入顺序一致。一次调用可能同时包含成功项和失败项，读取每项的 `success` 和 `error` 即可定位文章。版本冲突会带回 `currentRevision`，先重新读取工作稿，再决定怎样合并。
+
+连接中断后，服务端可能仍在处理已接收的批次。用同一 `requestId` 和原参数重连，服务端返回已完成项的回执，并继续处理剩余文章。如果已经修正了正文、改用了新版本号或删掉了批次中的某篇文章，要为这次操作换一个请求号。
+
+如果客户端用 CIMD 连接时报 `Failed to fetch metadata document`，检查博客服务器对客户端元数据域名的 DNS 解析。服务只连接可公开路由的 HTTPS 地址。本地代理若把域名解析到 `198.18.0.0/15` 等保留网段，需要给该域名使用真实公网解析。
+
+协议入口见 [MCP 路由](../src/server/modules/mcp/mcp.route.ts)，文章校验和发布行为见[内容管理](content.md)。
 
 ## 响应封装
 

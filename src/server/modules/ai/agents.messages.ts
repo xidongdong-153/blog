@@ -1,5 +1,5 @@
 import type { AiAgentMessage } from '@/lib/ai-agent'
-import { z } from 'zod'
+import { z } from 'zod/v3'
 import { AI_TOOL_IDS, MAX_AI_MESSAGE_LENGTH, MAX_AI_MESSAGES } from '@/lib/ai-agent'
 import { generatedPostDraftSchema, postDraftRequestSchema } from '@/lib/post-draft'
 import { AiAgentServiceError } from './agents.errors'

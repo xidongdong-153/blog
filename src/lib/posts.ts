@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { z } from 'zod/v3'
 
 export const MAX_POST_BYTES = 1024 * 1024
 export const MAX_IMPORT_POSTS = 100
@@ -33,32 +33,44 @@ export const postSlugSchema = z
   .max(128)
   .regex(/^[a-z0-9]+(?:-[a-z0-9]+)*$/, '文章地址仅支持小写字母、数字和连字符')
 
-export const postDocumentSchema = z
+const postDocumentFields = z
   .object({
-    title: z.string().max(240).default(''),
-    description: z.string().max(1000).default(''),
+    title: z.string().max(240),
+    description: z.string().max(1000),
     content: z
       .string()
-      .refine((value) => new TextEncoder().encode(value).length <= MAX_POST_BYTES, '正文不能超过 1 MiB')
-      .default(''),
-    category: z.enum(['tech', 'tinkering', 'thoughts']).default('tech'),
+      .refine((value) => new TextEncoder().encode(value).length <= MAX_POST_BYTES, '正文不能超过 1 MiB'),
+    category: z.enum(['tech', 'tinkering', 'thoughts']),
     date: dateSchema,
-    updatedDate: z.union([dateSchema, z.literal('')]).default(''),
-    heroImage: z.string().max(2048).refine(isMediaUrl, '请输入有效的图片 URL 或公共资源路径').default(''),
+    updatedDate: z.union([dateSchema, z.literal('')]),
+    heroImage: z.string().max(2048).refine(isMediaUrl, '请输入有效的图片 URL 或公共资源路径'),
     heroColor: z
       .string()
       // eslint-disable-next-line regexp/use-ignore-case -- JSON Schema pattern 不支持 i 标记，需显式保留大小写范围。
-      .regex(/^(?:#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6})?$/, '主题色使用十六进制颜色')
-      .default(''),
+      .regex(/^(?:#[0-9a-fA-F]{3}|#[0-9a-fA-F]{6})?$/, '主题色使用十六进制颜色'),
     tags: z
       .array(z.string().trim().min(1).max(60))
       .max(30)
-      .transform((tags) => [...new Set(tags)])
-      .default([]),
-    aiGenerated: z.boolean().default(false),
-    disableAiSummary: z.boolean().default(false),
+      .transform((tags) => [...new Set(tags)]),
+    aiGenerated: z.boolean(),
+    disableAiSummary: z.boolean(),
   })
   .strict()
+
+export const postDocumentPatchSchema = postDocumentFields.partial()
+
+export const postDocumentSchema = postDocumentFields.extend({
+  title: postDocumentFields.shape.title.default(''),
+  description: postDocumentFields.shape.description.default(''),
+  content: postDocumentFields.shape.content.default(''),
+  category: postDocumentFields.shape.category.default('tech'),
+  updatedDate: postDocumentFields.shape.updatedDate.default(''),
+  heroImage: postDocumentFields.shape.heroImage.default(''),
+  heroColor: postDocumentFields.shape.heroColor.default(''),
+  tags: postDocumentFields.shape.tags.default([]),
+  aiGenerated: postDocumentFields.shape.aiGenerated.default(false),
+  disableAiSummary: postDocumentFields.shape.disableAiSummary.default(false),
+})
 
 export const postInputSchema = z
   .object({

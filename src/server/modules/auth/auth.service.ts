@@ -2,6 +2,9 @@ import { eq } from 'drizzle-orm'
 import { db } from '@/server/infra/db/client'
 import { account } from '@/server/infra/db/schema/auth'
 import { auth } from './auth.config'
+import { isSiteAdmin } from './site-admin'
+
+export { isSiteAdmin } from './site-admin'
 
 export type AuthSession = NonNullable<Awaited<ReturnType<typeof auth.api.getSession>>>
 
@@ -23,30 +26,6 @@ export async function getSession(headers: Headers): Promise<AuthSession | null> 
   } catch {
     return null
   }
-}
-
-/**
- * 校验指定邮箱是否为站长邮箱（只读取 ADMIN_EMAIL）。
- * 配置缺失、为空或不匹配时统一返回 false。
- */
-export function isSiteAdmin(target?: string | null | { email?: string | null; emailVerified?: boolean }): boolean {
-  if (!target) return false
-
-  let email: string | null | undefined
-
-  if (typeof target === 'string') {
-    email = target
-  } else {
-    if (target.emailVerified !== true) {
-      return false
-    }
-    email = target.email
-  }
-
-  if (!email) return false
-  const adminEmail = process.env.ADMIN_EMAIL?.trim().toLowerCase()
-  if (!adminEmail) return false
-  return email.trim().toLowerCase() === adminEmail
 }
 
 /**

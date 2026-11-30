@@ -2,6 +2,8 @@ import * as aiSchema from './ai'
 import * as authSchema from './auth'
 import * as commentsSchema from './comments'
 import * as linksSchema from './links'
+import * as mcpAuthSchema from './mcp-auth'
+import * as mcpPostSchema from './mcp-posts'
 import * as postsSchema from './posts'
 import * as presenceSchema from './presence'
 import * as systemSchema from './system'
@@ -12,6 +14,8 @@ export const schema = {
   ...authSchema,
   ...commentsSchema,
   ...linksSchema,
+  ...mcpAuthSchema,
+  ...mcpPostSchema,
   ...postsSchema,
   ...presenceSchema,
   ...systemSchema,
@@ -22,6 +26,8 @@ export * from './ai'
 export * from './auth'
 export * from './comments'
 export * from './links'
+export * from './mcp-auth'
+export * from './mcp-posts'
 export * from './posts'
 export * from './presence'
 export * from './system'

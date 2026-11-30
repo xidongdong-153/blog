@@ -1,6 +1,6 @@
 import type { UIDataTypes, UIMessage } from 'ai'
 import type { GeneratedPostDraft } from './post-draft'
-import { z } from 'zod'
+import { z } from 'zod/v3'
 
 export const AI_AGENT_ID = 'writer' as const
 export const AI_TOOL_IDS = ['article-summary', 'post-draft'] as const

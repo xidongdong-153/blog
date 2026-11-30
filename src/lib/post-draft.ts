@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { z } from 'zod/v3'
 import { MAX_POST_BYTES, postDocumentSchema, postSlugSchema } from './posts'
 
 export const MAX_DRAFT_OVERVIEW_LENGTH = 4000

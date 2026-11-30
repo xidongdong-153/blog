@@ -9,6 +9,7 @@ const ADMIN_NAV_ITEMS = [
   { href: '/admin', label: '总览' },
   { href: '/admin/posts', label: '文章' },
   { href: '/admin/ai', label: 'AI' },
+  { href: '/admin/mcp', label: 'MCP 授权' },
 ]
 
 /** 管理页面共用导航，预览页与专注写作态隐藏以保留纯净空间。 */
@@ -22,9 +23,9 @@ export function AdminNavigation() {
     <nav
       data-slot="admin-nav"
       aria-label="管理导航"
-      className="mb-8 flex flex-wrap items-center justify-between gap-4 border-b border-hair text-sm"
+      className="mb-8 flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b border-hair text-sm"
     >
-      <div className="flex flex-wrap items-center gap-x-6 gap-y-1">
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1 sm:gap-x-6">
         {ADMIN_NAV_ITEMS.map(({ href, label }) => {
           const active = href === '/admin' ? pathname === href : pathname.startsWith(href)
           return (

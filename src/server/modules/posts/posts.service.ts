@@ -2,26 +2,50 @@ import type { BlogPost } from '@/lib/content'
 import type { ManagedPost, ManagedPostList, PostDocument, PostInput } from '@/lib/posts'
 import type { AppDatabase } from '@/server/infra/db/client'
 import type { PostRecord } from '@/server/infra/db/schema/posts'
-import { createHash, randomUUID } from 'node:crypto'
-import { and, desc, eq, isNotNull } from 'drizzle-orm'
+import { randomUUID } from 'node:crypto'
+import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { postInputSchema } from '@/lib/posts'
 import { db as defaultDb } from '@/server/infra/db/client'
 import { articleSummaries } from '@/server/infra/db/schema/ai'
 import { comments } from '@/server/infra/db/schema/comments'
 import { posts } from '@/server/infra/db/schema/posts'
 
-export class PostServiceError extends Error {
-  statusCode: 400 | 404 | 409 | 413
+export type PostWriteTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
+type PostDatabase = Pick<AppDatabase, 'select' | 'insert' | 'update' | 'delete'>
 
-  constructor(statusCode: 400 | 404 | 409 | 413, message: string) {
+type PostErrorStatus = 400 | 404 | 409 | 413
+const defaultErrorCodes = {
+  400: 'POST_INVALID_INPUT',
+  404: 'POST_NOT_FOUND',
+  409: 'POST_VERSION_CONFLICT',
+  413: 'POST_TOO_LARGE',
+} as const
+
+export type PostServiceErrorCode =
+  | (typeof defaultErrorCodes)[PostErrorStatus]
+  | 'POST_SLUG_TAKEN'
+  | 'POST_SLUG_LOCKED'
+  | 'POST_PUBLISH_MISSING_FIELDS'
+  | 'POST_INVALID_MDX'
+  | 'POST_WRITE_BUSY'
+
+export class PostServiceError extends Error {
+  readonly statusCode: PostErrorStatus
+  readonly code: PostServiceErrorCode
+  readonly currentRevision?: number
+
+  constructor(
+    statusCode: PostErrorStatus,
+    message: string,
+    code: PostServiceErrorCode = defaultErrorCodes[statusCode],
+    currentRevision?: number,
+  ) {
     super(message)
     this.statusCode = statusCode
+    this.code = code
+    this.currentRevision = currentRevision
     this.name = 'PostServiceError'
   }
-}
-
-function fingerprint(document: unknown): string {
-  return createHash('sha256').update(JSON.stringify(document)).digest('hex')
 }
 
 /**
@@ -42,7 +66,7 @@ function toManagedPost(row: PostRecord): ManagedPost {
     ...row,
     document,
     published,
-    hasUnpublishedChanges: !published || fingerprint(document) !== fingerprint(published),
+    hasUnpublishedChanges: !published || JSON.stringify(document) !== JSON.stringify(published),
   }
 }
 
@@ -62,18 +86,18 @@ function parseInput(input: unknown): PostInput {
   return parsed.data
 }
 
+export function isPostWriteBusy(error: unknown): boolean {
+  return error instanceof PostServiceError
+    ? error.code === 'POST_WRITE_BUSY'
+    : error instanceof Error && /SQLITE_BUSY|TRANSACTION_ACTIVE|SQLITE_LOCKED/i.test(`${error.message} ${error.cause}`)
+}
+
 function mapWriteError(error: unknown): never {
-  if (
-    error instanceof Error &&
-    /SQLITE_BUSY|TRANSACTION_ACTIVE|SQLITE_LOCKED/i.test(error.message + String(error.cause))
-  ) {
-    throw new PostServiceError(409, '文章正在被其他请求修改，请稍后重试')
+  if (isPostWriteBusy(error)) {
+    throw new PostServiceError(409, '文章正在被其他请求修改，请稍后重试', 'POST_WRITE_BUSY')
   }
-  if (
-    error instanceof Error &&
-    /unique constraint|SQLITE_CONSTRAINT_UNIQUE/i.test(`${error.message} ${String(error.cause)}`)
-  ) {
-    throw new PostServiceError(409, '文章地址已被使用')
+  if (error instanceof Error && /unique constraint|SQLITE_CONSTRAINT_UNIQUE/i.test(`${error.message} ${error.cause}`)) {
+    throw new PostServiceError(409, '文章地址已被使用', 'POST_SLUG_TAKEN')
   }
   throw error
 }
@@ -110,35 +134,172 @@ export async function listManagedPosts(database: AppDatabase = defaultDb): Promi
   return (await database.select().from(posts).orderBy(desc(posts.updatedAt))).map(toManagedPost)
 }
 
-export async function getManagedPost(id: string, database: AppDatabase = defaultDb): Promise<ManagedPost> {
-  const [row] = await database.select().from(posts).where(eq(posts.id, id)).limit(1)
+async function getPostRecord(key: { id: string } | { slug: string }, database: PostDatabase): Promise<PostRecord> {
+  const match = 'id' in key ? eq(posts.id, key.id) : eq(posts.slug, key.slug)
+  const [row] = await database.select().from(posts).where(match).limit(1)
   if (!row) throw new PostServiceError(404, '文章不存在')
-  return toManagedPost(row)
+  return row
+}
+
+export async function getManagedPostByKey(
+  key: { id: string } | { slug: string },
+  database: PostDatabase = defaultDb,
+): Promise<ManagedPost> {
+  return toManagedPost(await getPostRecord(key, database))
+}
+
+export function getManagedPost(id: string, database: PostDatabase = defaultDb): Promise<ManagedPost> {
+  return getManagedPostByKey({ id }, database)
+}
+
+const managedPostPageSize = 20
+const managedPostOrder = [desc(posts.updatedAt), desc(posts.id)] as const
+const managedPostTitle = sql<string>`coalesce(json_extract(${posts.document}, '$.title'), '')`
+const managedPostUnpublished = sql`case
+  when ${posts.published} is null then 1
+  when ${posts.document} is ${posts.published} then 0
+  else json_remove(${posts.document}, '$.series') is not json_remove(${posts.published}, '$.series')
+end`
+
+function getPostPage(total: number, requestedPage = 1) {
+  const totalPages = Math.max(1, Math.ceil(total / managedPostPageSize))
+  const page = Math.min(totalPages, Math.max(1, requestedPage))
+  return { total, totalPages, page, offset: (page - 1) * managedPostPageSize }
+}
+
+function getManagedPostStatusFilter(status?: string) {
+  if (status === 'draft') return isNull(posts.published)
+  if (status === 'published') return isNotNull(posts.published)
+  if (status === 'unpublished_changes') return and(isNotNull(posts.published), managedPostUnpublished)
 }
 
 export async function getManagedPostList(
   options: { query?: string; status?: string; page?: number } = {},
   database: AppDatabase = defaultDb,
 ): Promise<ManagedPostList> {
-  const query = options.query?.trim().toLowerCase() ?? ''
-  const filtered = (await listManagedPosts(database)).filter((post) => {
-    if (options.status === 'draft' && post.published) return false
-    if (options.status === 'published' && !post.published) return false
-    return !query || `${post.document.title} ${post.slug}`.toLowerCase().includes(query)
-  })
-  const totalPages = Math.max(1, Math.ceil(filtered.length / 20))
-  const page = Math.min(totalPages, Math.max(1, options.page ?? 1))
-  return { posts: filtered.slice((page - 1) * 20, page * 20), total: filtered.length, page, totalPages }
+  const query = options.query?.trim().toLowerCase()
+  let filter = getManagedPostStatusFilter(options.status)
+
+  if (query) {
+    // 后台标题搜索沿用 JavaScript 的 Unicode 大小写规则，只读取标题和 ID 来找当前页。
+    const candidates = await database
+      .select({ id: posts.id, slug: posts.slug, title: managedPostTitle })
+      .from(posts)
+      .where(filter)
+      .orderBy(...managedPostOrder)
+    const matchingIds = candidates
+      .filter((post) => `${post.title} ${post.slug}`.toLowerCase().includes(query))
+      .map((post) => post.id)
+    const { total, totalPages, page, offset } = getPostPage(matchingIds.length, options.page)
+    const ids = matchingIds.slice(offset, offset + managedPostPageSize)
+    filter = and(filter, inArray(posts.id, ids))
+    const rows = ids.length
+      ? await database
+          .select()
+          .from(posts)
+          .where(filter)
+          .orderBy(...managedPostOrder)
+      : []
+    return { posts: rows.map(toManagedPost), total, page, totalPages }
+  }
+
+  const [{ total }] = await database.select({ total: count() }).from(posts).where(filter)
+  const { page, totalPages, offset } = getPostPage(total, options.page)
+  const rows = await database
+    .select()
+    .from(posts)
+    .where(filter)
+    .orderBy(...managedPostOrder)
+    .limit(managedPostPageSize)
+    .offset(offset)
+  return { posts: rows.map(toManagedPost), total, page, totalPages }
 }
 
-export async function createPost(input: unknown, database: AppDatabase = defaultDb): Promise<ManagedPost> {
+export type ManagedPostListStatus = 'all' | 'draft' | 'published' | 'unpublished_changes'
+
+export interface ManagedPostMetadata extends Pick<
+  ManagedPost,
+  'id' | 'slug' | 'createdAt' | 'updatedAt' | 'revision' | 'publishedRevision' | 'slugLocked' | 'hasUnpublishedChanges'
+> {
+  title: string
+  status: 'draft' | 'published'
+}
+
+export async function getManagedPostMetadataPage(
+  options: { query?: string; status?: ManagedPostListStatus; page?: number } = {},
+  database: PostDatabase = defaultDb,
+) {
+  const query = options.query?.trim()
+  const filter = and(
+    getManagedPostStatusFilter(options.status),
+    query ? sql`instr(lower(${managedPostTitle} || ' ' || ${posts.slug}), lower(${query})) > 0` : undefined,
+  )
+  const [{ total }] = await database.select({ total: count() }).from(posts).where(filter)
+  const { page, totalPages, offset } = getPostPage(total, options.page)
+  const items: ManagedPostMetadata[] = await database
+    .select({
+      id: posts.id,
+      slug: posts.slug,
+      title: managedPostTitle,
+      revision: posts.revision,
+      publishedRevision: posts.publishedRevision,
+      slugLocked: posts.slugLocked,
+      status: sql<'draft' | 'published'>`case when ${posts.published} is null then 'draft' else 'published' end`,
+      hasUnpublishedChanges: managedPostUnpublished.mapWith(Boolean),
+      createdAt: posts.createdAt,
+      updatedAt: posts.updatedAt,
+    })
+    .from(posts)
+    .where(filter)
+    .orderBy(...managedPostOrder)
+    .limit(managedPostPageSize)
+    .offset(offset)
+  return { posts: items, total, page, totalPages }
+}
+
+export async function createPost(input: unknown, database: PostDatabase = defaultDb): Promise<ManagedPost> {
   const data = parseInput(input)
   const now = new Date().toISOString()
   try {
     const [row] = await database
       .insert(posts)
       .values({ id: randomUUID(), ...data, createdAt: now, updatedAt: now })
+      .onConflictDoNothing({ target: posts.slug })
       .returning()
+    if (!row) throw new PostServiceError(409, '文章地址已被使用', 'POST_SLUG_TAKEN')
+    return toManagedPost(row)
+  } catch (error) {
+    return mapWriteError(error)
+  }
+}
+
+function checkPostRevision(current: { revision: number }, revision: number, message: string): void {
+  if (current.revision !== revision) {
+    throw new PostServiceError(409, message, 'POST_VERSION_CONFLICT', current.revision)
+  }
+}
+
+async function reportPostConflict(id: string, database: PostDatabase, message: string): Promise<never> {
+  const [current] = await database.select({ revision: posts.revision }).from(posts).where(eq(posts.id, id)).limit(1)
+  if (!current) throw new PostServiceError(404, '文章不存在')
+  throw new PostServiceError(409, message, 'POST_VERSION_CONFLICT', current.revision)
+}
+
+async function persistPostUpdate(
+  current: Pick<PostRecord, 'id' | 'revision' | 'slug' | 'slugLocked'>,
+  data: PostInput,
+  tx: PostWriteTransaction,
+): Promise<ManagedPost> {
+  if (current.slugLocked && current.slug !== data.slug) {
+    throw new PostServiceError(400, '发布过的文章不能修改地址', 'POST_SLUG_LOCKED')
+  }
+  try {
+    const [row] = await tx
+      .update(posts)
+      .set({ ...data, revision: current.revision + 1, updatedAt: new Date().toISOString() })
+      .where(and(eq(posts.id, current.id), eq(posts.revision, current.revision)))
+      .returning()
+    if (!row) return reportPostConflict(current.id, tx, '文章版本已变化，请重新打开后合并修改')
     return toManagedPost(row)
   } catch (error) {
     return mapWriteError(error)
@@ -154,21 +315,80 @@ export async function savePost(
   const data = parseInput(input)
   try {
     return await database.transaction(async (tx) => {
-      const [current] = await tx.select().from(posts).where(eq(posts.id, id)).limit(1)
+      const [current] = await tx
+        .select({ id: posts.id, revision: posts.revision, slug: posts.slug, slugLocked: posts.slugLocked })
+        .from(posts)
+        .where(eq(posts.id, id))
+        .limit(1)
       if (!current) throw new PostServiceError(404, '文章不存在')
-      if (current.revision !== revision) throw new PostServiceError(409, '文章已在其他页面修改，请重新打开后合并修改')
-      if (current.slugLocked && current.slug !== data.slug) throw new PostServiceError(400, '发布过的文章不能修改地址')
-      const [row] = await tx
-        .update(posts)
-        .set({ ...data, revision: revision + 1, updatedAt: new Date().toISOString() })
-        .where(and(eq(posts.id, id), eq(posts.revision, revision)))
-        .returning()
-      if (!row) throw new PostServiceError(409, '文章版本已变化，请重新打开后合并修改')
-      return toManagedPost(row)
+      checkPostRevision(current, revision, '文章已在其他页面修改，请重新打开后合并修改')
+      return persistPostUpdate(current, data, tx)
     })
   } catch (error) {
     return mapWriteError(error)
   }
+}
+
+export async function patchPost(
+  id: string,
+  revision: number,
+  patch: { slug?: string; document?: Partial<PostDocument> },
+  tx: PostWriteTransaction,
+): Promise<ManagedPost> {
+  const current = await getPostRecord({ id }, tx)
+  checkPostRevision(current, revision, '文章已在其他页面修改，请重新读取后合并修改')
+  const fields = Object.fromEntries(Object.entries(patch.document ?? {}).filter(([, value]) => value !== undefined))
+  return persistPostUpdate(
+    current,
+    { slug: patch.slug ?? current.slug, document: { ...withoutLegacySeries(current.document), ...fields } },
+    tx,
+  )
+}
+
+interface PreparedPostPublication {
+  id: string
+  revision: number
+  document: PostDocument
+}
+
+export async function preparePostPublication(
+  id: string,
+  revision: number,
+  database: PostDatabase = defaultDb,
+): Promise<PreparedPostPublication> {
+  const current = await getPostRecord({ id }, database)
+  const document = withoutLegacySeries(current.document)
+  checkPostRevision(current, revision, '文章版本已变化，请重新预览')
+  if (!document.title.trim() || !document.content.trim()) {
+    throw new PostServiceError(400, '发布前请填写标题和正文', 'POST_PUBLISH_MISSING_FIELDS')
+  }
+  try {
+    const { validatePostCompilation } = await import('./posts-compile')
+    await validatePostCompilation(document.content)
+  } catch (error) {
+    const reason = error instanceof Error ? error.message : 'MDX 校验失败'
+    throw new PostServiceError(400, `正文无法发布：${reason}`, 'POST_INVALID_MDX')
+  }
+  return { id, revision, document }
+}
+
+export async function commitPostPublication(
+  { id, revision, document }: PreparedPostPublication,
+  database: PostDatabase = defaultDb,
+): Promise<ManagedPost> {
+  const [row] = await database
+    .update(posts)
+    .set({
+      published: document,
+      publishedRevision: revision,
+      slugLocked: true,
+      revision: revision + 1,
+      updatedAt: new Date().toISOString(),
+    })
+    .where(and(eq(posts.id, id), eq(posts.revision, revision)))
+    .returning()
+  if (!row) return reportPostConflict(id, database, '校验期间文章发生变化，请重新预览后发布')
+  return toManagedPost(row)
 }
 
 export async function publishPost(
@@ -177,29 +397,7 @@ export async function publishPost(
   database: AppDatabase = defaultDb,
 ): Promise<ManagedPost> {
   try {
-    const current = await getManagedPost(id, database)
-    if (current.revision !== revision) throw new PostServiceError(409, '文章版本已变化，请重新预览')
-    if (!current.document.title.trim() || !current.document.content.trim())
-      throw new PostServiceError(400, '发布前请填写标题和正文')
-    try {
-      const { validatePostCompilation } = await import('./posts-compile')
-      await validatePostCompilation(current.document.content)
-    } catch (error) {
-      throw new PostServiceError(400, `正文无法发布：${error instanceof Error ? error.message : 'MDX 校验失败'}`)
-    }
-    const [row] = await database
-      .update(posts)
-      .set({
-        published: current.document,
-        publishedRevision: revision,
-        slugLocked: true,
-        revision: revision + 1,
-        updatedAt: new Date().toISOString(),
-      })
-      .where(and(eq(posts.id, id), eq(posts.revision, revision)))
-      .returning()
-    if (!row) throw new PostServiceError(409, '校验期间文章发生变化，请重新预览后发布')
-    return toManagedPost(row)
+    return await commitPostPublication(await preparePostPublication(id, revision, database), database)
   } catch (error) {
     return mapWriteError(error)
   }
@@ -208,27 +406,28 @@ export async function publishPost(
 export async function withdrawPost(
   id: string,
   revision: number,
-  database: AppDatabase = defaultDb,
+  database: PostDatabase = defaultDb,
 ): Promise<ManagedPost> {
   const [row] = await database
     .update(posts)
     .set({ published: null, publishedRevision: null, revision: revision + 1, updatedAt: new Date().toISOString() })
     .where(and(eq(posts.id, id), eq(posts.revision, revision)))
     .returning()
-  if (!row) {
-    await getManagedPost(id, database)
-    throw new PostServiceError(409, '文章版本已变化，请刷新后重试')
-  }
+  if (!row) return reportPostConflict(id, database, '文章版本已变化，请刷新后重试')
   return toManagedPost(row)
 }
 
+export async function deletePostInTransaction(id: string, revision: number, tx: PostWriteTransaction) {
+  const [deleted] = await tx
+    .delete(posts)
+    .where(and(eq(posts.id, id), eq(posts.revision, revision)))
+    .returning({ id: posts.id, slug: posts.slug, revision: posts.revision })
+  if (!deleted) return reportPostConflict(id, tx, '文章版本已变化，请刷新后重试')
+  await tx.delete(comments).where(eq(comments.targetKey, id))
+  await tx.delete(articleSummaries).where(eq(articleSummaries.slug, deleted.slug))
+  return deleted
+}
+
 export async function deletePost(id: string, revision: number, database: AppDatabase = defaultDb): Promise<void> {
-  await database.transaction(async (tx) => {
-    const [current] = await tx.select().from(posts).where(eq(posts.id, id)).limit(1)
-    if (!current) throw new PostServiceError(404, '文章不存在')
-    if (current.revision !== revision) throw new PostServiceError(409, '文章版本已变化，请刷新后重试')
-    await tx.delete(comments).where(eq(comments.targetKey, id))
-    await tx.delete(articleSummaries).where(eq(articleSummaries.slug, current.slug))
-    await tx.delete(posts).where(and(eq(posts.id, id), eq(posts.revision, revision)))
-  })
+  await database.transaction((tx) => deletePostInTransaction(id, revision, tx))
 }

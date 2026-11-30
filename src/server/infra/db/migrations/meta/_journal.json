@@ -57,6 +57,13 @@
       "when": 1795662049115,
       "tag": "0007_mac_presence_latest",
       "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1796005131833,
+      "tag": "0008_owner_mcp",
+      "breakpoints": true
     }
   ]
 }
