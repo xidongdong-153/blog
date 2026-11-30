@@ -1,5 +1,5 @@
 ---
-description: 'RSC/client 边界、岩石细纹背景、MDX、评论、后台 AI、交互与无障碍组件约定'
+description: 'RSC/client 边界、岩石细纹背景、MDX、评论、后台通用与 AI、交互与无障碍组件约定'
 status: implemented
 paths:
   - 'src/app/(site)/_components/**'
@@ -136,12 +136,32 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
 
 未实现的功能在页面注释里写实现方案，用一个临时占位组件渲染「待实现」状态，并登记到[功能状态](features.md)。实现后删掉占位组件和注释，把状态改成「已实现」。
 
+## Admin 通用界面与表单约定
+
+适用于 `/admin` 下全部后台页面（控制台、文章管理与编辑器、MCP、AI 及后续新增后台页），作为后台界面与基础表单组件的唯一约定来源：
+
+- **色彩与外框**：复用全站语义 token（`background`、`foreground`、`card`、`muted`、`muted-foreground`、`primary`、`border`、`hair`）与双主题配色，不硬编码底色。`/admin/layout.tsx` 统一提供 `max-w-7xl` 外框；内容区块卡片统一采用 `rounded-xl border border-hair bg-card/88`，避免多层嵌套卡片与无意义阴影叠加。
+- **桌面端布局**：配置类页面不把单列表单强行限窄导致右侧大面积留白；桌面端优先采用全宽双栏（如 `lg:grid-cols-[minmax(0,1fr)_22rem]`，左主表单、右吸顶状态/摘要与影响范围），窄屏自动回落为单列。
+- **基础表单控件（`admin/ui/`）**：所有后台页面统一复用 `src/app/(site)/_components/admin/ui/` 中的共享控件（`Button`、`Input`、`Textarea`、`Select`、`Switch`、`Tabs`、`Popover`、`Collapsible`、`AlertDialog`、`DropdownMenu`、`DatePicker` 等），不另造同义控件。
+  - `Input`、`Textarea` 及组合输入框容器默认采用 `border-hair` + `bg-muted/45`，**移除聚焦/选中高亮边框与外轮廓**（不加 `focus:border-primary/*`、`focus-visible:outline-*` 或 `focus-within:ring-*`），聚焦仅保留柔和底色变化（`focus:bg-card/90`）。
+  - 文本域在多行编辑场景保留清晰行高与内边距，校验错误保持红色语义提示并贴近出错字段或提交栏。
+- **弹框与浮层分流**：
+  - 危险操作与二次确认（删除、清空、清除凭据等）使用 `admin/ui/alert-dialog.tsx`，说明操作对象与不可逆后果。
+  - 独立配置/编辑类弹框（如助手配置）复用站内搜索同款 `site/use-search-motion.ts`、`PaperSurface` 与 `site/overlay-scroll-lock.ts`，采用居中磨砂遮罩、固定顶栏（含 `Esc` 提示与关闭按钮）、可滚动主体与固定底栏，支持 `Esc`/点击遮罩关闭、Tab 焦点捕获与关闭后焦点归还。
+  - 通过 `createPortal(..., document.body)` 挂载的后台弹框不得依赖局部 Provider（如 `AiThemeProvider`）提供的 CSS token，内部排版、间距与字阶直接使用标准 Tailwind。
+- **表单流程与文案**：
+  - 字段按真实依赖顺序从上到下分组（例如先连接与凭据、再拉取与选择），禁用态在旁侧写明前置条件，不默默置灰。
+  - 强依赖的多步操作（如保存并验证）合并为单一主路径按钮并实时展示阶段文案，同时保留「仅保存」「放弃修改」等次操作；成功与错误反馈放在操作栏上方就近提示。
+  - 标题直接写模块名称，不堆砌装饰性英文 eyebrow/kicker；不向界面暴露内部并发锁字段（如 `版本 rN`）或研发视角标签。
+- **样式技术栈边界**：新增后台页面与通用组件优先使用标准 Tailwind + `admin/ui/`；不再为普通后台页引入新的 Radix Themes 依赖，避免样式体系混用。
+
 ## Admin AI 组件
 
-- `/admin/ai` 的业务组件位于 `_components/admin/ai/`。顶层收拢为 **写作助手** 与 **模型配置** 两个 Tab（兼容 `?tab=models` 外链），打开默认直达写作助手对话，不保留单 Agent 卡片中转页与独立 `Tool 列表` Tab。
-- 交互控件复用 `admin/ui`（`Input`、`Textarea` 已移除聚焦高亮边框与外轮廓，聚焦仅保留柔和底色变化）；工作区主体复用 `AiThemeProvider` 同步站点明暗主题；通过 `createPortal(..., document.body)` 脱离 `AiThemeProvider` 的弹框（如 `ai-agent-config-panel.tsx`）直接使用 Tailwind 间距与字阶，避免依赖缺失的 Radix Themes CSS token。
-- **助手配置弹框**（`ai-agent-config-panel.tsx`）：点击写作助手顶栏「助手配置」触发，复用站内搜索同款 `useSearchMotion`、`PaperSurface` 与 `lockOverlayScroll`，支持 `Esc` / 点击遮罩关闭、Tab 焦点捕获与归还；内含系统提示词（支持「恢复默认」与「放弃修改」）及原 Tool 能力开关与折叠的输入/输出说明。
-- **默认模型配置**（`ai-summary-settings-form.tsx`、`use-model-settings.ts`）：桌面端采用左配置表单 + 右吸顶「生效状态」双栏布局（展示当前模型、接口协议、服务域名、凭据掩码、上次验证时间 `checkedAt` 与共用范围）。表单按依赖顺序分为「1. 连接与凭据（含常见服务商快捷预设、随协议联动的地址示例、更换域名不沿用旧 Key 提示）」与「2. 选择模型（自由输入 + 可搜索弹窗挑选，保存保留已拉取列表）」；主操作「保存并测试启用」按顺序调用 `PUT /summary-config` 与 `POST /summary-config/check` 并实时反馈阶段文案，保留「仅保存」与「放弃修改」次操作。
+在遵循上方「Admin 通用界面与表单约定」的基础上，`/admin/ai`（`_components/admin/ai/`）的特有约定如下：
+
+- 顶层收拢为 **写作助手** 与 **模型配置** 两个 Tab（兼容 `?tab=models` 外链），打开默认直达写作助手对话，不保留单 Agent 卡片中转页与独立 `Tool 列表` Tab。
+- 工作区主体挂载 `AiThemeProvider` 同步站点明暗主题；`ai-agent-config-panel.tsx` 负责助手配置弹框，内含系统提示词（支持「恢复默认」与「放弃修改」）及原 Tool 能力开关与折叠的输入/输出说明。
+- **默认模型配置**（`ai-summary-settings-form.tsx`、`use-model-settings.ts`）：第 1 步「连接与凭据」提供常见服务商快捷预设、随协议联动的地址示例及更换域名不沿用旧 Key 提醒；第 2 步「选择模型」支持自由输入与可搜索弹窗挑选（保存保留已拉取列表）；主操作「保存并测试启用」按顺序调用 `PUT /summary-config` 与 `POST /summary-config/check`，右栏吸顶展示当前模型、接口协议、服务域名、凭据掩码、上次验证时间（`checkedAt`）与共用范围。
 - **对话与气泡排版**（`ai-conversation.tsx`、`ai-tool-message.tsx`）：1 对 1 私聊去掉每条消息上方的重复名字行，头像与气泡顶部对齐；统一合并空助手消息与加载占位，避免流式首字前或提前停止后出现双头像或空行。用户气泡采用松烟墨青渐变（深色模式转为低饱和青玄墨沁玻璃底与细青边），助手气泡与思考态对齐 `PaperSurface` 纸面质感并附带悬停复制按钮。快捷写作工具（生成文章初稿 / 提炼文章摘要）以可取消的任务标签挂载在输入框上方，不覆盖已有输入。
 - 对话、输入、Agent 配置和模型表单状态由 `AiWorkspace` 持有，切换 Tabs 不丢状态；新建对话在存在消息时弹确认框，并说明已保存草稿不受影响。使用 AI SDK 官方 `useChat` 与 typed tool parts；仅成功且通过 schema 校验的完整初稿显示保存入口，普通 Enter 换行、Ctrl/Meta+Enter 发送、输入法组合期间不发送。
 - 窄屏同时检查滚动区内部内容的实际宽度：聊天竖向滚动区局部约束 `.rt-ScrollAreaViewport > div` 宽度，不全局改写库样式，确保长中文、模型 ID 与工具结果在 viewport 内完整换行。AI 错误按稳定 code 选择恢复入口，不通过提示文案匹配；接口、存储与取消边界见[AI 模型与写作](ai.md)。
