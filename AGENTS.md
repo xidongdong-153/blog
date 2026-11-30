@@ -29,7 +29,6 @@ pnpm build         # 生产构建
 
 ## 工作规则
 
-- 涉及 README、docs、注释、JSDoc、提示词、错误提示等说明性文本，先读 `xdd-plain-docs` 技能再动笔。
 - 日常开发允许直接更新 `main`；开始任务前先获取最新 `origin/main`，工作区干净时用 `git pull --ff-only origin main` 对齐。较大改动可按需切独立分支。
 - 每次代码修改后按顺序过质量门：`pnpm typecheck`、`pnpm lint`、`pnpm format:check`，全过才算完成。
 - 推送 `main` 和目标为 `main` 的 Pull Request 自动运行质量检查，不自动发布。发布时在 Actions 手动运行 `CI/CD`，选择 `main` 并勾选「确认发布到生产环境」，检查通过后部署，无需环境人工审批。完整流程详见 [Git 与发布](docs/git-workflow.md)。
