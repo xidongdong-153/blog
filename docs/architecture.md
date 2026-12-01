@@ -29,7 +29,7 @@ flowchart TD
   Services --> Infra["AI、邮件、Mac 活动服务"]
 ```
 
-- [server.ts](../server.ts) 是开发和生产入口，默认监听 `127.0.0.1:4400`；`HOST`、`PORT` 可覆盖。启动通过 `pnpm dev` 或 `pnpm start`，不绕过该入口运行另一套服务器。
+- `pnpm dev` 默认监听 `127.0.0.1:4410`，`NODE_ENV=production pnpm start` 默认监听 `127.0.0.1:4400`。两者共用启动入口，均可通过 `HOST` 和 `PORT` 覆盖。[server.ts](../server.ts)
 - 普通 HTTP 交给 Next.js；`/api/*` 由 catch-all Route Handler 转发到 [Hono 应用](../src/server/app.ts)。`/api/visitors/socket` 的 WebSocket upgrade 由 `server.ts` 直接分流，不经过 Hono HTTP 路由。
 - RSC、Server Actions 和离线脚本在进程内读 Service，不向自己的 `/api` 发 HTTP。浏览器动态交互走 API，搜索由 RSC 下发公开数据后在内存完成。具体调用约定见 [API](api.md)。
 - [src/lib/content.ts](../src/lib/content.ts) 是公开内容读取入口；文章异步读 posts Service 的已发布快照，React cache 仅做单次 RSC 请求去重。笔记同步读 `content/notes/`。

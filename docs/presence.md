@@ -17,7 +17,7 @@ Mac 上的 AppKit 程序读取前台应用和锁屏状态，Node 采集器读取
 
 在 Finder 的个人「应用程序」目录打开 **Mac Presence**，或点击屏幕顶部的天线图标，选择「设置…」。暂停时图标变为暂停符号。初次安装可以从仓库根目录运行 `tools/mac-presence/bin/install`，随后在窗口里完成配置。
 
-1. 在「博客 API 地址」填博客首页地址或完整的 `/api/presence/report` 地址。本地示例是 `http://127.0.0.1:4400`，远端使用 HTTPS。
+1. 在「博客 API 地址」填博客首页地址或完整的 `/api/presence/report` 地址。本地示例是 `http://127.0.0.1:4410`，远端使用 HTTPS。
 2. 如果已有 Bearer Token，填入凭据框。留空会复用该来源的钥匙串条目，首次保存时会生成凭据。点击「保存地址和凭据」。服务端需要 `PRESENCE_REPORT_TOKEN_SHA256` 时，点击「复制凭据摘要」取得对应值。
 3. 打开「启用活动上报」，查看连接状态和最近成功时间。也可以直接在菜单栏选「暂停上报」或「开启上报」。暂停时采集器尝试发送一次隐藏状态，然后停止桌面采样、Herdr 查询和心跳。旧活动最迟在原快照过期后消失。
 
@@ -28,11 +28,11 @@ Mac 上的 AppKit 程序读取前台应用和锁屏状态，Node 采集器读取
 在有图形登录会话的 Mac 上安装 Xcode Command Line Tools 和 Node 26.7 或更高版本。以下命令从仓库根目录运行。`bin/configure` 在登录钥匙串生成或复用专用于该上报地址来源的凭据，只打印给 Blog 配置的 SHA-256 摘要。
 
 ```bash
-endpoint=http://127.0.0.1:4400/api/presence/report
+endpoint=http://127.0.0.1:4410/api/presence/report
 tools/mac-presence/bin/configure "$endpoint"
 ```
 
-使用本地 Docker 时，把输出的摘要填入下方环境变量。在同一终端构建镜像、应用数据库迁移并启动 Blog。`compose.local.yaml` 将本地 SQLite 放在这个 Compose 项目的数据卷中。
+使用本地 Docker 时，把输出的摘要填入下方环境变量。在同一终端构建镜像、应用数据库迁移并启动 Blog。`compose.local.yaml` 将本地 SQLite 放在这个 Compose 项目的数据卷中。宿主机默认端口为 `4410`，可用 `BLOG_PORT` 覆盖。
 
 ```bash
 export PRESENCE_REPORT_TOKEN_SHA256='<上一步输出的 64 位十六进制摘要>'
@@ -48,10 +48,10 @@ docker compose -f compose.yaml -f compose.local.yaml up -d blog
 ```bash
 tools/mac-presence/bin/install "$endpoint"
 tools/mac-presence/bin/status
-curl -fsS http://127.0.0.1:4400/api/presence
+curl -fsS http://127.0.0.1:4410/api/presence
 ```
 
-使用 `pnpm dev` 时把 `PRESENCE_READ_MODE=push` 和摘要写入博客的 `.env.local`，核对目标数据库后执行 `pnpm db:migrate`。本地端口可改，上报地址须指向同一个端口。每个来源（协议、主机、端口）对应一个钥匙串条目。
+使用 `pnpm dev` 时把 `PRESENCE_READ_MODE=push` 和摘要写入博客的 `.env.local`，核对目标数据库后执行 `pnpm db:migrate`。使用 `PORT` 或 `BLOG_PORT` 更改端口时，上报地址须使用对应端口。每个来源（协议、主机、端口）对应一个钥匙串条目。
 
 ## 部署到生产
 

@@ -2,6 +2,7 @@ import fs from 'node:fs'
 import { createServer } from 'node:http'
 import path from 'node:path'
 import next from 'next'
+import { getServerPort } from './src/lib/server-port'
 
 // 在加载任何业务及数据库模块前，使用 Node 内置能力注入 .env.local 与 .env（不覆盖已有环境变量）
 for (const envFile of ['.env.local', '.env']) {
@@ -17,7 +18,7 @@ for (const envFile of ['.env.local', '.env']) {
 
 const dev = process.argv.includes('--dev') || process.env.NODE_ENV !== 'production'
 const hostname = process.env.HOST || '127.0.0.1'
-const port = parseInt(process.env.PORT || '4400', 10)
+const port = getServerPort(dev)
 
 if (!dev) {
   ;(process.env as Record<string, string | undefined>).NODE_ENV = 'production'

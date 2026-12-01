@@ -1,5 +1,6 @@
 import { betterAuth } from 'better-auth'
 import { drizzleAdapter } from 'better-auth/adapters/drizzle'
+import { getServerPort } from '@/lib/server-port'
 import { db } from '@/server/infra/db/client'
 import { account, session, user, verification } from '@/server/infra/db/schema/auth'
 import {
@@ -41,7 +42,8 @@ function getSocialProviders() {
 
 function getTrustedOrigins(): string[] {
   if (process.env.NODE_ENV === 'production') return [AUTH_ORIGIN]
-  return [...new Set([AUTH_ORIGIN, 'http://localhost:4400', 'http://127.0.0.1:4400'])]
+  const port = getServerPort(true)
+  return [...new Set([AUTH_ORIGIN, `http://localhost:${port}`, `http://127.0.0.1:${port}`])]
 }
 
 export function getAuthSecret(options?: { secret?: string; nodeEnv?: string }): string {

@@ -11,7 +11,7 @@ pnpm install
 pnpm dev
 ```
 
-打开 <http://localhost:4400>。服务启动时会自动建库并执行迁移（默认 `file:local.db`），无需预先配置外部数据库；未配置评论或未启动活动服务不影响浏览文章，活动服务不可用时显示离线。如需接入本地自定义路径或 Turso 云数据库，参考 `.env.example` 配置 `DATABASE_URL`（及远程所需的 `DATABASE_AUTH_TOKEN`）。
+打开 <http://localhost:4410>。可用 `PORT=4411 pnpm dev` 指定其他端口。服务启动时会自动建库并执行迁移（默认 `file:local.db`），无需预先配置外部数据库；未配置评论或未启动活动服务不影响浏览文章，活动服务不可用时显示离线。如需接入本地自定义路径或 Turso 云数据库，参考 `.env.example` 配置 `DATABASE_URL`（及远程所需的 `DATABASE_AUTH_TOKEN`）。
 
 ## 配置与内容
 
