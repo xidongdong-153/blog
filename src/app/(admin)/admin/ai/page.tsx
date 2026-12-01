@@ -1,6 +1,5 @@
 import type { Metadata } from 'next'
 import { AiWorkspace } from '@/app/(site)/_components/admin/ai/ai-workspace'
-import { AiThemeProvider } from '@/app/(site)/_components/admin/ui/ai-theme-provider'
 import { getAiAgents } from '@/server/modules/ai/agents/article/article-config.service'
 import { ARTICLE_AGENT } from '@/server/modules/ai/agents/article/article.agent'
 import { getAiImageConfig } from '@/server/modules/ai/images/images.service'
@@ -19,15 +18,13 @@ export default async function AiPage() {
     getAiImageConfig(),
   ])
   return (
-    <AiThemeProvider>
-      <AiWorkspace
-        initialAgents={agents}
-        initialModelConfig={modelConfig}
-        initialImageConfig={imageConfig}
-        tools={getAiTools()}
-        defaultSystemPrompt={ARTICLE_AGENT.systemPrompt}
-        masterKeyAvailable={isAiMasterKeyAvailable()}
-      />
-    </AiThemeProvider>
+    <AiWorkspace
+      initialAgents={agents}
+      initialModelConfig={modelConfig}
+      initialImageConfig={imageConfig}
+      tools={getAiTools()}
+      defaultSystemPrompt={ARTICLE_AGENT.systemPrompt}
+      masterKeyAvailable={isAiMasterKeyAvailable()}
+    />
   )
 }

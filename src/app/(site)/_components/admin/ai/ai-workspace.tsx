@@ -9,7 +9,6 @@ import type { GeneratedPostDraft } from '@/lib/post-draft'
 import type { ManagedPost } from '@/lib/posts'
 import type { AiSummaryConfigDto } from '@/server/modules/ai/text-model/summary-config.types'
 import { useChat } from '@ai-sdk/react'
-import { Avatar, Badge, Box, Callout, Flex, Heading } from '@radix-ui/themes'
 import { DefaultChatTransport } from 'ai'
 import { Cpu, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -37,8 +36,12 @@ import {
   AlertDialogTitle,
 } from '../ui/alert-dialog'
 import { Button } from '../ui/button'
+import { AdminCallout } from '../ui/callout'
+import { AdminPageHeader } from '../ui/page-header'
+import { StatusPill } from '../ui/status-pill'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { AiAgentConfigPanel } from './ai-agent-config-panel'
+import { AiAvatar } from './ai-avatar'
 import { fetchAiChat } from './ai-chat-errors'
 import { AiConversation } from './ai-conversation'
 import { AiImageWorkspace } from './ai-image-workspace'
@@ -79,8 +82,8 @@ export function AiWorkspace({
   const router = useRouter()
   const searchParams = useSearchParams()
   const tabParam = searchParams.get('tab')
-  const showingImages = tabParam === 'images'
-  const tab = showingImages || tabParam === 'models' || tabParam === 'model' ? 'models' : 'agents'
+  const activeTab =
+    tabParam === 'images' ? 'images' : tabParam === 'models' || tabParam === 'model' ? 'models' : 'agents'
 
   const [agent, setAgent] = useState(initialAgents.find((item) => item.id === AI_AGENT_ID) ?? null)
   const [configOpen, setConfigOpen] = useState(false)
@@ -355,55 +358,60 @@ export function AiWorkspace({
   }
 
   if (!agent) {
-    return (
-      <Callout.Root color="red" role="alert">
-        <Callout.Text>文章 Agent 暂不可用，请刷新页面重试。</Callout.Text>
-      </Callout.Root>
-    )
+    return <AdminCallout tone="error">文章 Agent 暂不可用，请刷新页面重试。</AdminCallout>
   }
 
   return (
-    <Box className="min-w-0 pb-10">
-      <Flex align="center" justify="between" gap="3" wrap="wrap" className="mb-5">
-        <Heading as="h1" size="7" className="font-serif tracking-tight">
-          AI 工作台
-        </Heading>
-      </Flex>
-
-      <Tabs value={tab} onValueChange={selectTab} className="min-w-0 gap-5">
-        <TabsList variant="line" aria-label="AI 工作台" className="max-w-full flex-wrap border-b border-border pb-1">
-          <TabsTrigger value="agents">
-            文章 Agent
-            {agentDirty && <Badge color="gray">未保存</Badge>}
-          </TabsTrigger>
-          <TabsTrigger value="models">模型配置</TabsTrigger>
-        </TabsList>
+    <div className="min-w-0 pb-10">
+      <Tabs value={activeTab} onValueChange={selectTab} className="min-w-0 gap-5">
+        <AdminPageHeader
+          title="AI 工作台"
+          actions={
+            <TabsList aria-label="AI 工作台" className="max-w-full flex-wrap">
+              <TabsTrigger value="agents" className="flex-none">
+                <span>文章 Agent</span>
+                {agentDirty && (
+                  <StatusPill tone="warn" className="px-1.5 py-0 text-[11px]">
+                    未保存
+                  </StatusPill>
+                )}
+              </TabsTrigger>
+              <TabsTrigger value="models" className="flex-none">
+                <span>默认模型</span>
+                {model.dirty ? (
+                  <StatusPill tone="warn" className="px-1.5 py-0 text-[11px]">
+                    未保存
+                  </StatusPill>
+                ) : !modelReady ? (
+                  <StatusPill tone="warn" className="px-1.5 py-0 text-[11px]">
+                    待配置
+                  </StatusPill>
+                ) : null}
+              </TabsTrigger>
+              <TabsTrigger value="images" className="flex-none">
+                图片生成
+              </TabsTrigger>
+            </TabsList>
+          }
+        />
 
         <TabsContent value="agents" className="min-w-0">
-          <Flex direction="column" gap="4" className="py-2">
+          <div className="flex flex-col gap-4">
             {/* 单行工作台顶栏：身份、模型直达入口、新建对话、助手配置开关 */}
-            <Flex
-              align="center"
-              justify="between"
-              gap="3"
-              wrap="wrap"
-              className="rounded-xl border border-hair bg-card/88 px-4 py-2.5"
-            >
-              <Flex align="center" gap="3" wrap="wrap" className="min-w-0">
-                <Flex align="center" gap="2" className="min-w-0">
-                  <Avatar src={agent.avatar} alt={agent.name} fallback="写" radius="full" size="2" />
-                  <Heading as="h2" size="3" className="font-serif">
-                    {agent.name}
-                  </Heading>
-                </Flex>
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hair bg-card px-4 py-2.5">
+              <div className="flex min-w-0 flex-wrap items-center gap-3">
+                <div className="flex min-w-0 items-center gap-2">
+                  <AiAvatar src={agent.avatar} alt={agent.name} fallback="写" size="sm" />
+                  <h2 className="text-sm font-semibold text-foreground">{agent.name}</h2>
+                </div>
                 <button
                   type="button"
                   onClick={() => selectTab('models')}
                   className={cn(
-                    'inline-flex max-w-full items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
+                    'inline-flex max-w-full cursor-pointer items-center gap-1.5 rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none',
                     modelReady
-                      ? 'border-border bg-background/70 text-muted-foreground hover:border-primary/40 hover:text-foreground'
-                      : 'border-amber-500/40 bg-amber-500/10 font-medium text-amber-800 hover:bg-amber-500/15 dark:text-amber-300',
+                      ? 'border-hair bg-muted/45 text-muted-foreground hover:border-primary/40 hover:text-foreground'
+                      : 'border-amber-700/25 bg-amber-700/8 font-medium text-amber-700 hover:bg-amber-700/12 dark:border-amber-400/25 dark:bg-amber-400/10 dark:text-amber-400',
                   )}
                 >
                   <Cpu aria-hidden="true" className="size-3.5 shrink-0" />
@@ -411,9 +419,9 @@ export function AiWorkspace({
                     {modelReady && modelConfig?.modelId ? modelConfig.modelId : '未配置默认模型 · 前往配置'}
                   </span>
                 </button>
-              </Flex>
+              </div>
 
-              <Flex align="center" gap="2" wrap="wrap">
+              <div className="flex flex-wrap items-center gap-2">
                 <Button
                   ref={clearTriggerRef}
                   variant="ghost"
@@ -439,7 +447,6 @@ export function AiWorkspace({
                   size="sm"
                   aria-haspopup="dialog"
                   aria-expanded={configOpen}
-                  aria-controls="ai-agent-config-dialog"
                   onClick={() => setConfigOpen(true)}
                   className="h-8 gap-1.5 px-3 text-xs"
                 >
@@ -447,8 +454,8 @@ export function AiWorkspace({
                   助手配置
                   {agentDirty && <span aria-label="有未保存修改" className="size-1.5 rounded-full bg-primary" />}
                 </Button>
-              </Flex>
-            </Flex>
+              </div>
+            </div>
 
             <AiConversation
               agent={agent}
@@ -494,29 +501,15 @@ export function AiWorkspace({
               onRestoreDefaultPrompt={restoreDefaultPrompt}
               onClose={() => setConfigOpen(false)}
             />
-          </Flex>
+          </div>
         </TabsContent>
 
-        <TabsContent value="models" forceMount hidden={tab !== 'models'} className="min-w-0">
-          <Tabs value={showingImages ? 'images' : 'models'} onValueChange={selectTab} className="min-w-0 gap-4">
-            <TabsList aria-label="模型类型" className="max-w-full self-start">
-              <TabsTrigger value="models">
-                默认模型
-                {model.dirty ? (
-                  <Badge color="gray">未保存</Badge>
-                ) : !modelReady ? (
-                  <Badge color="amber">待配置</Badge>
-                ) : null}
-              </TabsTrigger>
-              <TabsTrigger value="images">图片生成</TabsTrigger>
-            </TabsList>
-            <TabsContent value="models" className="min-w-0">
-              {tab === 'models' && <AiSummarySettingsForm state={model} running={running} />}
-            </TabsContent>
-            <TabsContent value="images" forceMount hidden={!showingImages} className="min-w-0">
-              <AiImageWorkspace initialConfig={initialImageConfig} masterKeyAvailable={masterKeyAvailable} />
-            </TabsContent>
-          </Tabs>
+        <TabsContent value="models" className="min-w-0">
+          {activeTab === 'models' && <AiSummarySettingsForm state={model} running={running} />}
+        </TabsContent>
+
+        <TabsContent value="images" forceMount hidden={activeTab !== 'images'} className="min-w-0">
+          <AiImageWorkspace initialConfig={initialImageConfig} masterKeyAvailable={masterKeyAvailable} />
         </TabsContent>
       </Tabs>
 
@@ -547,6 +540,6 @@ export function AiWorkspace({
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Box>
+    </div>
   )
 }

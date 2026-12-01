@@ -6,7 +6,7 @@ import { listAssetLibrary } from '@/server/modules/ai/assets/assets.service'
 import { requirePostAdmin } from '@/server/modules/posts/posts-admin'
 
 export const dynamic = 'force-dynamic'
-export const metadata: Metadata = { title: '素材' }
+export const metadata: Metadata = { title: '素材库' }
 
 export default async function AdminAssetsPage({
   searchParams,
@@ -26,13 +26,5 @@ export default async function AdminAssetsPage({
     console.error('素材库读取失败', error instanceof Error ? error.name : '未知错误')
   }
 
-  return (
-    <AssetLibrary
-      key={JSON.stringify([type, visibility, query])}
-      initialPage={initialPage}
-      query={query}
-      type={type}
-      visibility={visibility}
-    />
-  )
+  return <AssetLibrary initialPage={initialPage} query={query} type={type} visibility={visibility} />
 }

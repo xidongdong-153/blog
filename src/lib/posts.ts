@@ -94,11 +94,19 @@ export interface ManagedPost extends PostInput {
   updatedAt: string
 }
 
+export interface ManagedPostListCounts {
+  all: number
+  published: number
+  draft: number
+  unpublishedChanges: number
+}
+
 export interface ManagedPostList {
   posts: ManagedPost[]
   total: number
   page: number
   totalPages: number
+  counts?: ManagedPostListCounts
 }
 
 export function createEmptyPost(): PostInput {

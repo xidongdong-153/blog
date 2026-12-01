@@ -26,15 +26,17 @@ import { formatDate } from '@/lib/date'
 import { generatedPostDraftSchema } from '@/lib/post-draft'
 import { createEmptyPost } from '@/lib/posts'
 import { lockOverlayScroll } from '../../site/overlay-scroll-lock'
-import { PaperSurface } from '../../site/paper-surface'
 import { useOverlayMotion } from '../../site/use-overlay-motion'
 import { Button } from '../ui/button'
+import { AdminCallout } from '../ui/callout'
+import { StatusPill } from '../ui/status-pill'
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs'
 import { LiveMdxPreview } from './live-mdx-preview'
 import { postRequest } from './post-api'
 import { PostConfirmDialog } from './post-confirm-dialog'
 import { PostGenerateDialog } from './post-generate-dialog'
 import { PostPropertiesPanel } from './post-properties-panel'
+import { PostPublishDialog } from './post-publish-dialog'
 
 const MarkdownEditor = dynamic(() => import('./markdown-editor').then((module) => module.MarkdownEditor), {
   ssr: false,
@@ -74,7 +76,7 @@ function getXlServerSnapshot() {
 }
 
 /** 纸面优先文章写作工作台：直写标题摘要、分栏文章级预览、专注写作模式与可收放侧边属性栏。 */
-export function PostEditor({ initial }: { initial?: ManagedPost }) {
+export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedPost; availableTags?: string[] }) {
   const router = useRouter()
   const [pendingNavigation, setPendingNavigation] = useState<string | null>(null)
   const [leaveOpen, setLeaveOpen] = useState(false)
@@ -101,6 +103,7 @@ export function PostEditor({ initial }: { initial?: ManagedPost }) {
   const [desktopInspectorOpen, setDesktopInspectorOpen] = useState(true)
   const [sheetInspectorOpen, setSheetInspectorOpen] = useState(false)
   const [confirmPublish, setConfirmPublish] = useState(false)
+  const [focusTargetRequest, setFocusTargetRequest] = useState<{ targetId: string; nonce: number } | null>(null)
 
   const busyRef = useRef(false)
   const editorScrollRef = useRef<HTMLDivElement | null>(null)
@@ -137,18 +140,21 @@ export function PostEditor({ initial }: { initial?: ManagedPost }) {
     inspectorTriggerRef.current = trigger ?? inspectorButtonRef.current
     if (writerFocus) setWriterFocus(false)
     pendingFocusTargetRef.current = targetId
+    setFocusTargetRequest((current) => ({ targetId, nonce: (current?.nonce ?? 0) + 1 }))
     if (window.matchMedia(XL_MEDIA_QUERY).matches) {
       setDesktopInspectorOpen(true)
     } else {
       setSheetInspectorOpen(true)
     }
     window.requestAnimationFrame(() => {
-      const target = document.getElementById(targetId)
-      if (target) {
-        pendingFocusTargetRef.current = null
-        target.focus()
-        target.scrollIntoView({ block: 'nearest' })
-      }
+      window.requestAnimationFrame(() => {
+        const target = document.getElementById(targetId)
+        if (target) {
+          pendingFocusTargetRef.current = null
+          target.focus()
+          target.scrollIntoView({ block: 'nearest' })
+        }
+      })
     })
   }
 
@@ -483,7 +489,9 @@ export function PostEditor({ initial }: { initial?: ManagedPost }) {
       slugLocked={Boolean(record?.slugLocked)}
       document={doc}
       tagsText={tagsText}
+      availableTags={availableTags}
       busy={busy}
+      focusTargetRequest={focusTargetRequest}
       onSlugChange={(value) => setInput((current) => ({ ...current, slug: value }))}
       onDocumentChange={setDocument}
       onTagsTextChange={setTagsText}
@@ -495,9 +503,12 @@ export function PostEditor({ initial }: { initial?: ManagedPost }) {
   )
 
   return (
-    <div data-writer-focus={writerFocus ? 'true' : 'false'} className="group/writer flex flex-col gap-5 pb-10">
+    <div
+      data-writer-focus={writerFocus ? 'true' : 'false'}
+      className="group/writer flex flex-col gap-5 pb-10 font-sans"
+    >
       {/* 吸顶写作动作栏 */}
-      <header className="sticky top-[4.5rem] z-30 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hair bg-background/88 px-3.5 py-2.5 shadow-[var(--surface-shadow)] backdrop-blur-md transition-[top] duration-200 group-data-[writer-focus=true]/writer:top-2 sm:px-4">
+      <header className="sticky top-[3.25rem] z-20 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hair bg-card/95 px-3.5 py-2.5 shadow-[var(--surface-shadow)] backdrop-blur-md sm:px-4">
         <div className="flex min-w-0 flex-wrap items-center gap-3">
           {writerFocus ? (
             <Button variant="outline" size="sm" className="min-h-11 sm:min-h-9" onClick={() => setWriterFocus(false)}>
@@ -512,25 +523,17 @@ export function PostEditor({ initial }: { initial?: ManagedPost }) {
             </Button>
           )}
 
-          <div className="flex min-w-0 flex-wrap items-center gap-2 font-mono text-xs tabular-nums" aria-live="polite">
-            <span
-              className={`rounded-md px-2 py-0.5 font-medium ${
-                record?.published
-                  ? 'bg-emerald-700/10 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-400'
-                  : 'bg-muted text-muted-foreground'
-              }`}
-            >
+          <div className="flex min-w-0 flex-wrap items-center gap-2" aria-live="polite">
+            <StatusPill tone={record?.published ? 'ok' : 'muted'} dot>
               {record?.published ? '已发布' : '草稿'}
+            </StatusPill>
+            {record && <span className="font-mono text-xs tabular-nums text-muted-foreground">r{record.revision}</span>}
+            <span className="font-mono text-xs text-muted-foreground">
+              {busy ? '处理中…' : dirty || !record ? '未保存' : '已保存'}
             </span>
-            {record && <span className="text-muted-foreground">r{record.revision}</span>}
-            <span className="text-muted-foreground">{busy ? '处理中…' : dirty || !record ? '未保存' : '已保存'}</span>
-            {record?.published && record.hasUnpublishedChanges && (
-              <span className="rounded-md bg-amber-700/10 px-2 py-0.5 text-amber-700 dark:bg-amber-400/10 dark:text-amber-400">
-                有未发布修改
-              </span>
-            )}
+            {record?.published && record.hasUnpublishedChanges && <StatusPill tone="warn">有未发布修改</StatusPill>}
             {writerFocus && (
-              <span className="hidden text-muted-foreground sm:inline">
+              <span className="hidden font-mono text-xs tabular-nums text-muted-foreground sm:inline">
                 · {wordStats.total} 字 · {readingTime}
               </span>
             )}
@@ -626,20 +629,11 @@ export function PostEditor({ initial }: { initial?: ManagedPost }) {
         </div>
       </header>
 
-      {error && (
-        <p
-          role="alert"
-          className="rounded-xl border border-destructive/35 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-        >
-          {error}
-        </p>
-      )}
+      {error && <AdminCallout tone="error">{error}</AdminCallout>}
 
-      {/* 主工作区：纸面正文（左/中）+ 可收放属性抽屉（右） */}
+      {/* 主工作区：文章正文卡片（左/中）+ 可收放属性抽屉（右） */}
       <div className={`flex min-w-0 items-start gap-6 ${writerFocus ? 'mx-auto w-full max-w-6xl' : ''}`}>
-        <div className="relative isolate min-w-0 flex-1 overflow-hidden rounded-xl p-5 sm:p-7">
-          <PaperSurface />
-
+        <div className="min-w-0 flex-1 rounded-xl border border-hair bg-card p-5 sm:p-7">
           {/* 文章题头：分类 · 日期 · 可点击 slug · 实时阅读时长 */}
           <div className="mb-5 flex flex-col gap-3 border-b border-hair pb-5">
             <div className="flex flex-wrap items-center gap-x-2.5 gap-y-1 font-mono text-xs text-muted-foreground">
@@ -817,7 +811,7 @@ export function PostEditor({ initial }: { initial?: ManagedPost }) {
         {isXl && !writerFocus && desktopInspectorOpen && (
           <aside
             aria-label="文章属性面板"
-            className="hidden xl:sticky xl:top-[8.75rem] xl:block xl:max-h-[calc(100dvh-10rem)] xl:w-[340px] xl:shrink-0 xl:overflow-y-auto"
+            className="hidden xl:sticky xl:top-[7.25rem] xl:block xl:max-h-[calc(100dvh-8.5rem)] xl:w-[340px] xl:shrink-0 xl:overflow-y-auto"
           >
             {propertiesPanel}
           </aside>
@@ -876,17 +870,30 @@ export function PostEditor({ initial }: { initial?: ManagedPost }) {
           onClose={() => setLeaveOpen(false)}
         />
       )}
-      <PostConfirmDialog
+      <PostPublishDialog
         open={confirmPublish}
-        returnFocusRef={publishButtonRef}
-        title={record?.published ? '发布文章更新' : '发布文章'}
-        message={`“${doc.title || '未命名文章'}”将保存并公开，访客可以立即访问。`}
-        confirmLabel={record?.published ? '发布更新' : '发布'}
+        isPublished={Boolean(record?.published)}
+        slug={input.slug}
+        document={doc}
+        hasUnsavedChanges={dirty || !record}
         busy={busy}
+        returnFocusRef={publishButtonRef}
         onConfirm={() => {
           void perform('publish')
         }}
         onClose={() => setConfirmPublish(false)}
+        onFocusTitle={() => {
+          const el = document.getElementById('post-title')
+          if (el) {
+            el.focus()
+            el.scrollIntoView({ block: 'center' })
+          }
+        }}
+        onFocusDescription={() => {
+          descriptionRef.current?.focus()
+          descriptionRef.current?.scrollIntoView({ block: 'center' })
+        }}
+        onFocusInspectorField={(fieldId) => openInspectorAndFocus(fieldId, publishButtonRef.current ?? undefined)}
       />
     </div>
   )

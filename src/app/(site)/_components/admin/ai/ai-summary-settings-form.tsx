@@ -1,10 +1,8 @@
 'use client'
 
-import type { ModelSettingsState } from './use-model-settings'
+import type { ModelOperation, ModelSettingsState } from './use-model-settings'
 import type { SummaryProtocol } from '@/server/modules/ai/text-model/summary-config.types'
-import * as Form from '@radix-ui/react-form'
-import { Badge, Box, Callout, Code, Flex, Grid, Heading, Text } from '@radix-ui/themes'
-import { AlertCircle, Check, ChevronDown, LoaderCircle, RefreshCw, Search, ShieldCheck, Trash2 } from 'lucide-react'
+import { Check, ChevronDown, CircleAlert, LoaderCircle, RefreshCw, Search, ShieldCheck, Trash2 } from 'lucide-react'
 import { useMemo, useRef, useState } from 'react'
 import { formatRelativeTime } from '@/lib/date'
 import { cn } from '@/lib/utils'
@@ -18,9 +16,12 @@ import {
   AlertDialogTitle,
 } from '../ui/alert-dialog'
 import { Button } from '../ui/button'
+import { AdminCallout } from '../ui/callout'
+import { DirtyBar, FormField } from '../ui/form-field'
 import { Input } from '../ui/input'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
+import { StatusPill } from '../ui/status-pill'
 import { MODEL_PROTOCOL_OPTIONS, MODEL_PROVIDER_PRESETS } from './use-model-settings'
 
 const PROTOCOL_SHORT_LABELS: Record<SummaryProtocol, string> = {
@@ -34,6 +35,62 @@ const SHARED_CAPABILITIES = [
   { name: '文章初稿生成', note: '文章编辑器与文章 Agent' },
   { name: '公开摘要同步', note: 'pnpm summary:sync 批量生成' },
 ] as const
+
+type ConnectivityStepState = 'pending' | 'active' | 'done' | 'error'
+
+function resolveConnectivitySteps(
+  operation: ModelOperation,
+  message: string,
+  error: string,
+): { visible: boolean; steps: { id: string; label: string; state: ConnectivityStepState }[] } {
+  const isSaving = operation === 'save_and_check_saving'
+  const isChecking = operation === 'save_and_check_checking'
+  const checkPassed = !operation && message.includes('连通性测试通过')
+  const checkFailed = !operation && error.includes('连通性测试未通过')
+
+  if (!isSaving && !isChecking && !checkPassed && !checkFailed) {
+    return { visible: false, steps: [] }
+  }
+
+  return {
+    visible: true,
+    steps: [
+      {
+        id: 'save',
+        label: '1. 加密保存凭据',
+        state: isSaving ? 'active' : 'done',
+      },
+      {
+        id: 'format',
+        label: '2. 校验服务商格式',
+        state: isSaving ? 'pending' : 'done',
+      },
+      {
+        id: 'probe',
+        label: '3. 探测模型响应',
+        state: isSaving ? 'pending' : isChecking ? 'active' : checkPassed ? 'done' : 'error',
+      },
+    ],
+  }
+}
+
+function StepIndicator({ state }: { state: ConnectivityStepState }) {
+  if (state === 'active') {
+    return (
+      <LoaderCircle
+        aria-hidden="true"
+        className="size-3.5 shrink-0 animate-spin text-primary motion-reduce:animate-none"
+      />
+    )
+  }
+  if (state === 'done') {
+    return <Check aria-hidden="true" className="size-3.5 shrink-0 text-emerald-700 dark:text-emerald-400" />
+  }
+  if (state === 'error') {
+    return <CircleAlert aria-hidden="true" className="size-3.5 shrink-0 text-rose-700 dark:text-rose-400" />
+  }
+  return <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-muted-foreground/45" />
+}
 
 function parseHost(url: string | undefined): string | null {
   if (!url) return null
@@ -84,21 +141,34 @@ export function AiSummarySettingsForm({ state, running }: { state: ModelSettings
     ? formatRelativeTime(new Date(state.config.checkedAt).toISOString())
     : null
   const activeHost = parseHost(state.config?.baseUrl)
+  const connectivity = resolveConnectivitySteps(state.operation, state.message, state.error)
 
   return (
-    <Box className="w-full min-w-0 py-3">
-      <Box className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
+    <div className="w-full min-w-0 space-y-5 py-1">
+      <div className="grid grid-cols-1 items-start gap-5 lg:grid-cols-[minmax(0,1fr)_22rem]">
         {/* 左栏：分步配置表单 */}
-        <Box className="w-full min-w-0 rounded-xl border border-hair bg-card/88 p-5 sm:p-6">
-          <Flex direction="column" gap="6">
-            <Flex align="center" justify="between" gap="3" wrap="wrap" className="border-b border-hair pb-4">
-              <Flex align="center" gap="3" wrap="wrap">
-                <Heading as="h2" size="5" className="font-serif">
+        <section
+          aria-labelledby="ai-default-model-heading"
+          className="w-full min-w-0 rounded-xl border border-hair bg-card p-5 sm:p-6"
+        >
+          <div className="flex flex-col gap-6">
+            <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hair pb-4">
+              <div className="flex flex-wrap items-center gap-2.5">
+                <h2 id="ai-default-model-heading" className="text-base font-semibold tracking-tight text-foreground">
                   默认模型
-                </Heading>
-                {state.dirty && <Badge color="gray">有未保存修改</Badge>}
-              </Flex>
-              <Flex align="center" gap="1" wrap="wrap" role="group" aria-label="常见服务商预设">
+                </h2>
+                {state.dirty && (
+                  <StatusPill tone="warn" dot>
+                    有未保存修改
+                  </StatusPill>
+                )}
+              </div>
+
+              <div
+                role="group"
+                aria-label="常见服务商预设"
+                className="inline-flex flex-wrap items-center gap-0.5 rounded-lg border border-hair bg-muted/55 p-0.5"
+              >
                 {MODEL_PROVIDER_PRESETS.map((preset) => {
                   const active =
                     state.protocol === preset.protocol && state.baseUrl.trim().replace(/\/+$/, '') === preset.baseUrl
@@ -107,351 +177,335 @@ export function AiSummarySettingsForm({ state, running }: { state: ModelSettings
                       key={preset.id}
                       type="button"
                       disabled={busy}
+                      aria-pressed={active}
                       onClick={() => state.applyPreset(preset)}
                       className={cn(
-                        'rounded-full border px-2.5 py-1 text-xs transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
+                        'cursor-pointer rounded-md border px-2.5 py-1 text-xs font-medium transition-colors focus-visible:outline-2 focus-visible:outline-ring disabled:pointer-events-none disabled:opacity-50',
                         active
-                          ? 'border-primary/50 bg-primary/10 font-medium text-primary'
-                          : 'border-border bg-background/60 text-muted-foreground hover:border-border/80 hover:text-foreground',
+                          ? 'border-hair bg-card text-foreground shadow-xs'
+                          : 'border-transparent text-muted-foreground hover:text-foreground',
                       )}
                     >
                       {preset.label}
                     </button>
                   )
                 })}
-              </Flex>
-            </Flex>
+              </div>
+            </div>
 
             {!state.masterKeyAvailable && (
-              <Callout.Root color="amber" role="alert">
-                <Callout.Icon>
-                  <AlertCircle />
-                </Callout.Icon>
-                <Callout.Text>服务端凭据加密主密钥未配置或无效，暂时无法保存或使用 API Key。</Callout.Text>
-              </Callout.Root>
+              <AdminCallout tone="error" title="主密钥未配置">
+                服务端凭据加密主密钥未配置或无效，暂时无法保存或使用 API Key。
+              </AdminCallout>
             )}
 
-            <Form.Root
+            <form
               onSubmit={(event) => {
                 event.preventDefault()
                 if (!busy && canSaveAndCheck) void state.saveAndCheck()
               }}
+              className="flex flex-col gap-6"
             >
-              <Flex direction="column" gap="6">
-                {/* 第 1 部分：连接与凭据 */}
-                <Flex direction="column" gap="4">
-                  <Heading as="h3" size="3" className="font-medium">
-                    1. 连接与凭据
-                  </Heading>
+              {/* 第 1 部分：连接与凭据 */}
+              <div className="flex flex-col gap-4">
+                <h3 className="text-sm font-semibold text-foreground">1. 连接与凭据</h3>
 
-                  <Grid columns={{ initial: '1', md: '2' }} gap="4">
-                    <Form.Field name="protocol">
-                      <Flex direction="column" gap="2">
-                        <Form.Label htmlFor="ai-model-protocol" className="text-sm font-medium">
-                          接口协议
-                        </Form.Label>
-                        <Select
-                          value={state.protocol}
-                          onValueChange={(value) => state.setProtocol(value as SummaryProtocol)}
-                          disabled={busy}
-                        >
-                          <SelectTrigger id="ai-model-protocol" className="w-full">
-                            <SelectValue />
-                          </SelectTrigger>
-                          <SelectContent>
-                            {MODEL_PROTOCOL_OPTIONS.map((item) => (
-                              <SelectItem key={item.value} value={item.value}>
-                                {item.label}
-                              </SelectItem>
-                            ))}
-                          </SelectContent>
-                        </Select>
-                      </Flex>
-                    </Form.Field>
-
-                    <Form.Field name="baseUrl">
-                      <Flex direction="column" gap="2">
-                        <Form.Label htmlFor="ai-model-base-url" className="text-sm font-medium">
-                          服务地址（Base URL）
-                        </Form.Label>
-                        <Form.Control asChild>
-                          <Input
-                            id="ai-model-base-url"
-                            type="url"
-                            required
-                            maxLength={2048}
-                            value={state.baseUrl}
-                            disabled={busy}
-                            aria-describedby="ai-model-base-url-hint"
-                            onChange={(event) => state.setBaseUrl(event.target.value)}
-                            placeholder={currentProtocol.placeholder}
-                            className="font-mono text-xs"
-                          />
-                        </Form.Control>
-                        <Text id="ai-model-base-url-hint" size="1" color="gray">
-                          例如 {currentProtocol.placeholder}
-                        </Text>
-                      </Flex>
-                    </Form.Field>
-                  </Grid>
-
-                  <Form.Field name="apiKey">
-                    <Flex direction="column" gap="2">
-                      <Flex justify="between" align="center" gap="2" wrap="wrap">
-                        <Form.Label htmlFor="ai-model-api-key" className="text-sm font-medium">
-                          API Key
-                        </Form.Label>
-                        {state.config?.hasCredential && !state.originChangedNeedsKey && (
-                          <Code variant="soft" size="1" className="font-mono">
-                            已保存 {state.config.credentialMask}
-                          </Code>
-                        )}
-                      </Flex>
-                      <Flex gap="2">
-                        <Form.Control asChild>
-                          <Input
-                            id="ai-model-api-key"
-                            type="password"
-                            autoComplete="new-password"
-                            value={state.apiKey}
-                            disabled={busy || !state.masterKeyAvailable}
-                            aria-describedby="ai-model-api-key-hint"
-                            onChange={(event) => state.setApiKey(event.target.value)}
-                            placeholder={
-                              state.originChangedNeedsKey
-                                ? '请输入新服务商的 API Key'
-                                : state.config?.hasCredential
-                                  ? '留空则沿用已保存的凭据'
-                                  : '输入 API Key'
-                            }
-                            className="font-mono text-xs"
-                          />
-                        </Form.Control>
-                        {state.config?.hasCredential && (
-                          <Button
-                            variant="outline"
-                            size="icon"
-                            disabled={busy}
-                            aria-label="清除已保存的 API Key"
-                            title="清除已保存的 API Key"
-                            ref={clearTriggerRef}
-                            onClick={() => state.setClearOpen(true)}
-                          >
-                            <Trash2 aria-hidden="true" />
-                          </Button>
-                        )}
-                      </Flex>
-                      {state.originChangedNeedsKey ? (
-                        <Text id="ai-model-api-key-hint" size="1" color="amber" role="status">
-                          已更换服务域名，为避免凭据外泄，保存时不会沿用旧 Key，请重新输入。
-                        </Text>
-                      ) : state.config?.hasCredential ? (
-                        <Text id="ai-model-api-key-hint" size="1" color="gray">
-                          未更换域名时留空即可沿用现有凭据。
-                        </Text>
-                      ) : null}
-                    </Flex>
-                  </Form.Field>
-                </Flex>
-
-                {/* 第 2 部分：选择模型 */}
-                <Flex direction="column" gap="3" className="border-t border-hair pt-5">
-                  <Flex justify="between" align="center" gap="3" wrap="wrap">
-                    <Heading as="h3" size="3" className="font-medium">
-                      2. 选择模型
-                    </Heading>
-                    <Button
-                      variant="outline"
-                      size="sm"
-                      disabled={busy || !canFetchModels}
-                      pending={state.operation === 'models'}
-                      onClick={async () => {
-                        await state.fetchModels()
-                      }}
+                <div className="grid grid-cols-1 gap-4 md:grid-cols-2">
+                  <FormField label="接口协议" htmlFor="ai-model-protocol" required>
+                    <Select
+                      value={state.protocol}
+                      onValueChange={(value) => state.setProtocol(value as SummaryProtocol)}
+                      disabled={busy}
                     >
-                      <RefreshCw aria-hidden="true" />
-                      {state.models.length > 0 ? `刷新列表 (${state.models.length})` : '获取可用模型'}
-                    </Button>
-                  </Flex>
+                      <SelectTrigger id="ai-model-protocol" className="h-10 w-full">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        {MODEL_PROTOCOL_OPTIONS.map((item) => (
+                          <SelectItem key={item.value} value={item.value}>
+                            {item.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </FormField>
 
-                  <Form.Field name="modelId">
-                    <Flex direction="column" gap="2">
-                      <Form.Label htmlFor="ai-model-id" className="text-sm font-medium">
-                        模型 ID
-                      </Form.Label>
-                      <Flex gap="2" align="center">
-                        <Form.Control asChild>
-                          <Input
-                            id="ai-model-id"
-                            required
-                            maxLength={240}
-                            value={state.modelId}
-                            disabled={busy}
-                            aria-describedby="ai-model-id-hint"
-                            onChange={(event) => state.setModelId(event.target.value)}
-                            placeholder="输入模型 ID，或点击上方获取列表后选择"
-                            className="min-w-0 flex-1 font-mono text-xs"
-                          />
-                        </Form.Control>
-                        {state.models.length > 0 && (
-                          <Popover
-                            open={modelPickerOpen}
-                            onOpenChange={(open) => {
-                              setModelPickerOpen(open)
-                              if (!open) setModelSearch('')
-                            }}
-                          >
-                            <PopoverTrigger asChild>
-                              <Button variant="outline" size="default" disabled={busy} className="shrink-0">
-                                从列表挑选
-                                <ChevronDown aria-hidden="true" />
-                              </Button>
-                            </PopoverTrigger>
-                            <PopoverContent align="end" className="w-80 p-2 sm:w-96">
-                              <Flex direction="column" gap="2">
-                                <Flex align="center" gap="2" className="border-b border-border px-1 pb-2">
-                                  <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
-                                  <input
-                                    type="text"
-                                    value={modelSearch}
-                                    onChange={(event) => setModelSearch(event.target.value)}
-                                    placeholder={`筛选 ${state.models.length} 个模型…`}
-                                    aria-label="筛选模型"
-                                    className="w-full bg-transparent text-xs outline-none placeholder:text-muted-foreground"
-                                  />
-                                </Flex>
-                                <Box className="max-h-60 overflow-y-auto">
-                                  {filteredModels.length === 0 ? (
-                                    <Text size="1" color="gray" className="block px-2 py-4 text-center">
-                                      未找到匹配模型，可直接手动输入 ID
-                                    </Text>
-                                  ) : (
-                                    <Flex direction="column" gap="1">
-                                      {filteredModels.map((item) => {
-                                        const selected = item.id === state.modelId.trim()
-                                        return (
-                                          <button
-                                            key={item.id}
-                                            type="button"
-                                            onClick={() => {
-                                              state.setModelId(item.id)
-                                              setModelPickerOpen(false)
-                                              setModelSearch('')
-                                            }}
-                                            className={cn(
-                                              'flex w-full items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition-colors hover:bg-accent',
-                                              selected && 'bg-accent font-medium text-primary',
-                                            )}
-                                          >
-                                            <span className="min-w-0 truncate font-mono">
-                                              {item.displayName !== item.id
-                                                ? `${item.displayName} (${item.id})`
-                                                : item.id}
-                                            </span>
-                                            {selected && <Check aria-hidden="true" className="size-3.5 shrink-0" />}
-                                          </button>
-                                        )
-                                      })}
-                                    </Flex>
-                                  )}
-                                </Box>
-                              </Flex>
-                            </PopoverContent>
-                          </Popover>
-                        )}
-                      </Flex>
-                      {!canFetchModels ? (
-                        <Text id="ai-model-id-hint" size="1" color="gray">
-                          先填好服务地址和 API Key 即可拉取模型列表；也可以直接手动填写模型 ID。
-                        </Text>
-                      ) : state.models.length > 0 ? (
-                        <Text id="ai-model-id-hint" size="1" color="gray">
-                          已拉取 {state.models.length} 个模型，可点击右侧「从列表挑选」或直接修改输入框。
-                        </Text>
-                      ) : null}
-                    </Flex>
-                  </Form.Field>
-                </Flex>
+                  <FormField
+                    label="服务地址（Base URL）"
+                    htmlFor="ai-model-base-url"
+                    required
+                    hint={`例如 ${currentProtocol.placeholder}`}
+                  >
+                    <Input
+                      id="ai-model-base-url"
+                      type="url"
+                      required
+                      maxLength={2048}
+                      value={state.baseUrl}
+                      disabled={busy}
+                      onChange={(event) => state.setBaseUrl(event.target.value)}
+                      placeholder={currentProtocol.placeholder}
+                      className="font-mono text-xs"
+                    />
+                  </FormField>
+                </div>
 
-                {/* 就近反馈与操作区 */}
-                <Flex direction="column" gap="3" className="border-t border-hair pt-5">
+                <FormField
+                  label={
+                    <span className="inline-flex flex-wrap items-center gap-2">
+                      <span>API Key</span>
+                      {state.config?.hasCredential && !state.originChangedNeedsKey && (
+                        <code className="rounded border border-hair bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] font-normal text-muted-foreground">
+                          已保存 {state.config.credentialMask}
+                        </code>
+                      )}
+                    </span>
+                  }
+                  htmlFor="ai-model-api-key"
+                  required={!state.config?.hasCredential || state.originChangedNeedsKey}
+                  hint={
+                    state.originChangedNeedsKey
+                      ? undefined
+                      : state.config?.hasCredential
+                        ? '未更换域名时留空即可沿用现有凭据。'
+                        : undefined
+                  }
+                >
+                  <div className="flex gap-2">
+                    <Input
+                      id="ai-model-api-key"
+                      type="password"
+                      autoComplete="new-password"
+                      value={state.apiKey}
+                      disabled={busy || !state.masterKeyAvailable}
+                      onChange={(event) => state.setApiKey(event.target.value)}
+                      placeholder={
+                        state.originChangedNeedsKey
+                          ? '请输入新服务商的 API Key'
+                          : state.config?.hasCredential
+                            ? '留空则沿用已保存的凭据'
+                            : '输入 API Key'
+                      }
+                      className="font-mono text-xs"
+                    />
+                    {state.config?.hasCredential && (
+                      <Button
+                        variant="outline"
+                        size="icon"
+                        className="size-10 shrink-0"
+                        disabled={busy}
+                        aria-label="清除已保存的 API Key"
+                        title="清除已保存的 API Key"
+                        ref={clearTriggerRef}
+                        onClick={() => state.setClearOpen(true)}
+                      >
+                        <Trash2 aria-hidden="true" />
+                      </Button>
+                    )}
+                  </div>
+                </FormField>
+
+                {state.originChangedNeedsKey && (
+                  <AdminCallout tone="warn" title="服务域名已更换">
+                    已更换服务域名，为避免凭据外泄，保存时不会沿用旧 Key，请重新输入新服务商的 API Key。
+                  </AdminCallout>
+                )}
+              </div>
+
+              {/* 第 2 部分：选择模型 */}
+              <div className="flex flex-col gap-3 border-t border-hair pt-5">
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <h3 className="text-sm font-semibold text-foreground">2. 选择模型</h3>
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || !canFetchModels}
+                    pending={state.operation === 'models'}
+                    onClick={async () => {
+                      await state.fetchModels()
+                    }}
+                  >
+                    <RefreshCw aria-hidden="true" />
+                    {state.models.length > 0 ? `刷新列表 (${state.models.length})` : '获取可用模型'}
+                  </Button>
+                </div>
+
+                <FormField
+                  label="模型 ID"
+                  htmlFor="ai-model-id"
+                  required
+                  hint={
+                    !canFetchModels
+                      ? '先填好服务地址和 API Key 即可拉取模型列表；也可以直接手动填写模型 ID。'
+                      : state.models.length > 0
+                        ? `已拉取 ${state.models.length} 个模型，可点击右侧「从列表挑选」或直接修改输入框。`
+                        : undefined
+                  }
+                >
+                  <div className="flex items-center gap-2">
+                    <Input
+                      id="ai-model-id"
+                      required
+                      maxLength={240}
+                      value={state.modelId}
+                      disabled={busy}
+                      onChange={(event) => state.setModelId(event.target.value)}
+                      placeholder="输入模型 ID，或点击上方获取列表后选择"
+                      className="min-w-0 flex-1 font-mono text-xs"
+                    />
+                    {state.models.length > 0 && (
+                      <Popover
+                        open={modelPickerOpen}
+                        onOpenChange={(open) => {
+                          setModelPickerOpen(open)
+                          if (!open) setModelSearch('')
+                        }}
+                      >
+                        <PopoverTrigger asChild>
+                          <Button variant="outline" size="default" disabled={busy} className="h-10 shrink-0">
+                            从列表挑选
+                            <ChevronDown aria-hidden="true" />
+                          </Button>
+                        </PopoverTrigger>
+                        <PopoverContent align="end" className="w-80 p-2 sm:w-96">
+                          <div className="flex flex-col gap-2">
+                            <div className="flex items-center gap-2 border-b border-hair px-1 pb-2">
+                              <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+                              <input
+                                type="text"
+                                value={modelSearch}
+                                onChange={(event) => setModelSearch(event.target.value)}
+                                placeholder={`筛选 ${state.models.length} 个模型…`}
+                                aria-label="筛选模型"
+                                className="w-full bg-transparent text-xs outline-none placeholder:text-muted-foreground"
+                              />
+                            </div>
+                            <div className="max-h-60 overflow-y-auto">
+                              {filteredModels.length === 0 ? (
+                                <p className="px-2 py-4 text-center text-xs text-muted-foreground">
+                                  未找到匹配模型，可直接手动输入 ID
+                                </p>
+                              ) : (
+                                <div className="flex flex-col gap-1">
+                                  {filteredModels.map((item) => {
+                                    const selected = item.id === state.modelId.trim()
+                                    return (
+                                      <button
+                                        key={item.id}
+                                        type="button"
+                                        onClick={() => {
+                                          state.setModelId(item.id)
+                                          setModelPickerOpen(false)
+                                          setModelSearch('')
+                                        }}
+                                        className={cn(
+                                          'flex w-full cursor-pointer items-center justify-between gap-2 rounded-md px-2.5 py-2 text-left text-xs transition-colors hover:bg-accent',
+                                          selected && 'bg-accent font-medium text-primary',
+                                        )}
+                                      >
+                                        <span className="min-w-0 truncate font-mono">
+                                          {item.displayName !== item.id ? `${item.displayName} (${item.id})` : item.id}
+                                        </span>
+                                        {selected && <Check aria-hidden="true" className="size-3.5 shrink-0" />}
+                                      </button>
+                                    )
+                                  })}
+                                </div>
+                              )}
+                            </div>
+                          </div>
+                        </PopoverContent>
+                      </Popover>
+                    )}
+                  </div>
+                </FormField>
+              </div>
+
+              {/* 就近反馈与未修改时的连通性测试按钮 */}
+              {(running || state.error || state.message || !state.dirty) && (
+                <div className="flex flex-col gap-3 border-t border-hair pt-5">
                   {running && (
-                    <Text size="2" color="gray">
-                      文章 Agent 正在回复中，结束后可修改模型配置。
-                    </Text>
+                    <p className="text-xs text-muted-foreground">文章 Agent 正在回复中，结束后可修改模型配置。</p>
                   )}
                   {state.error && (
-                    <Callout.Root color="red" role="alert">
-                      <Callout.Text>
-                        {state.error}
-                        {state.error.includes('重新修改') && (
-                          <Button
-                            variant="link"
-                            size="sm"
-                            className="ml-1 h-auto px-1 py-0"
-                            onClick={() => void state.refresh()}
-                          >
-                            重新加载最新配置
-                          </Button>
-                        )}
-                      </Callout.Text>
-                    </Callout.Root>
-                  )}
-                  {state.message && (
-                    <Callout.Root color="jade" role="status">
-                      <Callout.Text>{state.message}</Callout.Text>
-                    </Callout.Root>
-                  )}
-
-                  <Flex align="center" gap="3" wrap="wrap">
-                    <Button
-                      type="submit"
-                      variant={isReady && !state.dirty ? 'outline' : 'default'}
-                      disabled={busy || !canSaveAndCheck}
-                      aria-busy={primaryPending || undefined}
-                    >
-                      {primaryPending && (
-                        <LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
-                      )}
-                      {primaryLabel}
-                    </Button>
-                    {state.dirty && (
-                      <>
+                    <AdminCallout tone="error">
+                      <span>{state.error}</span>
+                      {state.error.includes('重新修改') && (
                         <Button
-                          variant="outline"
-                          disabled={busy || !canSaveDraft}
-                          pending={state.operation === 'save_only'}
-                          onClick={() => void state.saveOnly()}
+                          variant="link"
+                          size="sm"
+                          className="ml-1 h-auto px-1 py-0"
+                          onClick={() => void state.refresh()}
                         >
-                          仅保存
+                          重新加载最新配置
                         </Button>
-                        <Button variant="ghost" disabled={busy} onClick={() => state.discard()}>
-                          放弃修改
-                        </Button>
-                      </>
-                    )}
-                  </Flex>
-                </Flex>
-              </Flex>
-            </Form.Root>
-          </Flex>
-        </Box>
+                      )}
+                    </AdminCallout>
+                  )}
+                  {state.message && <AdminCallout tone="ok">{state.message}</AdminCallout>}
 
-        {/* 右栏：当前生效配置摘要与影响范围 */}
+                  {!state.dirty && (
+                    <div className="flex flex-wrap items-center gap-3">
+                      <Button
+                        type="submit"
+                        variant={isReady ? 'outline' : 'default'}
+                        disabled={busy || !canSaveAndCheck}
+                        aria-busy={primaryPending || undefined}
+                      >
+                        {primaryPending && (
+                          <LoaderCircle aria-hidden="true" className="size-4 animate-spin motion-reduce:animate-none" />
+                        )}
+                        {primaryLabel}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+              )}
+            </form>
+          </div>
+        </section>
+
+        {/* 右栏：活体生效状态与 3 步连通反馈 */}
         <aside
           aria-label="当前生效配置"
-          className="flex min-w-0 flex-col gap-5 rounded-xl border border-hair bg-card/88 p-5 lg:sticky lg:top-6"
+          className="flex min-w-0 flex-col gap-5 rounded-xl border border-hair bg-card p-5 lg:sticky lg:top-16"
         >
-          <Flex align="center" justify="between" gap="2" className="border-b border-hair pb-3.5">
-            <Heading as="h3" size="4" className="font-serif">
-              生效状态
-            </Heading>
-            <Badge color={isReady ? 'jade' : state.config ? 'amber' : 'gray'}>
+          <div className="flex items-center justify-between gap-2 border-b border-hair pb-3.5">
+            <h3 className="text-sm font-semibold text-foreground">生效状态</h3>
+            <StatusPill tone={isReady ? 'ok' : state.config ? 'warn' : 'muted'} dot>
               {isReady ? '已启用' : state.config ? '待验证' : '未配置'}
-            </Badge>
-          </Flex>
+            </StatusPill>
+          </div>
 
-          <dl className="flex flex-col divide-y divide-border/60 text-xs">
+          {connectivity.visible && (
+            <div aria-live="polite" className="space-y-2 rounded-lg border border-hair bg-muted/35 p-3">
+              <p className="text-xs font-medium text-foreground">连通性检测进度</p>
+              <ol className="space-y-2">
+                {connectivity.steps.map((step) => (
+                  <li key={step.id} className="flex items-center gap-2 text-xs">
+                    <span className="inline-flex size-4 shrink-0 items-center justify-center">
+                      <StepIndicator state={step.state} />
+                    </span>
+                    <span
+                      className={cn(
+                        step.state === 'active'
+                          ? 'font-medium text-foreground'
+                          : step.state === 'done'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : step.state === 'error'
+                              ? 'font-medium text-rose-700 dark:text-rose-400'
+                              : 'text-muted-foreground',
+                      )}
+                    >
+                      {step.label}
+                    </span>
+                  </li>
+                ))}
+              </ol>
+            </div>
+          )}
+
+          <dl className="flex flex-col divide-y divide-hair text-xs">
             <div className="flex items-start justify-between gap-3 py-2.5 first:pt-0">
               <dt className="shrink-0 text-muted-foreground">当前模型</dt>
               <dd className="min-w-0 text-right font-mono break-all text-foreground">
@@ -476,16 +530,14 @@ export function AiSummarySettingsForm({ state, running }: { state: ModelSettings
             </div>
             <div className="flex items-start justify-between gap-3 py-2.5 last:pb-0">
               <dt className="shrink-0 text-muted-foreground">上次验证</dt>
-              <dd className="min-w-0 text-right tabular-nums text-foreground">
+              <dd className="min-w-0 text-right font-mono text-foreground tabular-nums">
                 {checkedText && isReady ? checkedText : '尚未通过验证'}
               </dd>
             </div>
           </dl>
 
-          <Flex direction="column" gap="2" className="border-t border-hair pt-4">
-            <Text size="2" weight="medium">
-              共用范围
-            </Text>
+          <div className="flex flex-col gap-2 border-t border-hair pt-4">
+            <h4 className="text-xs font-semibold text-foreground">共用范围</h4>
             <ul className="flex flex-col gap-2">
               {SHARED_CAPABILITIES.map((item) => (
                 <li key={item.name} className="flex items-start gap-2.5 text-xs">
@@ -503,16 +555,47 @@ export function AiSummarySettingsForm({ state, running }: { state: ModelSettings
                 </li>
               ))}
             </ul>
-          </Flex>
+          </div>
 
-          <Flex align="start" gap="2" className="border-t border-hair pt-4 text-xs text-muted-foreground">
+          <div className="flex items-start gap-2 border-t border-hair pt-4 text-xs text-muted-foreground">
             <ShieldCheck aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />
-            <Text size="1" color="gray" className="leading-relaxed">
+            <p className="leading-relaxed">
               API Key 使用 AES-256-GCM 加密存储在服务端；连通性测试仅验证基础文本调用，修改配置后需重新测试生效。
-            </Text>
-          </Flex>
+            </p>
+          </div>
         </aside>
-      </Box>
+      </div>
+
+      <DirtyBar
+        visible={state.dirty}
+        message="默认模型配置有未保存修改"
+        onDiscard={() => {
+          if (!busy) state.discard()
+        }}
+        discardLabel="放弃修改"
+        extraActions={
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            disabled={busy || !canSaveDraft}
+            pending={state.operation === 'save_only'}
+            onClick={() => void state.saveOnly()}
+          >
+            保存草稿
+          </Button>
+        }
+        onSave={() => void state.saveAndCheck()}
+        saveLabel={
+          state.operation === 'save_and_check_saving'
+            ? '正在保存配置…'
+            : state.operation === 'save_and_check_checking'
+              ? '正在测试连通性…'
+              : '保存并测试启用'
+        }
+        pending={primaryPending}
+        saveDisabled={busy || !canSaveAndCheck}
+      />
 
       <AlertDialog
         triggerRef={clearTriggerRef}
@@ -541,6 +624,6 @@ export function AiSummarySettingsForm({ state, running }: { state: ModelSettings
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </Box>
+    </div>
   )
 }

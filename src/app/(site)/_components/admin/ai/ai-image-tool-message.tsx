@@ -73,10 +73,7 @@ export function AiImageToolMessage({
   }
 
   return (
-    <section
-      aria-label="生成图片"
-      className="grid min-w-0 gap-3 rounded-xl border border-hair bg-background p-3 sm:p-4"
-    >
+    <section aria-label="生成图片" className="grid min-w-0 gap-3 rounded-xl border border-hair bg-card p-3 sm:p-4">
       {image ? (
         <>
           <a

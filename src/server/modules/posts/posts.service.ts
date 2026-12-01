@@ -1,5 +1,5 @@
 import type { BlogPost } from '@/lib/content'
-import type { ManagedPost, ManagedPostList, PostDocument, PostInput } from '@/lib/posts'
+import type { ManagedPost, ManagedPostList, ManagedPostListCounts, PostDocument, PostInput } from '@/lib/posts'
 import type { AppDatabase } from '@/server/infra/db/client'
 import type { PostRecord } from '@/server/infra/db/schema/posts'
 import { randomUUID } from 'node:crypto'
@@ -170,26 +170,54 @@ function getPostPage(total: number, requestedPage = 1) {
   return { total, totalPages, page, offset: (page - 1) * managedPostPageSize }
 }
 
+const VALID_POST_CATEGORIES = new Set(['tech', 'tinkering', 'thoughts'])
+
 function getManagedPostStatusFilter(status?: string) {
   if (status === 'draft') return isNull(posts.published)
   if (status === 'published') return isNotNull(posts.published)
   if (status === 'unpublished_changes') return and(isNotNull(posts.published), managedPostUnpublished)
 }
 
+function getManagedPostCategoryFilter(category?: string) {
+  if (!category || !VALID_POST_CATEGORIES.has(category)) return undefined
+  return sql`json_extract(${posts.document}, '$.category') = ${category}`
+}
+
+async function getManagedPostCounts(database: PostDatabase): Promise<ManagedPostListCounts> {
+  const [row] = await database
+    .select({
+      all: count(),
+      published: sql<number>`coalesce(sum(case when ${posts.published} is not null then 1 else 0 end), 0)`,
+      draft: sql<number>`coalesce(sum(case when ${posts.published} is null then 1 else 0 end), 0)`,
+      unpublishedChanges: sql<number>`coalesce(sum(case when ${posts.published} is not null and ${managedPostUnpublished} then 1 else 0 end), 0)`,
+    })
+    .from(posts)
+
+  return {
+    all: Number(row?.all ?? 0),
+    published: Number(row?.published ?? 0),
+    draft: Number(row?.draft ?? 0),
+    unpublishedChanges: Number(row?.unpublishedChanges ?? 0),
+  }
+}
+
 export async function getManagedPostList(
-  options: { query?: string; status?: string; page?: number } = {},
+  options: { query?: string; status?: string; category?: string; page?: number } = {},
   database: AppDatabase = defaultDb,
 ): Promise<ManagedPostList> {
   const query = options.query?.trim().toLowerCase()
-  let filter = getManagedPostStatusFilter(options.status)
+  let filter = and(getManagedPostStatusFilter(options.status), getManagedPostCategoryFilter(options.category))
 
   if (query) {
     // 后台标题搜索沿用 JavaScript 的 Unicode 大小写规则，只读取标题和 ID 来找当前页。
-    const candidates = await database
-      .select({ id: posts.id, slug: posts.slug, title: managedPostTitle })
-      .from(posts)
-      .where(filter)
-      .orderBy(...managedPostOrder)
+    const [candidates, counts] = await Promise.all([
+      database
+        .select({ id: posts.id, slug: posts.slug, title: managedPostTitle })
+        .from(posts)
+        .where(filter)
+        .orderBy(...managedPostOrder),
+      getManagedPostCounts(database),
+    ])
     const matchingIds = candidates
       .filter((post) => `${post.title} ${post.slug}`.toLowerCase().includes(query))
       .map((post) => post.id)
@@ -203,10 +231,13 @@ export async function getManagedPostList(
           .where(filter)
           .orderBy(...managedPostOrder)
       : []
-    return { posts: rows.map(toManagedPost), total, page, totalPages }
+    return { posts: rows.map(toManagedPost), total, page, totalPages, counts }
   }
 
-  const [{ total }] = await database.select({ total: count() }).from(posts).where(filter)
+  const [[{ total }], counts] = await Promise.all([
+    database.select({ total: count() }).from(posts).where(filter),
+    getManagedPostCounts(database),
+  ])
   const { page, totalPages, offset } = getPostPage(total, options.page)
   const rows = await database
     .select()
@@ -215,7 +246,40 @@ export async function getManagedPostList(
     .orderBy(...managedPostOrder)
     .limit(managedPostPageSize)
     .offset(offset)
-  return { posts: rows.map(toManagedPost), total, page, totalPages }
+  return { posts: rows.map(toManagedPost), total, page, totalPages, counts }
+}
+
+/**
+ * 返回全站文章去重并排序后的标签列表。
+ */
+export async function listAllPostTags(database: AppDatabase = defaultDb): Promise<string[]> {
+  const rows = await database
+    .select({
+      tags: sql<unknown>`json_extract(${posts.document}, '$.tags')`,
+    })
+    .from(posts)
+
+  const tagSet = new Set<string>()
+  for (const row of rows) {
+    let parsed: unknown = row.tags
+    if (typeof parsed === 'string') {
+      try {
+        parsed = JSON.parse(parsed)
+      } catch {
+        parsed = []
+      }
+    }
+    if (Array.isArray(parsed)) {
+      for (const tag of parsed) {
+        if (typeof tag === 'string') {
+          const trimmed = tag.trim()
+          if (trimmed) tagSet.add(trimmed)
+        }
+      }
+    }
+  }
+
+  return [...tagSet].sort((a, b) => a.localeCompare(b))
 }
 
 export type ManagedPostListStatus = 'all' | 'draft' | 'published' | 'unpublished_changes'

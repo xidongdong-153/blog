@@ -1,16 +1,30 @@
 'use client'
 
-import type { ManagedPost, ManagedPostList } from '@/lib/posts'
-import { Download, Eye, FileText, MoreHorizontal, Plus, Search, Sparkles, Trash2, Undo2, Upload, X } from 'lucide-react'
+import type { ManagedPost, ManagedPostList, ManagedPostListCounts } from '@/lib/posts'
+import {
+  Check,
+  Copy,
+  Download,
+  Eye,
+  FileText,
+  LoaderCircle,
+  MoreHorizontal,
+  Plus,
+  Search,
+  Sparkles,
+  Trash2,
+  Undo2,
+  Upload,
+  X,
+} from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useRef, useState, useTransition } from 'react'
+import { useEffect, useRef, useState, useTransition } from 'react'
 import { toast } from 'sonner'
 import { BLOG_CATEGORY_LABELS, calculateReadingTime } from '@/lib/blog-meta'
 import { formatDate } from '@/lib/date'
-import { FilterLabel } from '../../blog/filter-label'
-import { PaperSurface } from '../../site/paper-surface'
 import { Button } from '../ui/button'
+import { AdminCallout } from '../ui/callout'
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -19,23 +33,38 @@ import {
   DropdownMenuTrigger,
 } from '../ui/dropdown-menu'
 import { Input } from '../ui/input'
+import { AdminPageHeader } from '../ui/page-header'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
+import { StatusPill } from '../ui/status-pill'
 import { postRequest } from './post-api'
 import { PostConfirmDialog } from './post-confirm-dialog'
 
 type PostAction = 'withdraw' | 'delete' | 'summary'
-type PostStatusFilter = 'all' | 'draft' | 'published'
+type PostStatusFilter = 'all' | 'published' | 'draft' | 'unpublished_changes'
 
-const STATUS_TABS: { value: PostStatusFilter; label: string }[] = [
-  { value: 'all', label: '全部' },
-  { value: 'published', label: '已发布' },
-  { value: 'draft', label: '草稿' },
+const STATUS_TABS: { value: PostStatusFilter; label: string; countKey: keyof ManagedPostListCounts }[] = [
+  { value: 'all', label: '全部', countKey: 'all' },
+  { value: 'published', label: '已发布', countKey: 'published' },
+  { value: 'draft', label: '草稿', countKey: 'draft' },
+  { value: 'unpublished_changes', label: '待发布更新', countKey: 'unpublishedChanges' },
 ]
 
-function buildPostsUrl({ status, query, page }: { status: string; query: string; page?: number }) {
+function buildPostsUrl({
+  status,
+  category,
+  query,
+  page,
+}: {
+  status: string
+  category?: string
+  query: string
+  page?: number
+}) {
   const params = new URLSearchParams()
   if (page && page > 1) params.set('page', String(page))
   if (query.trim()) params.set('q', query.trim())
-  if (status !== 'all') params.set('status', status)
+  if (status && status !== 'all') params.set('status', status)
+  if (category && category !== 'all') params.set('category', category)
   const search = params.toString()
   return search ? `/admin/posts?${search}` : '/admin/posts'
 }
@@ -56,9 +85,9 @@ function PostActions({
         <Button
           ref={trigger}
           variant="ghost"
-          size="icon"
+          size="icon-sm"
           disabled={busy}
-          aria-label={`管理“${post.document.title || post.slug}”`}
+          aria-label={`更多操作“${post.document.title || post.slug}”`}
         >
           <MoreHorizontal />
         </Button>
@@ -130,9 +159,21 @@ function PostActions({
   )
 }
 
-/** 文章管理台账列表，支持按状态快捷切换、关键词搜索与工作稿操作。 */
-export function PostList({ data, query, status }: { data: ManagedPostList; query: string; status: string }) {
+/** 文章管理台账列表，支持状态分段切换、分类筛选、防抖搜索与工作稿操作。 */
+export function PostList({
+  data,
+  query,
+  status,
+  category = '',
+}: {
+  data: ManagedPostList
+  query: string
+  status: string
+  category?: string
+}) {
   const router = useRouter()
+  const [searchValue, setSearchValue] = useState(query)
+  const [copiedId, setCopiedId] = useState<string | null>(null)
   const [pending, setPending] = useState<{ post: ManagedPost; action: 'withdraw' | 'delete' } | null>(null)
   const [confirmOpen, setConfirmOpen] = useState(false)
   const [busy, setBusy] = useState(false)
@@ -141,6 +182,51 @@ export function PostList({ data, query, status }: { data: ManagedPostList; query
   const actionTrigger = useRef<HTMLButtonElement | null>(null)
   const originRectRef = useRef<DOMRect | null>(null)
   const busyRef = useRef(false)
+  const debounceTimerRef = useRef<number | null>(null)
+  const copyTimerRef = useRef<number | null>(null)
+
+  useEffect(() => {
+    setSearchValue(query)
+  }, [query])
+
+  useEffect(() => {
+    return () => {
+      if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current)
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+    }
+  }, [])
+
+  function navigateWithSearch(nextQuery: string, replace = true) {
+    const target = buildPostsUrl({ status, category, query: nextQuery })
+    startFilter(() => {
+      if (replace) router.replace(target)
+      else router.push(target)
+    })
+  }
+
+  function clearSearch() {
+    if (debounceTimerRef.current) {
+      window.clearTimeout(debounceTimerRef.current)
+      debounceTimerRef.current = null
+    }
+    setSearchValue('')
+    if (query.trim()) {
+      navigateWithSearch('', true)
+    }
+  }
+
+  async function copyPublicUrl(post: ManagedPost) {
+    const url = `${window.location.origin}/blog/${post.slug}`
+    try {
+      await navigator.clipboard.writeText(url)
+      setCopiedId(post.id)
+      toast.success(post.published ? '已复制公开地址' : '已复制文章地址（尚未发布）')
+      if (copyTimerRef.current) window.clearTimeout(copyTimerRef.current)
+      copyTimerRef.current = window.setTimeout(setCopiedId, 2000, null)
+    } catch {
+      toast.error('复制失败，请手动复制地址')
+    }
+  }
 
   async function run(post: ManagedPost, action: PostAction) {
     if (busyRef.current) return
@@ -169,139 +255,193 @@ export function PostList({ data, query, status }: { data: ManagedPostList; query
     }
   }
 
+  const totalAll = data.counts?.all ?? data.total
+  const hasFilters = Boolean(query.trim() || status !== 'all' || category)
+
   return (
-    <div className="flex flex-col gap-6 pb-8">
-      <header className="flex flex-col gap-4 border-b border-hair pb-6 sm:flex-row sm:items-end sm:justify-between">
-        <div className="flex flex-col gap-2">
-          <div className="flex items-center gap-2 font-mono text-xs tracking-[0.22em] text-muted-foreground uppercase">
-            <span>// ADMIN</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-medium text-primary">文章</span>
-          </div>
-          <div className="flex items-baseline gap-3">
-            <h1 className="font-serif text-3xl font-medium tracking-tight text-foreground sm:text-4xl">文章</h1>
-            <span className="font-mono text-sm tabular-nums text-muted-foreground">{data.total} 篇</span>
-          </div>
-        </div>
+    <div className="flex flex-col gap-5 pb-8 font-sans">
+      <AdminPageHeader
+        title="文章"
+        meta={
+          <span className="font-mono tabular-nums">
+            {hasFilters ? `筛选 ${data.total} / ${totalAll} 篇` : `共 ${totalAll} 篇`}
+          </span>
+        }
+        actions={
+          <>
+            <DropdownMenu>
+              <DropdownMenuTrigger asChild>
+                <Button variant="outline" size="sm">
+                  <Download />
+                  导出
+                </Button>
+              </DropdownMenuTrigger>
+              <DropdownMenuContent align="end" className="w-52">
+                <DropdownMenuItem asChild>
+                  <a download href="/api/admin/posts/export?version=draft">
+                    导出全部工作稿
+                  </a>
+                </DropdownMenuItem>
+                <DropdownMenuItem asChild>
+                  <a download href="/api/admin/posts/export?version=published">
+                    导出已发布版本
+                  </a>
+                </DropdownMenuItem>
+              </DropdownMenuContent>
+            </DropdownMenu>
+            <Button asChild variant="outline" size="sm">
+              <Link href="/admin/posts/import">
+                <Upload />
+                导入文章
+              </Link>
+            </Button>
+            <Button asChild size="sm">
+              <Link href="/admin/posts/new">
+                <Plus />
+                新建文章
+              </Link>
+            </Button>
+          </>
+        }
+      />
 
-        <div className="flex flex-wrap gap-2">
-          <DropdownMenu>
-            <DropdownMenuTrigger asChild>
-              <Button variant="outline">
-                <Download />
-                导出
-              </Button>
-            </DropdownMenuTrigger>
-            <DropdownMenuContent align="end" className="w-52">
-              <DropdownMenuItem asChild>
-                <a download href="/api/admin/posts/export?version=draft">
-                  导出全部工作稿
-                </a>
-              </DropdownMenuItem>
-              <DropdownMenuItem asChild>
-                <a download href="/api/admin/posts/export?version=published">
-                  导出已发布版本
-                </a>
-              </DropdownMenuItem>
-            </DropdownMenuContent>
-          </DropdownMenu>
-          <Button asChild variant="outline">
-            <Link href="/admin/posts/import">
-              <Upload />
-              导入
-            </Link>
-          </Button>
-          <Button asChild>
-            <Link href="/admin/posts/new">
-              <Plus />
-              新建文章
-            </Link>
-          </Button>
-        </div>
-      </header>
-
-      {/* 状态切换与关键词检索 */}
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
-        <nav aria-label="文章状态筛选" className="flex flex-wrap items-center gap-x-6 gap-y-2 text-sm">
+      {/* 单行筛选工具条：状态分段切换 + 分类下拉 + 300ms 防抖搜索 */}
+      <div className="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
+        <nav
+          aria-label="文章状态筛选"
+          className="inline-flex w-fit max-w-full flex-wrap items-center gap-1 rounded-lg border border-hair bg-muted/45 p-1"
+        >
           {STATUS_TABS.map((item) => {
             const active = status === item.value
+            const countValue = data.counts ? data.counts[item.countKey] : item.value === status ? data.total : undefined
             return (
               <Link
                 key={item.value}
-                href={buildPostsUrl({ status: item.value, query })}
+                href={buildPostsUrl({ status: item.value, category, query: searchValue })}
                 aria-current={active ? 'page' : undefined}
-                className={`group/filter inline-flex min-h-10 items-center px-0.5 font-medium transition-colors focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring ${
-                  active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+                className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring ${
+                  active
+                    ? 'border-hair bg-card text-foreground shadow-2xs'
+                    : 'border-transparent text-muted-foreground hover:text-foreground'
                 }`}
               >
-                <FilterLabel active={active}>{item.label}</FilterLabel>
+                <span>{item.label}</span>
+                {countValue !== undefined && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums ${
+                      active ? 'bg-primary/10 text-primary' : 'bg-muted/80 text-muted-foreground'
+                    }`}
+                  >
+                    {countValue}
+                  </span>
+                )}
               </Link>
             )
           })}
         </nav>
 
-        <form
-          action="/admin/posts"
-          method="get"
-          className="flex w-full min-w-0 items-center gap-2 sm:w-auto sm:min-w-80"
-          onSubmit={(event) => {
-            event.preventDefault()
-            const form = new FormData(event.currentTarget)
-            const search = String(form.get('q') ?? '').trim()
-            startFilter(() => router.push(buildPostsUrl({ status, query: search })))
-          }}
-        >
-          {status !== 'all' && <input type="hidden" name="status" value={status} />}
-          <label htmlFor="posts-search" className="sr-only">
-            搜索文章标题或地址
-          </label>
-          <div className="relative min-w-0 flex-1">
-            <Search
-              aria-hidden="true"
-              className="pointer-events-none absolute top-3.5 left-3 size-4 text-muted-foreground"
-            />
+        <div className="flex flex-wrap items-center gap-2 sm:flex-nowrap">
+          <Select
+            value={category || 'all'}
+            onValueChange={(next) => {
+              const nextCategory = next === 'all' ? '' : next
+              startFilter(() => router.push(buildPostsUrl({ status, category: nextCategory, query: searchValue })))
+            }}
+          >
+            <SelectTrigger size="sm" aria-label="按分类筛选" className="h-9 min-w-[7.5rem] bg-card">
+              <SelectValue />
+            </SelectTrigger>
+            <SelectContent align="end">
+              <SelectItem value="all">全部分类</SelectItem>
+              {Object.entries(BLOG_CATEGORY_LABELS).map(([value, label]) => (
+                <SelectItem key={value} value={value}>
+                  {label}
+                </SelectItem>
+              ))}
+            </SelectContent>
+          </Select>
+
+          <form
+            action="/admin/posts"
+            method="get"
+            className="relative min-w-0 flex-1 sm:w-64 sm:flex-initial"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (debounceTimerRef.current) {
+                window.clearTimeout(debounceTimerRef.current)
+                debounceTimerRef.current = null
+              }
+              navigateWithSearch(searchValue, false)
+            }}
+          >
+            <label htmlFor="posts-search" className="sr-only">
+              搜索文章标题或地址
+            </label>
+            {filtering ? (
+              <LoaderCircle
+                aria-label="正在筛选"
+                className="pointer-events-none absolute top-2.5 left-3 size-4 animate-spin text-primary motion-reduce:animate-none"
+              />
+            ) : (
+              <Search
+                aria-hidden="true"
+                className="pointer-events-none absolute top-2.5 left-3 size-4 text-muted-foreground"
+              />
+            )}
             <Input
-              key={query}
               id="posts-search"
               name="q"
               type="search"
-              defaultValue={query}
+              value={searchValue}
               maxLength={240}
-              placeholder="搜索标题或文章地址"
-              className="pl-9 pr-9"
+              placeholder="搜索标题或地址…"
+              className="h-9 bg-card pl-9 pr-9 text-sm"
+              onChange={(event) => {
+                const next = event.target.value
+                setSearchValue(next)
+                if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current)
+                debounceTimerRef.current = window.setTimeout(() => {
+                  debounceTimerRef.current = null
+                  if (next.trim() !== query.trim()) {
+                    navigateWithSearch(next, true)
+                  }
+                }, 300)
+              }}
+              onKeyDown={(event) => {
+                if (event.key === 'Escape' && searchValue) {
+                  event.preventDefault()
+                  clearSearch()
+                }
+              }}
             />
-            {query && (
-              <Link
-                href={buildPostsUrl({ status, query: '' })}
+            {searchValue && (
+              <button
+                type="button"
+                onClick={clearSearch}
                 aria-label="清空搜索"
-                className="absolute top-1.5 right-1.5 inline-flex size-8 items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+                className="absolute top-1 right-1 inline-flex size-7 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
               >
                 <X className="size-3.5" aria-hidden="true" />
-              </Link>
+              </button>
             )}
-          </div>
-          <Button type="submit" variant="outline" pending={filtering}>
-            筛选
-          </Button>
-        </form>
+          </form>
+        </div>
       </div>
 
       {error && (
-        <div
-          role="alert"
-          className="flex flex-wrap items-center gap-2 rounded-lg border border-destructive/35 bg-destructive/5 px-4 py-2.5 text-sm text-destructive"
-        >
-          <span className="flex-1">{error}</span>
-          <Button variant="ghost" size="sm" onClick={() => router.refresh()}>
-            刷新列表
-          </Button>
-        </div>
+        <AdminCallout tone="error">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span>{error}</span>
+            <Button variant="ghost" size="sm" onClick={() => router.refresh()}>
+              刷新列表
+            </Button>
+          </div>
+        </AdminCallout>
       )}
 
       {/* 文章台账 */}
-      <div aria-busy={busy || filtering} className="relative isolate overflow-hidden rounded-xl px-5 py-1">
-        <PaperSurface />
-        <div className="hidden grid-cols-[minmax(0,1fr)_8.5rem_6rem_7.5rem_6.5rem] gap-4 border-b border-hair py-3 font-mono text-xs text-muted-foreground md:grid">
+      <div aria-busy={busy || filtering} className="overflow-hidden rounded-xl border border-hair bg-card">
+        <div className="hidden grid-cols-[minmax(0,1fr)_11.5rem_4.5rem_7rem_8.5rem] gap-4 border-b border-hair bg-muted/30 px-5 py-2.5 text-xs font-medium text-muted-foreground md:grid">
           <span>文章</span>
           <span>状态</span>
           <span>分类</span>
@@ -310,10 +450,10 @@ export function PostList({ data, query, status }: { data: ManagedPostList; query
         </div>
 
         {data.posts.length === 0 ? (
-          <div className="flex flex-col items-center justify-center gap-3 py-14 text-center text-sm text-muted-foreground">
-            <p>{query || status !== 'all' ? '没有匹配筛选条件的文章。' : '还没有文章，开始写第一篇吧。'}</p>
+          <div className="flex flex-col items-center justify-center gap-3 px-5 py-14 text-center text-sm text-muted-foreground">
+            <p>{hasFilters ? '没有匹配筛选条件的文章。' : '还没有文章，开始写第一篇吧。'}</p>
             <div className="flex flex-wrap items-center gap-2">
-              {(query || status !== 'all') && (
+              {hasFilters && (
                 <Button asChild variant="outline" size="sm">
                   <Link href="/admin/posts">查看全部</Link>
                 </Button>
@@ -327,22 +467,23 @@ export function PostList({ data, query, status }: { data: ManagedPostList; query
           <ul className="divide-y divide-hair">
             {data.posts.map((post) => {
               const readingTime = calculateReadingTime(post.document.content)
+              const copied = copiedId === post.id
               return (
                 <li
                   key={post.id}
-                  className="grid min-w-0 gap-x-4 gap-y-3 py-5 md:grid-cols-[minmax(0,1fr)_8.5rem_6rem_7.5rem_6.5rem] md:items-center"
+                  className="grid min-w-0 gap-x-4 gap-y-2.5 px-5 py-3 transition-colors hover:bg-muted/25 md:grid-cols-[minmax(0,1fr)_11.5rem_4.5rem_7rem_8.5rem] md:items-center"
                 >
                   <div className="min-w-0">
                     <Link
                       href={`/admin/posts/${post.id}/edit`}
-                      className="inline-block max-w-full rounded-sm font-serif text-lg font-medium leading-snug text-foreground break-words transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                      className="inline-block max-w-full rounded-sm text-sm font-medium leading-snug text-foreground break-words transition-colors hover:text-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring sm:text-[15px]"
                     >
                       {post.document.title || '未命名文章'}
                     </Link>
                     {post.document.description && (
-                      <p className="mt-1 line-clamp-1 text-xs text-muted-foreground">{post.document.description}</p>
+                      <p className="mt-0.5 line-clamp-1 text-xs text-muted-foreground">{post.document.description}</p>
                     )}
-                    <div className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs text-muted-foreground">
+                    <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-1 font-mono text-xs tabular-nums text-muted-foreground">
                       <span className="break-all">/blog/{post.slug}</span>
                       <span aria-hidden="true">·</span>
                       <span>{readingTime}</span>
@@ -367,35 +508,32 @@ export function PostList({ data, query, status }: { data: ManagedPostList; query
                     </div>
                   </div>
 
-                  <div className="flex flex-wrap items-center gap-1.5 font-mono text-xs tabular-nums">
-                    <span
-                      className={`rounded-md px-2 py-0.5 font-medium ${
-                        post.published
-                          ? 'bg-emerald-700/10 text-emerald-700 dark:bg-emerald-400/10 dark:text-emerald-400'
-                          : 'bg-muted text-muted-foreground'
-                      }`}
-                    >
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <StatusPill tone={post.published ? 'ok' : 'muted'} dot>
                       {post.published ? '已发布' : '草稿'}
-                    </span>
-                    <span className="text-xs text-muted-foreground">r{post.revision}</span>
-                    {post.published && post.hasUnpublishedChanges && (
-                      <span className="rounded-md bg-amber-700/10 px-1.5 py-0.5 text-xs text-amber-700 dark:bg-amber-400/10 dark:text-amber-400">
-                        待发布更新
-                      </span>
-                    )}
+                    </StatusPill>
+                    <span className="font-mono text-xs tabular-nums text-muted-foreground">r{post.revision}</span>
+                    {post.published && post.hasUnpublishedChanges && <StatusPill tone="warn">待发布更新</StatusPill>}
                   </div>
 
-                  <span className="font-mono text-xs text-muted-foreground">
-                    {BLOG_CATEGORY_LABELS[post.document.category]}
-                  </span>
+                  <span className="text-xs text-muted-foreground">{BLOG_CATEGORY_LABELS[post.document.category]}</span>
 
                   <time dateTime={post.updatedAt} className="font-mono text-xs tabular-nums text-muted-foreground">
                     {formatDate(post.updatedAt)}
                   </time>
 
                   <div className="flex items-center gap-1 md:justify-end">
-                    <Button asChild variant="link" className="min-h-11 px-2">
+                    <Button asChild variant="ghost" size="sm" className="h-8 px-2.5 text-xs">
                       <Link href={`/admin/posts/${post.id}/edit`}>编辑</Link>
+                    </Button>
+                    <Button
+                      variant="ghost"
+                      size="icon-sm"
+                      title={copied ? '已复制公开地址' : '复制公开地址'}
+                      aria-label={`复制“${post.document.title || post.slug}”的公开地址`}
+                      onClick={() => void copyPublicUrl(post)}
+                    >
+                      {copied ? <Check className="text-emerald-600 dark:text-emerald-400" /> : <Copy />}
                     </Button>
                     <PostActions
                       post={post}
@@ -426,12 +564,12 @@ export function PostList({ data, query, status }: { data: ManagedPostList; query
         <div className="flex gap-2">
           {data.page > 1 && (
             <Button asChild variant="outline" size="sm">
-              <Link href={buildPostsUrl({ status, query, page: data.page - 1 })}>上一页</Link>
+              <Link href={buildPostsUrl({ status, category, query: searchValue, page: data.page - 1 })}>上一页</Link>
             </Button>
           )}
           {data.page < data.totalPages && (
             <Button asChild variant="outline" size="sm">
-              <Link href={buildPostsUrl({ status, query, page: data.page + 1 })}>下一页</Link>
+              <Link href={buildPostsUrl({ status, category, query: searchValue, page: data.page + 1 })}>下一页</Link>
             </Button>
           )}
         </div>

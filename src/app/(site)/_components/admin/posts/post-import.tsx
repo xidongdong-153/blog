@@ -5,9 +5,12 @@ import { ArrowLeft, FileCheck2, FileUp, Upload } from 'lucide-react'
 import Link from 'next/link'
 import { useRef, useState } from 'react'
 import { MAX_IMPORT_BYTES } from '@/lib/posts'
-import { PaperSurface } from '../../site/paper-surface'
 import { Button } from '../ui/button'
+import { AdminCallout } from '../ui/callout'
+import { FormField } from '../ui/form-field'
 import { Input } from '../ui/input'
+import { AdminPageHeader } from '../ui/page-header'
+import { StatusPill } from '../ui/status-pill'
 import { postRequest } from './post-api'
 
 function formatFileSize(bytes: number): string {
@@ -85,22 +88,19 @@ export function PostImport() {
   )
 
   return (
-    <div className="flex w-full max-w-4xl flex-col gap-6 pb-8">
-      <header className="flex items-start gap-4 border-b border-hair pb-6">
-        <Button asChild variant="outline" size="icon" className="mt-1 shrink-0">
-          <Link href="/admin/posts" aria-label="返回文章列表">
-            <ArrowLeft />
-          </Link>
-        </Button>
-        <div className="flex flex-col gap-1.5">
-          <div className="flex items-center gap-2 font-mono text-xs tracking-[0.22em] text-muted-foreground uppercase">
-            <span>// ADMIN</span>
-            <span aria-hidden="true">·</span>
-            <span className="font-medium text-primary">导入</span>
-          </div>
-          <h1 className="font-serif text-3xl font-medium tracking-tight text-foreground">导入文章</h1>
-        </div>
-      </header>
+    <div className="flex w-full max-w-4xl flex-col gap-5 pb-8 font-sans">
+      <AdminPageHeader
+        title="导入文章"
+        meta={<span>导入后仅创建为草稿，支持 .md / .mdx / .zip</span>}
+        actions={
+          <Button asChild variant="outline" size="sm">
+            <Link href="/admin/posts">
+              <ArrowLeft />
+              返回文章列表
+            </Link>
+          </Button>
+        }
+      />
 
       <div
         onDragOver={(event) => {
@@ -115,9 +115,10 @@ export function PostImport() {
           const dropped = event.dataTransfer.files?.[0]
           if (dropped) pickFile(dropped)
         }}
-        className="relative isolate flex flex-col gap-4 overflow-hidden rounded-xl p-6 transition-colors"
+        className={`flex flex-col gap-4 rounded-xl border p-6 transition-colors ${
+          dragging ? 'border-primary bg-primary/[0.04]' : 'border-hair bg-card'
+        }`}
       >
-        <PaperSurface className={dragging ? 'border-primary/60 bg-primary/5' : ''} />
         <Input
           ref={fileInput}
           id="post-import-file"
@@ -129,7 +130,7 @@ export function PostImport() {
           onChange={(event) => pickFile(event.target.files?.[0] ?? null)}
         />
 
-        <div className="flex flex-col items-start gap-4 rounded-lg border border-dashed border-hair bg-background/50 p-5 sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex flex-col items-start gap-4 rounded-lg border border-dashed border-hair bg-muted/25 p-5 sm:flex-row sm:items-center sm:justify-between">
           <div className="flex min-w-0 items-start gap-3.5">
             <div className="flex size-10 shrink-0 items-center justify-center rounded-lg border border-hair bg-card text-primary">
               <FileUp className="size-4.5" aria-hidden="true" />
@@ -139,9 +140,13 @@ export function PostImport() {
                 {file ? file.name : '拖拽或选择 Markdown / MDX / ZIP 文件'}
               </label>
               <p id="post-import-hint" className="mt-1 text-xs leading-relaxed text-muted-foreground">
-                {file
-                  ? `文件大小 ${formatFileSize(file.size)} · 导入后仅生成草稿`
-                  : '支持带 YAML frontmatter 的 .md / .mdx，或最多 100 篇的 .zip（不超过 20 MiB）。'}
+                {file ? (
+                  <span className="font-mono tabular-nums">
+                    文件大小 {formatFileSize(file.size)} · 导入后仅生成草稿
+                  </span>
+                ) : (
+                  '支持带 YAML frontmatter 的 .md / .mdx，或最多 100 篇的 .zip（不超过 20 MiB）。'
+                )}
               </p>
             </div>
           </div>
@@ -149,6 +154,7 @@ export function PostImport() {
           <div className="flex shrink-0 flex-wrap items-center gap-2">
             <Button
               variant="outline"
+              size="sm"
               disabled={busy}
               aria-controls="post-import-file"
               onClick={() => fileInput.current?.click()}
@@ -157,6 +163,7 @@ export function PostImport() {
               选择文件
             </Button>
             <Button
+              size="sm"
               disabled={!file || busy}
               pending={operation === 'preflight'}
               onClick={() => {
@@ -170,98 +177,103 @@ export function PostImport() {
         </div>
       </div>
 
-      {error && (
-        <p
-          role="alert"
-          className="rounded-lg border border-destructive/35 bg-destructive/5 px-4 py-3 text-sm text-destructive"
-        >
-          {error}
-        </p>
-      )}
+      {error && <AdminCallout tone="error">{error}</AdminCallout>}
+
       {imported !== null && (
-        <div
-          role="status"
-          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-700/30 bg-emerald-700/5 px-4 py-3 text-sm text-emerald-700 dark:border-emerald-400/30 dark:text-emerald-400"
-        >
-          <span>已成功导入 {imported} 篇草稿。</span>
-          <Link href="/admin/posts?status=draft" className="font-mono text-xs underline underline-offset-4">
-            查看草稿 →
-          </Link>
-        </div>
+        <AdminCallout tone="ok">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <span className="text-foreground">已成功导入 {imported} 篇草稿。</span>
+            <Link
+              href="/admin/posts?status=draft"
+              className="font-mono text-xs text-primary underline underline-offset-4"
+            >
+              查看草稿 →
+            </Link>
+          </div>
+        </AdminCallout>
       )}
 
       {candidates.length > 0 && (
         <section className="flex flex-col gap-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="font-serif text-xl font-medium">校验结果 · {candidates.length} 篇</h2>
-            <div className="flex items-center gap-3">
-              {blocked && <span className="text-xs text-muted-foreground">请修正错误后导入</span>}
-              <Button
-                disabled={busy || blocked}
-                pending={operation === 'import'}
-                onClick={() => {
-                  void confirmImport()
-                }}
-              >
-                导入为草稿
-              </Button>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <h2 className="text-base font-semibold text-foreground">校验结果</h2>
+              <span className="font-mono text-xs tabular-nums text-muted-foreground">{candidates.length} 篇</span>
+              {blocked && <StatusPill tone="error">需修正错误</StatusPill>}
             </div>
+            <Button
+              size="sm"
+              disabled={busy || blocked}
+              pending={operation === 'import'}
+              onClick={() => {
+                void confirmImport()
+              }}
+            >
+              导入为草稿
+            </Button>
           </div>
 
-          <div className="relative isolate overflow-hidden rounded-xl px-5">
-            <PaperSurface />
+          <div className="overflow-hidden rounded-xl border border-hair bg-card px-5">
             <ul className="divide-y divide-hair">
-              {candidates.map((candidate, index) => (
-                <li key={candidate.filename} className="flex flex-col gap-3 py-5">
-                  <div className="flex flex-wrap items-baseline justify-between gap-2">
-                    <span className="font-serif text-base font-medium break-words">
-                      {candidate.input?.document.title || candidate.filename}
-                    </span>
-                    <span className="font-mono text-xs break-all text-muted-foreground">{candidate.filename}</span>
-                  </div>
-                  {candidate.input && (
-                    <label
-                      htmlFor={`import-slug-${index}`}
-                      className="flex max-w-md flex-col gap-1.5 text-xs font-medium"
-                    >
-                      文章地址
-                      <Input
-                        id={`import-slug-${index}`}
-                        value={candidate.input.slug}
-                        maxLength={128}
-                        disabled={busy}
-                        className="font-mono text-xs"
-                        onChange={(event) =>
-                          setCandidates((current) =>
-                            current.map((item, at) =>
-                              at === index && item.input
-                                ? {
-                                    ...item,
-                                    input: { ...item.input, slug: event.target.value },
-                                    errors: item.errors.filter((message) => !message.startsWith('文章地址重复')),
-                                  }
-                                : item,
-                            ),
-                          )
-                        }
-                      />
-                    </label>
-                  )}
-                  {candidate.errors.map((message) => (
-                    <p key={message} className="text-sm text-destructive">
-                      {message}
-                    </p>
-                  ))}
-                  {candidate.input && duplicates.has(candidate.input.slug) && (
-                    <p className="text-sm text-destructive">导入包中有重复文章地址</p>
-                  )}
-                  {candidate.warnings.map((message) => (
-                    <p key={message} className="text-sm text-amber-700 dark:text-amber-400">
-                      {message}
-                    </p>
-                  ))}
-                </li>
-              ))}
+              {candidates.map((candidate, index) => {
+                const hasDup = Boolean(candidate.input && duplicates.has(candidate.input.slug))
+                const itemErrors = [...candidate.errors, ...(hasDup ? ['导入包中有重复文章地址'] : [])]
+                return (
+                  <li key={candidate.filename} className="flex flex-col gap-3 py-4">
+                    <div className="flex flex-wrap items-baseline justify-between gap-2">
+                      <span className="text-sm font-medium break-words text-foreground">
+                        {candidate.input?.document.title || candidate.filename}
+                      </span>
+                      <span className="font-mono text-xs break-all text-muted-foreground">{candidate.filename}</span>
+                    </div>
+
+                    {candidate.input && (
+                      <div className="max-w-md">
+                        <FormField
+                          label="文章地址"
+                          htmlFor={`import-slug-${index}`}
+                          error={itemErrors.length > 0 ? itemErrors.join('；') : undefined}
+                        >
+                          <Input
+                            id={`import-slug-${index}`}
+                            value={candidate.input.slug}
+                            maxLength={128}
+                            disabled={busy}
+                            aria-invalid={itemErrors.length > 0 || undefined}
+                            className="font-mono text-xs"
+                            onChange={(event) =>
+                              setCandidates((current) =>
+                                current.map((item, at) =>
+                                  at === index && item.input
+                                    ? {
+                                        ...item,
+                                        input: { ...item.input, slug: event.target.value },
+                                        errors: item.errors.filter((message) => !message.startsWith('文章地址重复')),
+                                      }
+                                    : item,
+                                ),
+                              )
+                            }
+                          />
+                        </FormField>
+                      </div>
+                    )}
+
+                    {!candidate.input &&
+                      itemErrors.map((message) => (
+                        <p key={message} className="text-xs text-destructive">
+                          {message}
+                        </p>
+                      ))}
+
+                    {candidate.warnings.map((message) => (
+                      <p key={message} className="text-xs text-amber-700 dark:text-amber-400">
+                        {message}
+                      </p>
+                    ))}
+                  </li>
+                )
+              })}
             </ul>
           </div>
         </section>

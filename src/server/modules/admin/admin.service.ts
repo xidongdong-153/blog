@@ -1,22 +1,34 @@
 import type {
+  AdminActiveArticleViewer,
   AdminAiServiceStatus,
   AdminContentStats,
   AdminDashboardData,
   AdminEngagementStats,
   AdminPendingFriendLink,
   AdminRecentComment,
+  AdminRecentPostItem,
+  AdminShellData,
   AdminSystemStatus,
+  AdminTelemetrySnapshot,
   AdminUserSummary,
 } from './admin.types'
 import type { BlogPost } from '@/lib/content'
+import type { ManagedPost } from '@/lib/posts'
 import type { AppDatabase } from '@/server/infra/db/client'
-import { count, desc, eq, isNotNull, isNull } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { getAllNotes, resolvePostCommentKey } from '@/lib/content'
 import { databaseConfig, db as defaultDb } from '@/server/infra/db/client'
 import { comments, friendLinks, user } from '@/server/infra/db/schema'
+import { aiImageConfig } from '@/server/infra/db/schema/ai'
+import { mcpGrant, oauthClient, oauthConsent } from '@/server/infra/db/schema/mcp-auth'
+import { posts } from '@/server/infra/db/schema/posts'
+import { getAiImageConfig } from '@/server/modules/ai/images/images.service'
 import { getAiSummaryConfig, isAiMasterKeyAvailable } from '@/server/modules/ai/text-model/summary-config.service'
+import { listMcpAuthorizations } from '@/server/modules/auth/mcp-auth-ui'
+import { isSiteAdmin } from '@/server/modules/auth/site-admin'
 import { listManagedPosts } from '@/server/modules/posts/posts.service'
-import { checkDatabase, getSystemProcessHealth } from '@/server/modules/system/system.service'
+import { checkPresenceHealth } from '@/server/modules/presence/presence.service'
+import { checkDatabase, checkEmailStatus, getSystemProcessHealth } from '@/server/modules/system/system.service'
 import { visitorsService } from '@/server/modules/visitors/visitors.service'
 
 /**
@@ -33,6 +45,214 @@ function toIsoString(dateValue: unknown): string {
     }
   }
   return new Date().toISOString()
+}
+
+function toAdminUserSummary(currentUser?: {
+  name?: string | null
+  email?: string | null
+  image?: string | null
+}): AdminUserSummary {
+  return {
+    name: currentUser?.name?.trim() || '站长',
+    email: currentUser?.email?.trim() || '',
+    image: currentUser?.image || null,
+  }
+}
+
+async function readAiImagePipeline(targetDb: AppDatabase, useDefaultDb: boolean) {
+  if (useDefaultDb) {
+    const config = await getAiImageConfig().catch(() => null)
+    return {
+      configured: Boolean(config),
+      modelId: config?.modelId ?? '',
+      baseUrl: config?.baseUrl ?? '',
+    }
+  }
+
+  const [record] = await targetDb
+    .select({ baseUrl: aiImageConfig.baseUrl, modelId: aiImageConfig.modelId })
+    .from(aiImageConfig)
+    .where(eq(aiImageConfig.id, 'default'))
+    .limit(1)
+    .catch(() => [])
+
+  return {
+    configured: Boolean(record),
+    modelId: record?.modelId ?? '',
+    baseUrl: record?.baseUrl ?? '',
+  }
+}
+
+async function countAuthorizedMcpClients(
+  targetDb: AppDatabase,
+  reqHeaders?: Headers,
+  useDefaultDb = true,
+): Promise<number> {
+  if (reqHeaders && useDefaultDb) {
+    const authorizations = await listMcpAuthorizations(reqHeaders).catch(() => null)
+    if (authorizations !== null) {
+      return authorizations.length
+    }
+  }
+
+  try {
+    const rows = await targetDb
+      .select({ email: user.email, emailVerified: user.emailVerified })
+      .from(mcpGrant)
+      .innerJoin(
+        oauthConsent,
+        and(
+          eq(oauthConsent.clientId, mcpGrant.clientId),
+          eq(oauthConsent.userId, mcpGrant.userId),
+          eq(oauthConsent.referenceId, mcpGrant.generation),
+        ),
+      )
+      .innerJoin(oauthClient, eq(oauthClient.clientId, mcpGrant.clientId))
+      .innerJoin(user, eq(user.id, mcpGrant.userId))
+
+    return rows.filter((row) => isSiteAdmin(row)).length
+  } catch (err) {
+    console.error('[AdminService] 查询 MCP 授权客户端数失败:', err)
+    return 0
+  }
+}
+
+async function resolveActiveArticles(
+  targetDb: AppDatabase,
+  articleViewerCounts: Record<string, number>,
+  managedPosts?: ManagedPost[],
+): Promise<AdminActiveArticleViewer[]> {
+  const entries = Object.entries(articleViewerCounts).filter(([, viewers]) => viewers > 0)
+  if (entries.length === 0) return []
+
+  const metaBySlug = new Map<string, { id: string; title: string }>()
+  if (managedPosts) {
+    for (const post of managedPosts) {
+      metaBySlug.set(post.slug, {
+        id: post.id,
+        title: post.published?.title || post.document.title || post.slug,
+      })
+    }
+  } else {
+    const slugs = entries.map(([slug]) => slug)
+    const rows = await targetDb
+      .select({
+        id: posts.id,
+        slug: posts.slug,
+        title: sql<string>`coalesce(json_extract(${posts.published}, '$.title'), json_extract(${posts.document}, '$.title'), '')`,
+      })
+      .from(posts)
+      .where(inArray(posts.slug, slugs))
+      .catch(() => [])
+
+    for (const row of rows) {
+      metaBySlug.set(row.slug, {
+        id: row.id,
+        title: row.title?.trim() || row.slug,
+      })
+    }
+  }
+
+  return entries
+    .map(([slug, viewers]) => {
+      const matched = metaBySlug.get(slug)
+      return {
+        slug,
+        title: matched?.title || slug,
+        postId: matched?.id ?? '',
+        viewers,
+      }
+    })
+    .sort((a, b) => b.viewers - a.viewers || a.slug.localeCompare(b.slug))
+}
+
+async function buildTelemetrySnapshot(options?: {
+  customDb?: AppDatabase
+  reqHeaders?: Headers
+  managedPosts?: ManagedPost[]
+}): Promise<AdminTelemetrySnapshot> {
+  const targetDb = options?.customDb ?? defaultDb
+  const useDefaultDb = !options?.customDb
+
+  const [dbResult, aiConfigResult, aiImageResult, presenceResult, authorizedClientsCount, visitorStats] =
+    await Promise.all([
+      checkDatabase({ customDb: targetDb }).catch(() => ({
+        status: 'error' as const,
+        operationalStatus: 'degraded' as const,
+        latencyMs: -1,
+        provider: databaseConfig.provider,
+        message: '连接失败',
+      })),
+      getAiSummaryConfig({ database: targetDb }).catch(() => null),
+      readAiImagePipeline(targetDb, useDefaultDb),
+      checkPresenceHealth().catch(() => ({
+        status: 'standby' as const,
+        label: '待机离线',
+      })),
+      countAuthorizedMcpClients(targetDb, options?.reqHeaders, useDefaultDb),
+      visitorsService.getStats().catch(() => ({
+        status: 'degraded' as const,
+        uniqueVisitorCount: null,
+        onlineVisitorCount: 0,
+        articleViewerCounts: {},
+      })),
+    ])
+
+  const processHealth = getSystemProcessHealth()
+  const emailResult = checkEmailStatus()
+  const activeArticles = await resolveActiveArticles(targetDb, visitorStats.articleViewerCounts, options?.managedPosts)
+
+  return {
+    process: {
+      nodeVersion: processHealth.nodeVersion,
+      platform: processHealth.platform,
+      arch: processHealth.arch,
+      uptimeSeconds: processHealth.uptime,
+      memory: processHealth.memory,
+    },
+    db: {
+      status: dbResult.status === 'connected' ? 'connected' : 'error',
+      latencyMs: dbResult.latencyMs,
+      provider: dbResult.provider,
+      message: dbResult.message,
+    },
+    pipelines: {
+      aiText: {
+        masterKeyConfigured: aiConfigResult?.masterKeyAvailable ?? isAiMasterKeyAvailable(),
+        status: !aiConfigResult?.hasCredential
+          ? 'no_credential'
+          : aiConfigResult.status === 'ready'
+            ? 'ready'
+            : 'needs_check',
+        modelId: aiConfigResult?.modelId || '',
+        protocol: aiConfigResult?.protocol || 'openai-completions',
+        baseUrl: aiConfigResult?.baseUrl || '',
+        checkedAt: aiConfigResult?.checkedAt ? toIsoString(aiConfigResult.checkedAt) : null,
+      },
+      aiImage: aiImageResult,
+      email: emailResult,
+      presence: presenceResult,
+      mcp: {
+        authorizedClientsCount,
+      },
+    },
+    visitors: {
+      onlineVisitorsCount: visitorStats.onlineVisitorCount,
+      uniqueVisitorsCount: visitorStats.uniqueVisitorCount,
+      activeArticles,
+    },
+    checkedAt: new Date().toISOString(),
+  }
+}
+
+/**
+ * 获取管理后台实时系统遥测快照
+ */
+export async function getAdminTelemetrySnapshot(options?: {
+  customDb?: AppDatabase
+  reqHeaders?: Headers
+}): Promise<AdminTelemetrySnapshot> {
+  return buildTelemetrySnapshot(options)
 }
 
 /**
@@ -62,7 +282,7 @@ async function fetchFriendLinksOverview(targetDb: AppDatabase): Promise<{
         .from(friendLinks)
         .where(eq(friendLinks.status, 'pending'))
         .orderBy(desc(friendLinks.createdAt))
-        .limit(5),
+        .limit(10),
     ])
 
     const totalFriends = approvedRes[0]?.val ?? 0
@@ -107,6 +327,7 @@ async function fetchCommentsOverview(
         .select({
           id: comments.id,
           targetKey: comments.targetKey,
+          parentId: comments.parentId,
           content: comments.content,
           isPinned: comments.isPinned,
           createdAt: comments.createdAt,
@@ -117,7 +338,7 @@ async function fetchCommentsOverview(
         .innerJoin(user, eq(comments.userId, user.id))
         .where(isNull(comments.deletedAt))
         .orderBy(desc(comments.createdAt))
-        .limit(5),
+        .limit(10),
     ])
 
     const totalComments = totalRes[0]?.val ?? 0
@@ -138,6 +359,7 @@ async function fetchCommentsOverview(
         contentSnippet,
         createdAt: toIsoString(row.createdAt),
         isPinned: Boolean(row.isPinned),
+        isTopLevel: row.parentId === null,
       }
     })
 
@@ -151,19 +373,19 @@ async function fetchCommentsOverview(
 /**
  * 统计全站 MDX 内容与资产
  */
-function fetchContentOverview(posts: BlogPost[]): AdminContentStats {
+function fetchContentOverview(postsList: BlogPost[]): AdminContentStats {
   const notes = getAllNotes()
-  const publishedPosts = posts.filter((p) => !p.draft).length
-  const draftPosts = posts.filter((p) => Boolean(p.draft)).length
+  const publishedPosts = postsList.filter((p) => !p.draft).length
+  const draftPosts = postsList.filter((p) => Boolean(p.draft)).length
 
   const categoryDistribution: Record<string, number> = {}
-  for (const post of posts) {
+  for (const post of postsList) {
     const category = post.category || 'other'
     categoryDistribution[category] = (categoryDistribution[category] || 0) + 1
   }
 
   return {
-    totalPosts: posts.length,
+    totalPosts: postsList.length,
     publishedPosts,
     draftPosts,
     totalNotes: notes.length,
@@ -187,52 +409,32 @@ export async function getAdminDashboardData(
     draft: !post.published,
   }))
 
-  const [dbResult, aiConfigResult, visitorStats, linksOverview, commentsOverview] = await Promise.all([
-    checkDatabase({ customDb: targetDb }).catch(() => ({
-      status: 'error' as const,
-      operationalStatus: 'degraded' as const,
-      latencyMs: -1,
-      provider: databaseConfig.provider,
-      message: '连接失败',
-    })),
-    getAiSummaryConfig({ database: targetDb }).catch(() => null),
-    visitorsService.getStats().catch(() => ({
-      status: 'degraded' as const,
-      uniqueVisitorCount: null,
-      onlineVisitorCount: 0,
-      articleViewerCounts: {},
-    })),
+  const [telemetry, linksOverview, commentsOverview] = await Promise.all([
+    buildTelemetrySnapshot({ customDb: targetDb, managedPosts }),
     fetchFriendLinksOverview(targetDb),
     fetchCommentsOverview(targetDb, allPosts),
   ])
 
-  const processHealth = getSystemProcessHealth()
   const contentStats = fetchContentOverview(allPosts)
-
-  const adminUser: AdminUserSummary = {
-    name: currentUser?.name?.trim() || '站长',
-    email: currentUser?.email?.trim() || '',
-    image: currentUser?.image || null,
-  }
+  const adminUser = toAdminUserSummary(currentUser)
 
   const system: AdminSystemStatus = {
-    nodeVersion: processHealth.nodeVersion,
-    platform: processHealth.platform,
-    uptimeSeconds: processHealth.uptime,
-    dbLatencyMs: dbResult.latencyMs,
-    dbStatus: dbResult.status === 'connected' ? 'connected' : 'error',
-    dbProvider: dbResult.provider,
+    nodeVersion: telemetry.process.nodeVersion,
+    platform: telemetry.process.platform,
+    arch: telemetry.process.arch,
+    uptimeSeconds: telemetry.process.uptimeSeconds,
+    memory: telemetry.process.memory,
+    dbLatencyMs: telemetry.db.latencyMs,
+    dbStatus: telemetry.db.status,
+    dbProvider: telemetry.db.provider,
+    dbMessage: telemetry.db.message,
   }
 
   const aiService: AdminAiServiceStatus = {
-    masterKeyConfigured: aiConfigResult?.masterKeyAvailable ?? isAiMasterKeyAvailable(),
-    status: !aiConfigResult?.hasCredential
-      ? 'no_credential'
-      : aiConfigResult.status === 'ready'
-        ? 'ready'
-        : 'needs_check',
-    modelId: aiConfigResult?.modelId || '',
-    protocol: aiConfigResult?.protocol || 'openai-completions',
+    masterKeyConfigured: telemetry.pipelines.aiText.masterKeyConfigured,
+    status: telemetry.pipelines.aiText.status,
+    modelId: telemetry.pipelines.aiText.modelId,
+    protocol: telemetry.pipelines.aiText.protocol,
   }
 
   const engagement: AdminEngagementStats = {
@@ -241,9 +443,20 @@ export async function getAdminDashboardData(
     deletedComments: commentsOverview.deletedComments,
     totalFriends: linksOverview.totalFriends,
     pendingFriendsCount: linksOverview.pendingFriendsCount,
-    onlineVisitorsCount: visitorStats.onlineVisitorCount,
-    uniqueVisitorsCount: visitorStats.uniqueVisitorCount,
+    onlineVisitorsCount: telemetry.visitors.onlineVisitorsCount,
+    uniqueVisitorsCount: telemetry.visitors.uniqueVisitorsCount,
   }
+
+  const recentPosts: AdminRecentPostItem[] = managedPosts.slice(0, 6).map((post) => ({
+    id: post.id,
+    slug: post.slug,
+    title: post.document.title || post.published?.title || post.slug,
+    category: post.document.category,
+    published: Boolean(post.published),
+    hasUnpublishedChanges: post.hasUnpublishedChanges,
+    revision: post.revision,
+    updatedAt: toIsoString(post.updatedAt),
+  }))
 
   return {
     adminUser,
@@ -253,5 +466,92 @@ export async function getAdminDashboardData(
     aiService,
     pendingFriendLinks: linksOverview.pendingFriendLinks,
     recentComments: commentsOverview.recentComments,
+    telemetry,
+    recentPosts,
+  }
+}
+
+/**
+ * 获取管理后台外壳所需的轻量导航徽标、健康状态与命令面板索引
+ */
+export async function getAdminShellData(
+  currentUser?: { name?: string | null; email?: string | null; image?: string | null },
+  reqHeaders?: Headers,
+): Promise<AdminShellData> {
+  const [pendingRes, postRows, mcpClientsCount, dbResult, visitorStats, aiConfigResult] = await Promise.all([
+    defaultDb
+      .select({ val: count() })
+      .from(friendLinks)
+      .where(eq(friendLinks.status, 'pending'))
+      .catch(() => [{ val: 0 }]),
+    defaultDb
+      .select({
+        id: posts.id,
+        slug: posts.slug,
+        title: sql<string>`coalesce(json_extract(${posts.document}, '$.title'), '')`,
+        published: sql<boolean>`${posts.published} is not null`.mapWith(Boolean),
+        hasUnpublishedChanges: sql<boolean>`case
+          when ${posts.published} is null then 1
+          when ${posts.document} is ${posts.published} then 0
+          else json_remove(${posts.document}, '$.series') is not json_remove(${posts.published}, '$.series')
+        end`.mapWith(Boolean),
+      })
+      .from(posts)
+      .orderBy(desc(posts.updatedAt), desc(posts.id))
+      .catch(() => []),
+    countAuthorizedMcpClients(defaultDb, reqHeaders, true),
+    checkDatabase({ customDb: defaultDb }).catch(() => ({
+      status: 'error' as const,
+      operationalStatus: 'degraded' as const,
+      latencyMs: -1,
+      provider: databaseConfig.provider,
+      message: '连接失败',
+    })),
+    visitorsService.getStats().catch(() => ({
+      status: 'degraded' as const,
+      uniqueVisitorCount: null,
+      onlineVisitorCount: 0,
+      articleViewerCounts: {},
+    })),
+    getAiSummaryConfig({ database: defaultDb }).catch(() => null),
+  ])
+
+  const pendingFriendsCount = Number(pendingRes[0]?.val ?? 0)
+  const totalPostsCount = postRows.length
+  const draftPostsCount = postRows.filter((post) => !post.published).length
+  const unpublishedChangesCount = postRows.filter((post) => post.published && post.hasUnpublishedChanges).length
+
+  let overall: 'ok' | 'warn' | 'error' = 'ok'
+  if (dbResult.status !== 'connected') {
+    overall = 'error'
+  } else if (
+    visitorStats.status === 'degraded' ||
+    dbResult.latencyMs >= 500 ||
+    !aiConfigResult?.hasCredential ||
+    aiConfigResult.status !== 'ready'
+  ) {
+    overall = 'warn'
+  }
+
+  return {
+    adminUser: toAdminUserSummary(currentUser),
+    badges: {
+      pendingFriendsCount,
+      draftPostsCount,
+      unpublishedChangesCount,
+      totalPostsCount,
+      mcpClientsCount,
+    },
+    initialHealth: {
+      overall,
+      dbLatencyMs: dbResult.latencyMs,
+      onlineVisitorsCount: visitorStats.onlineVisitorCount,
+    },
+    commandPosts: postRows.map((post) => ({
+      id: post.id,
+      slug: post.slug,
+      title: post.title?.trim() || post.slug,
+      published: post.published,
+    })),
   }
 }

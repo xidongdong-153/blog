@@ -1,4 +1,5 @@
 import { Hono } from 'hono'
+import { adminRoute } from './modules/admin/admin.route'
 import { agentsRoute } from './modules/ai/agents/agents.route'
 import { assetsRoute, publicAiAssetsRoute } from './modules/ai/assets/assets.route'
 import { imagesRoute } from './modules/ai/images/images.route'
@@ -18,6 +19,7 @@ export function createApp() {
     .basePath('/api')
     .route('/system', systemRoute)
     .route('/admin/posts', postsRoute)
+    .route('/admin', adminRoute)
     .route('/presence', presenceRoute)
     .route('/links', linksRoute)
     .route('/mcp', mcpRoute)

@@ -3,18 +3,17 @@
 import type { DraftImages } from './ai-image-tool-message'
 import type { AiAgentMessage, AiToolDto } from '@/lib/ai-agent'
 import type { GeneratedPostDraft } from '@/lib/post-draft'
-import * as Form from '@radix-ui/react-form'
-import { Badge, Box, Flex, Heading, Text } from '@radix-ui/themes'
 import { ArrowRight, Check, ChevronDown, FileText, Sparkles, Wrench } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { BLOG_CATEGORY_LABELS, calculateReadingTime } from '@/lib/blog-meta'
 import { generatedPostDraftSchema } from '@/lib/post-draft'
 import { Button } from '../ui/button'
+import { AdminCallout } from '../ui/callout'
 import { Collapsible, CollapsibleContent, CollapsibleTrigger } from '../ui/collapsible'
-import { Input } from '../ui/input'
 import { ShinyText } from '../ui/shiny-text'
 import { StarBorder } from '../ui/star-border'
+import { StatusPill } from '../ui/status-pill'
 import { getAiChatError } from './ai-chat-errors'
 
 export interface DraftSaveState {
@@ -70,6 +69,7 @@ export function AiToolMessage({
             ? '准备参数'
             : '生成中'
           : '已中断'
+  const statusTone = failed || invalidOutput ? 'error' : succeeded ? 'ok' : active ? 'primary' : 'muted'
   const input = part.input
     ? 'overview' in part.input
       ? part.input.overview
@@ -79,98 +79,74 @@ export function AiToolMessage({
     : ''
 
   return (
-    <Flex direction="column" gap="3" className="min-w-0">
+    <div className="flex min-w-0 flex-col gap-3">
       {/* 工具执行过程 */}
       <StarBorder active={isRunning} contentClassName="p-3 sm:p-3.5">
         <Collapsible defaultOpen={toolId === 'article-summary' || failed || invalidOutput}>
           <CollapsibleTrigger asChild>
             <Button
               variant="ghost"
-              className="group h-auto min-h-9 w-full justify-between gap-3 whitespace-normal px-1 py-1 text-left hover:bg-transparent"
+              className="group h-auto min-h-9 w-full justify-between gap-3 px-1 py-1 text-left whitespace-normal hover:bg-transparent"
             >
-              <Flex align="center" gap="2" wrap="wrap" className="min-w-0">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
                 <Wrench aria-hidden="true" className="size-4 shrink-0 text-primary" />
-                <Text weight="medium" size="2">
-                  {toolName}
-                </Text>
-                <Badge color={failed || invalidOutput ? 'red' : succeeded ? 'jade' : active ? 'jade' : 'gray'}>
+                <span className="text-sm font-medium text-foreground">{toolName}</span>
+                <StatusPill tone={statusTone} dot>
                   {status}
-                </Badge>
+                </StatusPill>
                 {isRunning && (
                   <ShinyText className="text-xs">
                     {part.state === 'input-streaming' ? '正在整理输入内容…' : `正在生成${toolName}…`}
                   </ShinyText>
                 )}
-              </Flex>
-              <Flex align="center" gap="1" className="shrink-0 text-muted-foreground">
-                <Text size="1" color="gray">
-                  详情
-                </Text>
+              </div>
+              <div className="flex shrink-0 items-center gap-1 text-xs text-muted-foreground">
+                <span>详情</span>
                 <ChevronDown
                   aria-hidden="true"
                   className="size-4 transition-transform duration-(--ui-duration) group-data-[state=open]:rotate-180"
                 />
-              </Flex>
+              </div>
             </Button>
           </CollapsibleTrigger>
           <CollapsibleContent>
-            <Flex direction="column" gap="3" pt="3" className="mt-2 border-t border-border/60">
-              <Box className="min-w-0 rounded-md border border-border/70 bg-muted/35 p-3">
-                <Flex align="center" justify="between" gap="2" mb="1">
-                  <Text size="1" weight="medium" color="gray">
-                    输入内容
-                  </Text>
+            <div className="mt-2 flex flex-col gap-3 border-t border-hair pt-3">
+              <div className="min-w-0 rounded-md border border-hair bg-muted/35 p-3">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">输入内容</span>
                   {input && (
-                    <Text size="1" color="gray" className="font-mono tabular-nums">
-                      {input.length} 字
-                    </Text>
+                    <span className="font-mono text-xs text-muted-foreground tabular-nums">{input.length} 字</span>
                   )}
-                </Flex>
-                <Text
-                  as="p"
-                  size="2"
-                  className="max-h-52 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
-                >
+                </div>
+                <p className="max-h-52 overflow-y-auto text-sm leading-relaxed break-words whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">
                   {input || (isRunning ? <ShinyText>正在接收输入…</ShinyText> : '无输入内容')}
-                </Text>
-              </Box>
-              <Box className="min-w-0 rounded-md border border-border/70 bg-muted/35 p-3">
-                <Flex align="center" justify="between" gap="2" mb="1">
-                  <Text size="1" weight="medium" color="gray">
-                    输出结果
-                  </Text>
+                </p>
+              </div>
+              <div className="min-w-0 rounded-md border border-hair bg-muted/35 p-3">
+                <div className="mb-1 flex items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-muted-foreground">输出结果</span>
                   {draft && (
-                    <Text size="1" color="gray" className="font-mono tabular-nums">
+                    <span className="font-mono text-xs text-muted-foreground tabular-nums">
                       {calculateReadingTime(draft.content)}
-                    </Text>
+                    </span>
                   )}
-                </Flex>
+                </div>
                 {draft ? (
-                  <Text
-                    as="p"
-                    size="2"
-                    className="max-h-80 overflow-y-auto font-mono text-xs leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
-                  >
+                  <p className="max-h-80 overflow-y-auto font-mono text-xs leading-relaxed break-words whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">
                     {draft.content}
-                  </Text>
+                  </p>
                 ) : summary ? (
-                  <Flex direction="column" gap="2">
-                    <Flex align="center" gap="1" className="text-muted-foreground">
+                  <div className="flex flex-col gap-2">
+                    <div className="flex items-center gap-1 text-xs text-muted-foreground">
                       <Sparkles aria-hidden="true" className="size-3.5" />
-                      <Text size="1" color="gray">
-                        {summarySaved ? '已保存公开摘要' : '导读摘要'}
-                      </Text>
-                    </Flex>
-                    <Text
-                      as="p"
-                      size="2"
-                      className="leading-relaxed whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
-                    >
+                      <span>{summarySaved ? '已保存公开摘要' : '导读摘要'}</span>
+                    </div>
+                    <p className="text-sm leading-relaxed break-words whitespace-pre-wrap [overflow-wrap:anywhere] text-foreground">
                       {summary}
-                    </Text>
-                  </Flex>
+                    </p>
+                  </div>
                 ) : (
-                  <Text size="2" color={failed || invalidOutput ? 'red' : 'gray'}>
+                  <p className={failed || invalidOutput ? 'text-sm text-destructive' : 'text-sm text-muted-foreground'}>
                     {part.state === 'output-error' ? (
                       getAiChatError(part.errorText).message
                     ) : invalidOutput ? (
@@ -182,47 +158,47 @@ export function AiToolMessage({
                     ) : (
                       <ShinyText>等待结果…</ShinyText>
                     )}
-                  </Text>
+                  </p>
                 )}
-              </Box>
-            </Flex>
+              </div>
+            </div>
           </CollapsibleContent>
         </Collapsible>
       </StarBorder>
 
       {/* 初稿产物卡片 */}
       {draft && (
-        <Box className="rounded-xl border border-hair bg-background p-4 sm:p-5">
-          <Flex direction="column" gap="3" className="min-w-0">
-            <Flex align="center" justify="between" gap="2" wrap="wrap">
-              <Flex align="center" gap="2" wrap="wrap" className="min-w-0">
-                <Badge color="gray">{BLOG_CATEGORY_LABELS[draft.category]}</Badge>
+        <div className="rounded-xl border border-hair bg-card p-4 sm:p-5">
+          <div className="flex min-w-0 flex-col gap-3">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex min-w-0 flex-wrap items-center gap-2">
+                <StatusPill tone="muted">{BLOG_CATEGORY_LABELS[draft.category]}</StatusPill>
                 {draft.tags.slice(0, 4).map((tag) => (
-                  <Text key={tag} size="1" color="gray" className="break-all">
+                  <span key={tag} className="text-xs break-all text-muted-foreground">
                     #{tag}
-                  </Text>
+                  </span>
                 ))}
-              </Flex>
-              <Text size="1" color="gray" className="font-mono tabular-nums">
+              </div>
+              <span className="font-mono text-xs text-muted-foreground tabular-nums">
                 {calculateReadingTime(draft.content)}
-              </Text>
-            </Flex>
+              </span>
+            </div>
 
-            <Flex align="start" gap="3" className="min-w-0">
+            <div className="flex min-w-0 items-start gap-3">
               <FileText aria-hidden="true" className="mt-1 size-4 shrink-0 text-primary" />
-              <Flex direction="column" gap="1" className="min-w-0 flex-1">
-                <Heading as="h3" size="4" className="font-serif break-words [overflow-wrap:anywhere]">
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <h3 className="text-base font-semibold tracking-tight break-words [overflow-wrap:anywhere] text-foreground">
                   {draft.title}
-                </Heading>
-                <Text as="p" size="2" color="gray" className="leading-relaxed break-words [overflow-wrap:anywhere]">
+                </h3>
+                <p className="text-sm leading-relaxed break-words [overflow-wrap:anywhere] text-muted-foreground">
                   {draft.description}
-                </Text>
-              </Flex>
-            </Flex>
+                </p>
+              </div>
+            </div>
 
             {images?.cover && (
               <figure className="grid gap-1.5">
-                <div className="relative aspect-video overflow-hidden rounded-md bg-muted/40">
+                <div className="relative aspect-video overflow-hidden rounded-md border border-hair bg-muted/40">
                   <Image
                     src={images.cover.previewUrl}
                     alt={images.cover.alt}
@@ -239,9 +215,9 @@ export function AiToolMessage({
                 正文末尾将插入 {images?.illustrations.length} 张图片，保存后可在编辑器调整位置。
               </p>
             )}
-            <Box className="border-t border-border/60 pt-3">
+            <div className="border-t border-hair pt-3">
               {saveState?.status === 'saved' && saveState.postId ? (
-                <Button asChild variant="outline" className="self-start">
+                <Button asChild variant="outline" size="sm" className="self-start">
                   <Link href={`/admin/posts/${saveState.postId}/edit`}>
                     <Check aria-hidden="true" />
                     继续编辑草稿
@@ -249,72 +225,65 @@ export function AiToolMessage({
                   </Link>
                 </Button>
               ) : (
-                <Form.Root
+                <form
                   onSubmit={(event) => {
                     event.preventDefault()
                     onSave(draft, saveState?.slug ?? draft.slug)
                   }}
                 >
-                  <Form.Field name="slug">
-                    <Flex direction="column" gap="2">
-                      <Form.Label htmlFor={`draft-slug-${part.toolCallId}`} className="text-xs font-medium">
-                        文章地址
-                      </Form.Label>
-                      <Flex gap="2" wrap="wrap" align="center">
-                        <Flex align="center" className="min-w-0 flex-1 rounded-md border border-hair bg-background">
-                          <Text
-                            size="2"
-                            color="gray"
-                            className="shrink-0 border-r border-border bg-muted/50 px-2.5 py-2 font-mono text-xs select-none"
-                          >
-                            /blog/
-                          </Text>
-                          <Form.Control asChild>
-                            <Input
-                              id={`draft-slug-${part.toolCallId}`}
-                              value={saveState?.slug ?? draft.slug}
-                              required
-                              maxLength={128}
-                              pattern="[a-z0-9]+(-[a-z0-9]+)*"
-                              aria-describedby={`draft-slug-hint-${part.toolCallId}`}
-                              disabled={saveState?.status === 'saving' || saveState?.status === 'unknown'}
-                              onChange={(event) => onSlugChange(event.target.value)}
-                              className="min-w-0 flex-1 border-0 bg-transparent font-mono focus-visible:ring-0"
-                            />
-                          </Form.Control>
-                        </Flex>
-                        <Button
-                          type="submit"
-                          pending={saveState?.status === 'saving'}
+                  <div className="flex flex-col gap-2">
+                    <label htmlFor={`draft-slug-${part.toolCallId}`} className="text-xs font-medium text-foreground">
+                      文章地址
+                    </label>
+                    <div className="flex flex-wrap items-center gap-2">
+                      <div className="flex h-10 min-w-0 flex-1 items-center overflow-hidden rounded-md border border-hair bg-muted/45 transition-colors focus-within:border-primary focus-within:bg-card/90 focus-within:ring-2 focus-within:ring-primary/20">
+                        <span className="flex h-full shrink-0 items-center border-r border-hair bg-muted/60 px-2.5 font-mono text-xs text-muted-foreground select-none">
+                          /blog/
+                        </span>
+                        <input
+                          id={`draft-slug-${part.toolCallId}`}
+                          value={saveState?.slug ?? draft.slug}
+                          required
+                          maxLength={128}
+                          pattern="[a-z0-9]+(-[a-z0-9]+)*"
+                          aria-describedby={`draft-slug-hint-${part.toolCallId}`}
                           disabled={saveState?.status === 'saving' || saveState?.status === 'unknown'}
-                        >
-                          保存为草稿并编辑
-                          <ArrowRight aria-hidden="true" />
-                        </Button>
-                      </Flex>
-                      <Text size="1" color="gray" id={`draft-slug-hint-${part.toolCallId}`}>
-                        仅支持小写字母、数字和连字符；保存为草稿后不会自动公开发布。
-                      </Text>
-                    </Flex>
-                  </Form.Field>
-                </Form.Root>
+                          onChange={(event) => onSlugChange(event.target.value)}
+                          className="h-full min-w-0 flex-1 bg-transparent px-3 font-mono text-xs text-foreground outline-none placeholder:text-muted-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                        />
+                      </div>
+                      <Button
+                        type="submit"
+                        size="sm"
+                        pending={saveState?.status === 'saving'}
+                        disabled={saveState?.status === 'saving' || saveState?.status === 'unknown'}
+                      >
+                        保存为草稿并编辑
+                        <ArrowRight aria-hidden="true" />
+                      </Button>
+                    </div>
+                    <p id={`draft-slug-hint-${part.toolCallId}`} className="text-xs text-muted-foreground">
+                      仅支持小写字母、数字和连字符；保存为草稿后不会自动公开发布。
+                    </p>
+                  </div>
+                </form>
               )}
               {saveState?.error && (
-                <Text as="p" size="2" color="red" role="alert" className="mt-2">
+                <AdminCallout tone="error" className="mt-3">
                   {saveState.error}
-                </Text>
+                </AdminCallout>
               )}
               {saveState?.status === 'unknown' && (
-                <Button asChild variant="outline" className="mt-2 self-start">
+                <Button asChild variant="outline" size="sm" className="mt-2 self-start">
                   <Link href="/admin/posts" target="_blank" rel="noopener noreferrer">
                     前往文章列表核对
                   </Link>
                 </Button>
               )}
-            </Box>
-          </Flex>
-        </Box>
+            </div>
+          </div>
+        </div>
       )}
-    </Flex>
+    </div>
   )
 }
