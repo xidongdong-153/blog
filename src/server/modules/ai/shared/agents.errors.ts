@@ -1,4 +1,4 @@
-import { classifyAiError } from '@/server/modules/ai/text-model/text-model.service'
+import { classifyAiError } from '@/server/infra/ai/summary-model'
 
 export class AiAgentServiceError extends Error {
   constructor(

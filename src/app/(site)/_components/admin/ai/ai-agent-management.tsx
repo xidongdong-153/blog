@@ -3,6 +3,7 @@
 import type { Dispatch, SetStateAction } from 'react'
 import type { AgentModelProblem, AiAgentDraft, AiAgentFieldErrors } from './ai-agent-config-panel'
 import type { ArticleToolDto, SiteAiAgentDto, SiteAiAgentInput } from '@/lib/ai-article-agent'
+import type { AiMcpConnectionDto, AiSkillDto } from '@/lib/ai-capabilities'
 import type { AiImageConfigDto } from '@/lib/ai-images'
 import type { AiTextModelDto } from '@/server/modules/ai/text-model/summary-config.types'
 import { Copy, Ellipsis, Play, Plus, RotateCcw, Trash2 } from 'lucide-react'
@@ -37,6 +38,9 @@ const EMPTY_DRAFT: AiAgentDraft = {
   temperature: '',
   systemPrompt: '',
   toolIds: [],
+  webSearchEnabled: false,
+  mcpConnectionIds: [],
+  skillIds: [],
 }
 
 interface AiAgentManagementProps {
@@ -47,6 +51,9 @@ interface AiAgentManagementProps {
   tools: ArticleToolDto[]
   models: AiTextModelDto[]
   imageConfig: AiImageConfigDto | null
+  mcpConnections: AiMcpConnectionDto[]
+  skills: AiSkillDto[]
+  webSearchAvailable: boolean
   masterKeyAvailable: boolean
   defaultSystemPrompt: string
   running: boolean
@@ -55,6 +62,7 @@ interface AiAgentManagementProps {
   onAgentsChange: Dispatch<SetStateAction<SiteAiAgentDto[]>>
   onTryAgent: (agent: SiteAiAgentDto, trigger?: HTMLElement) => void
   onOpenModel: (id?: string) => void
+  onOpenCapabilities: () => void
 }
 
 type AgentEdit =
@@ -79,7 +87,14 @@ function toDraft(agent: SiteAiAgentDto): AiAgentDraft {
     temperature: agent.temperature === null ? '' : String(agent.temperature),
     systemPrompt: agent.systemPrompt,
     toolIds: agent.toolIds,
+    webSearchEnabled: agent.webSearchEnabled,
+    mcpConnectionIds: agent.mcpConnectionIds,
+    skillIds: agent.skillIds,
   }
+}
+
+function selectionsDiffer(draft: string[], baseline: string[]): boolean {
+  return draft.length !== baseline.length || draft.some((id) => !baseline.includes(id))
 }
 
 function differs(draft: AiAgentDraft, baseline: AiAgentDraft): boolean {
@@ -89,8 +104,10 @@ function differs(draft: AiAgentDraft, baseline: AiAgentDraft): boolean {
     draft.modelConfigId !== baseline.modelConfigId ||
     draft.temperature !== baseline.temperature ||
     draft.systemPrompt !== baseline.systemPrompt ||
-    draft.toolIds.length !== baseline.toolIds.length ||
-    draft.toolIds.some((toolId) => !baseline.toolIds.includes(toolId))
+    draft.webSearchEnabled !== baseline.webSearchEnabled ||
+    selectionsDiffer(draft.toolIds, baseline.toolIds) ||
+    selectionsDiffer(draft.mcpConnectionIds, baseline.mcpConnectionIds) ||
+    selectionsDiffer(draft.skillIds, baseline.skillIds)
   )
 }
 
@@ -146,7 +163,7 @@ function confirmationFor(action: AgentAction, name: string, dirty: boolean) {
     case 'reset':
       return {
         title: '恢复默认配置？',
-        description: `将恢复「${name}」的默认说明、模型绑定、温度、提示词和工具开关。${dirty ? '未保存的更改也会丢失。' : ''}`,
+        description: `将恢复「${name}」的默认说明、模型绑定、温度、提示词和工具与技能授权。${dirty ? '未保存的更改也会丢失。' : ''}`,
         label: '恢复默认配置',
       }
     case 'delete':
@@ -170,6 +187,9 @@ export function AiAgentManagement({
   tools,
   models,
   imageConfig,
+  mcpConnections,
+  skills,
+  webSearchAvailable,
   masterKeyAvailable,
   defaultSystemPrompt,
   running,
@@ -178,6 +198,7 @@ export function AiAgentManagement({
   onAgentsChange,
   onTryAgent,
   onOpenModel,
+  onOpenCapabilities,
 }: AiAgentManagementProps) {
   const [edit, setEdit] = useState<AgentEdit | null>(null)
   const [operation, setOperation] = useState<AgentOperation | null>(null)
@@ -596,8 +617,13 @@ export function AiAgentManagement({
               defaultSystemPrompt={defaultSystemPrompt}
               modelProblem={modelProblem}
               imageReady={imageReady}
+              mcpConnections={mcpConnections}
+              skills={skills}
+              webSearchAvailable={webSearchAvailable}
+              masterKeyAvailable={masterKeyAvailable}
               onDraftChange={changeDraft}
               onOpenModel={onOpenModel}
+              onOpenCapabilities={onOpenCapabilities}
               onSubmit={() => save()}
             />
           </section>

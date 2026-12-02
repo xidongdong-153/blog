@@ -1,4 +1,3 @@
-import type { AiQuickTaskId } from './ai-conversation'
 import type { DraftImagePlacement, DraftImages } from './ai-image-tool-message'
 import type { DraftSaveState } from './ai-tool-message'
 import type { ArticleAgentMessage, SiteAiAgentDto } from '@/lib/ai-article-agent'
@@ -18,12 +17,15 @@ import { createEmptyPost, postInputSchema } from '@/lib/posts'
 import { postRequest } from '../posts/post-api'
 import { fetchAiChat } from './ai-chat-errors'
 
-const taskInstructions: Record<AiQuickTaskId, string> = {
+const taskInstructions = {
   'post-list': '请按以下条件查找或列出文章：\n\n',
   'generate-image': '请使用 generate-image 工具，按以下要求生成图片：\n\n',
   'post-draft': '请调用文章初稿 Tool，根据以下概述生成文章初稿：\n\n',
   'article-summary': '请调用文章摘要 Tool，按以下要求为指定文章或正文生成摘要：\n\n',
+  'web-search': '请联网搜索接下来的问题，并给出可核对的来源。\n\n',
 }
+
+export type AiQuickTaskId = keyof typeof taskInstructions
 
 interface SubmittedInput {
   text: string
@@ -46,10 +48,12 @@ export function isReadyTextModel(model: AiTextModelDto | null | undefined) {
 export function useAiSession({
   agents,
   models,
+  webSearchAvailable,
   onOpenDraft,
 }: {
   agents: SiteAiAgentDto[]
   models: AiTextModelDto[]
+  webSearchAvailable: boolean
   onOpenDraft: (postId: string, draftKey: string) => void
 }) {
   const [agentId, setAgentId] = useState(
@@ -77,9 +81,15 @@ export function useAiSession({
   const lastAgentRevision = useRef(agent?.revision)
   const lastModelId = useRef(model?.id)
   const modelReady = Boolean(agent) && isReadyTextModel(model)
-  const task = selectedTask && agent?.toolIds.includes(selectedTask) ? selectedTask : null
+  const task = selectedTask && hasQuickTask(selectedTask) ? selectedTask : null
   const prefix = task ? taskInstructions[task] : ''
   const inputLimit = MAX_AI_MESSAGE_LENGTH - prefix.length
+
+  function hasQuickTask(task: AiQuickTaskId) {
+    return task === 'web-search'
+      ? webSearchAvailable && Boolean(agent?.webSearchEnabled)
+      : Boolean(agent?.toolIds.includes(task))
+  }
 
   const transport = useMemo(
     () =>
@@ -184,7 +194,7 @@ export function useAiSession({
   function restoreLastInput() {
     if (!lastInput || input.trim()) return
     setInput(lastInput.text)
-    setSelectedTask(lastInput.task && agent?.toolIds.includes(lastInput.task) ? lastInput.task : null)
+    setSelectedTask(lastInput.task && hasQuickTask(lastInput.task) ? lastInput.task : null)
     chat.clearError()
     setNotice('')
   }

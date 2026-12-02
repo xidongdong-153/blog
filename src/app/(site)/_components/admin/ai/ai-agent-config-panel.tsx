@@ -1,4 +1,5 @@
 import type { ArticleToolDto, SiteAiAgentFields } from '@/lib/ai-article-agent'
+import type { AiMcpConnectionDto, AiSkillDto } from '@/lib/ai-capabilities'
 import type { AiTextModelDto } from '@/server/modules/ai/text-model/summary-config.types'
 import { ChevronDown, RotateCcw } from 'lucide-react'
 import {
@@ -18,6 +19,7 @@ import { Input } from '../ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { Switch } from '../ui/switch'
 import { Textarea } from '../ui/textarea'
+import { AiAgentCapabilities } from './ai-agent-capabilities'
 
 const FOLLOW_DEFAULT = 'follow-default'
 
@@ -43,8 +45,13 @@ export function AiAgentConfigPanel({
   defaultSystemPrompt,
   modelProblem,
   imageReady,
+  mcpConnections,
+  skills,
+  webSearchAvailable,
+  masterKeyAvailable,
   onDraftChange,
   onOpenModel,
+  onOpenCapabilities,
   onSubmit,
 }: {
   draft: AiAgentDraft
@@ -58,8 +65,13 @@ export function AiAgentConfigPanel({
   defaultSystemPrompt: string
   modelProblem?: AgentModelProblem
   imageReady: boolean
+  mcpConnections: AiMcpConnectionDto[]
+  skills: AiSkillDto[]
+  webSearchAvailable: boolean
+  masterKeyAvailable: boolean
   onDraftChange: (patch: Partial<AiAgentDraft>) => void
   onOpenModel: (id?: string) => void
+  onOpenCapabilities: () => void
   onSubmit: () => void
 }) {
   const selectedModelMissing = draft.modelConfigId !== null && !models.some((model) => model.id === draft.modelConfigId)
@@ -372,6 +384,17 @@ export function AiAgentConfigPanel({
             </CollapsibleContent>
           </Collapsible>
         </section>
+        <AiAgentCapabilities
+          draft={draft}
+          fieldErrors={fieldErrors}
+          mcpConnections={mcpConnections}
+          skills={skills}
+          webSearchAvailable={webSearchAvailable}
+          masterKeyAvailable={masterKeyAvailable}
+          pending={pending}
+          onDraftChange={onDraftChange}
+          onOpenCapabilities={onOpenCapabilities}
+        />
       </fieldset>
     </form>
   )

@@ -1,5 +1,6 @@
 import type { UIDataTypes, UIMessage, UITools } from 'ai'
 import { z } from 'zod/v3'
+import { MAX_AI_MCP_CONNECTIONS_PER_AGENT, MAX_AI_SKILLS_PER_AGENT } from './ai-capabilities'
 
 export const MAX_AI_REQUEST_BYTES = 512 * 1024
 export const MAX_AI_MESSAGES = 40
@@ -15,6 +16,13 @@ export const MAX_AI_AGENT_TEMPERATURE = 1
 
 export const aiAgentConfigIdSchema = z.string().trim().min(1).max(128)
 export const aiAgentRevisionSchema = z.object({ revision: z.number().int().nonnegative() }).strict()
+
+function capabilityIds(limit: number) {
+  return z
+    .array(aiAgentConfigIdSchema)
+    .max(limit)
+    .refine((ids) => new Set(ids).size === ids.length, '配置不能重复')
+}
 
 export function createAiAgentFieldsSchema<ToolId extends string>(toolIds: readonly ToolId[]) {
   const knownToolIds = new Set<string>(toolIds)
@@ -39,6 +47,9 @@ export function createAiAgentFieldsSchema<ToolId extends string>(toolIds: readon
         .array(toolId)
         .max(toolIds.length)
         .refine((ids) => new Set(ids).size === ids.length, '工具不能重复'),
+      webSearchEnabled: z.boolean(),
+      mcpConnectionIds: capabilityIds(MAX_AI_MCP_CONNECTIONS_PER_AGENT),
+      skillIds: capabilityIds(MAX_AI_SKILLS_PER_AGENT),
     })
     .strict()
 }
@@ -50,6 +61,9 @@ export interface AiAgentFields<ToolId extends string = string> {
   temperature: number | null
   systemPrompt: string
   toolIds: ToolId[]
+  webSearchEnabled: boolean
+  mcpConnectionIds: string[]
+  skillIds: string[]
 }
 
 export interface AiAgentConfigInput<ToolId extends string = string> extends AiAgentFields<ToolId> {
@@ -81,6 +95,7 @@ export interface AiRunMetadata {
   modelId: string
   modelRevision: number
   agentRevision: number
+  capabilityWarnings?: string[]
 }
 
 export type AiAgentMessage<Tools extends UITools = UITools> = UIMessage<AiRunMetadata, UIDataTypes, Tools>

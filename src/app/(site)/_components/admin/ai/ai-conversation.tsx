@@ -1,17 +1,19 @@
 'use client'
 
-import type { useAiSession } from './use-ai-session'
+import type { AiQuickTaskId, useAiSession } from './use-ai-session'
 import type { AiToolId, ArticleToolDto, SiteAiAgentDto } from '@/lib/ai-article-agent'
 import type { AiTextModelDto } from '@/server/modules/ai/text-model/summary-config.types'
 import { ArrowRight } from 'lucide-react'
 import { useRef } from 'react'
 import { isAiModelError, MAX_AI_MESSAGES } from '@/lib/ai-agent'
+import { WEB_SEARCH_TOOL_NAME } from '@/lib/ai-capability-tools'
 import { AgentComposer } from '../../ai/agent-composer'
 import { AgentConversation } from '../../ai/agent-conversation'
 import { AiAvatar } from '../../ai/ai-avatar'
 import { Button } from '../ui/button'
 import { AdminCallout } from '../ui/callout'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
+import { AiCapabilityToolMessage, isCapabilityToolPart } from './ai-capability-tool-message'
 import { getAiChatError } from './ai-chat-errors'
 import { AiImageToolMessage } from './ai-image-tool-message'
 import { AiPostToolMessage, isPostToolPart } from './ai-post-tool-message'
@@ -23,11 +25,10 @@ const quickTaskCopy = {
   'generate-image': { label: '生成图片', placeholder: '描述画面、风格或要配图的段落…' },
   'post-draft': { label: '生成文章初稿', placeholder: '描述文章选题、核心观点或大纲要点…' },
   'article-summary': { label: '生成文章摘要', placeholder: '指定文章，或粘贴需要提炼摘要的正文…' },
-} satisfies Partial<Record<AiToolId, { label: string; placeholder: string }>>
+  [WEB_SEARCH_TOOL_NAME]: { label: '联网搜索', placeholder: '输入要搜索的问题…' },
+} satisfies Record<AiQuickTaskId, { label: string; placeholder: string }>
 
-export type AiQuickTaskId = keyof typeof quickTaskCopy
-
-function isQuickTask(id: AiToolId): id is AiQuickTaskId {
+function isQuickTask(id: AiToolId): id is AiQuickTaskId & AiToolId {
   return Object.hasOwn(quickTaskCopy, id)
 }
 
@@ -42,9 +43,11 @@ export function AiConversation({
   models,
   tools,
   imageReady,
+  webSearchAvailable,
   onSelectAgent,
   onOpenAgent,
   onOpenModel,
+  onOpenCapabilities,
   onClear,
 }: {
   active: boolean
@@ -53,9 +56,11 @@ export function AiConversation({
   models: AiTextModelDto[]
   tools: ArticleToolDto[]
   imageReady: boolean
+  webSearchAvailable: boolean
   onSelectAgent: (agent: SiteAiAgentDto, trigger?: HTMLElement | null) => void
   onOpenAgent: (id?: string) => void
   onOpenModel: (id?: string) => void
+  onOpenCapabilities: () => void
   onClear: (trigger: HTMLElement) => void
 }) {
   const { agent, agentId, agentModel, model, modelReady, modelOverride, running, chat, input } = session
@@ -64,7 +69,8 @@ export function AiConversation({
   const messageInput = useRef<HTMLTextAreaElement>(null)
   const error = chat.error ? getAiChatError(chat.error) : null
   const limitReached = messages.length >= MAX_AI_MESSAGES - 1
-  const quickTasks = agent?.toolIds.filter(isQuickTask) ?? []
+  const quickTasks: AiQuickTaskId[] = agent?.toolIds.filter(isQuickTask) ?? []
+  if (agent?.webSearchEnabled) quickTasks.push(WEB_SEARCH_TOOL_NAME)
   const selectedTask = session.task ? quickTaskCopy[session.task] : null
   const agentName = agent?.name ?? (agentId ? 'Agent 已删除' : '选择 Agent')
   const modelName =
@@ -249,32 +255,44 @@ export function AiConversation({
             </div>
           )
         }
-        renderAfterMessage={(message) =>
-          session.markers
-            .filter((marker) => marker.afterMessageId === message.id)
-            .map((marker) => (
-              <div
-                key={marker.id}
-                className="flex min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 border-t border-hair pt-2 text-xs text-muted-foreground [overflow-wrap:anywhere]"
-              >
-                <span>{marker.label}</span>
-                {marker.canReset && (
-                  <Button
-                    variant="link"
-                    size="sm"
-                    disabled={session.cannotReset}
-                    onClick={(event) => onClear(event.currentTarget)}
-                    className="min-h-11 px-1"
-                  >
-                    清空重测
-                  </Button>
-                )}
-              </div>
-            ))
-        }
+        renderAfterMessage={(message) => (
+          <>
+            {message.role === 'assistant' && Boolean(message.metadata?.capabilityWarnings?.length) ? (
+              <AdminCallout tone="warn">
+                <ul className="min-w-0 space-y-1 wrap-anywhere">
+                  {[...new Set(message.metadata?.capabilityWarnings)].map((warning) => (
+                    <li key={warning}>{warning}</li>
+                  ))}
+                </ul>
+              </AdminCallout>
+            ) : null}
+            {session.markers
+              .filter((marker) => marker.afterMessageId === message.id)
+              .map((marker) => (
+                <div
+                  key={marker.id}
+                  className="flex min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 border-t border-hair pt-2 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+                >
+                  <span>{marker.label}</span>
+                  {marker.canReset && (
+                    <Button
+                      variant="link"
+                      size="sm"
+                      disabled={session.cannotReset}
+                      onClick={(event) => onClear(event.currentTarget)}
+                      className="min-h-11 px-1"
+                    >
+                      清空重测
+                    </Button>
+                  )}
+                </div>
+              ))}
+          </>
+        )}
         renderPart={(part, { message, isLast }) => {
           if (message.role !== 'assistant') return null
           const runningPart = status === 'streaming' && isLast
+          if (isCapabilityToolPart(part)) return <AiCapabilityToolMessage part={part} active={runningPart} />
           if (part.type === 'tool-generate-image') {
             return (
               <div className="w-full min-w-0">
@@ -365,6 +383,13 @@ export function AiConversation({
             modelReady && quickTasks.length > 0
               ? quickTasks.map((id) => {
                   const selected = session.task === id
+                  if (id === WEB_SEARCH_TOOL_NAME && !webSearchAvailable) {
+                    return (
+                      <Button variant="link" key={id} onClick={onOpenCapabilities} className="min-h-11 px-2.5">
+                        配置联网搜索
+                      </Button>
+                    )
+                  }
                   if (id === 'generate-image' && !imageReady) {
                     return (
                       <Button variant="link" key={id} onClick={() => onOpenModel('images')} className="min-h-11 px-2.5">

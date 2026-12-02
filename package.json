@@ -26,6 +26,7 @@
   },
   "dependencies": {
     "@ai-sdk/anthropic": "4.0.97",
+    "@ai-sdk/mcp": "2.0.91",
     "@ai-sdk/openai": "4.0.109",
     "@ai-sdk/react": "4.0.167",
     "@better-auth/cimd": "1.7.29",
@@ -84,6 +85,7 @@
     "sonner": "^2.0.8",
     "tailwind-merge": "^3.7.0",
     "tsx": "^4.23.13",
+    "undici": "7.29.1",
     "unified": "^11.0.5",
     "unist-util-visit": "^5.2.0",
     "ws": "^8.21.3",

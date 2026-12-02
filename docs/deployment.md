@@ -45,6 +45,7 @@ Deployment branches and tags 明确限定 main，不配置 Required reviewers �
 | Secret   | DEPLOY_SSH_KEY                        | Actions 专用 Ed25519 私钥                 |
 | Secret   | DEPLOY_KNOWN_HOSTS                    | 人工核对指纹后的 known_hosts 行           |
 | Secret   | AI_CREDENTIAL_ENCRYPTION_KEY          | 32 字节 Base64 主密钥；非空时同步到服务器 |
+| Secret   | TAVILY_API_KEY                        | 可选，供 Agent 联网搜索使用               |
 
 应用的数据库（`DATABASE_URL`、远程模式所需的 `DATABASE_AUTH_TOKEN`、可选 `DATABASE_AUTO_MIGRATE`）、Better Auth、OAuth、管理员邮箱与邮件等键按 workflow 中的 env 定义提供。部署脚本将非空环境配置写入发布目录并挂载为容器 `env_file`；当使用 Docker 默认 SQLite 部署时，容器默认落盘持久化卷 `blog-data:/app/data/blog.db` 并在启动时自动执行迁移。
 

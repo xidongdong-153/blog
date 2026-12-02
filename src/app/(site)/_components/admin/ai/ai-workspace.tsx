@@ -2,6 +2,7 @@
 
 import type { SetStateAction } from 'react'
 import type { ArticleToolDto, SiteAiAgentDto } from '@/lib/ai-article-agent'
+import type { AiMcpConnectionDto, AiSkillDto } from '@/lib/ai-capabilities'
 import type { AiImageConfigDto } from '@/lib/ai-images'
 import type { AiTextModelDto } from '@/server/modules/ai/text-model/summary-config.types'
 import { useRouter, useSearchParams } from 'next/navigation'
@@ -23,6 +24,7 @@ import { AdminPageHeader } from '../ui/page-header'
 import { StatusPill } from '../ui/status-pill'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { AiAgentManagement } from './ai-agent-management'
+import { AiCapabilityManagement } from './ai-capability-management'
 import { AiConversation } from './ai-conversation'
 import { AiModelManagement } from './ai-model-management'
 import { aiRequest } from './ai-request'
@@ -32,10 +34,11 @@ const workspaceTabs = [
   { id: 'chat', label: '临时会话' },
   { id: 'agents', label: 'Agent 管理' },
   { id: 'models', label: '模型配置' },
+  { id: 'capabilities', label: '工具与技能' },
 ] as const
 
 type WorkspaceTab = (typeof workspaceTabs)[number]['id']
-type ManagementTab = Exclude<WorkspaceTab, 'chat'>
+type SelectionTab = 'agents' | 'models'
 interface Selection {
   id: string | null
   nonce: number
@@ -64,7 +67,7 @@ function getHistoryNavigation() {
 }
 
 function getWorkspaceTab(param: string | null): WorkspaceTab {
-  if (param === 'agents') return 'agents'
+  if (param === 'agents' || param === 'capabilities') return param
   return param === 'models' || param === 'model' || param === 'images' ? 'models' : 'chat'
 }
 
@@ -77,6 +80,9 @@ export function AiWorkspace({
   initialAgents,
   initialModels,
   initialImageConfig,
+  initialMcpConnections,
+  initialSkills,
+  webSearchAvailable,
   tools,
   defaultSystemPrompt,
   masterKeyAvailable,
@@ -84,6 +90,9 @@ export function AiWorkspace({
   initialAgents: SiteAiAgentDto[]
   initialModels: AiTextModelDto[]
   initialImageConfig: AiImageConfigDto | null
+  initialMcpConnections: AiMcpConnectionDto[]
+  initialSkills: AiSkillDto[]
+  webSearchAvailable: boolean
   tools: ArticleToolDto[]
   defaultSystemPrompt: string
   masterKeyAvailable: boolean
@@ -95,6 +104,8 @@ export function AiWorkspace({
   const [agents, setAgents] = useState(initialAgents)
   const [models, setModels] = useState(initialModels)
   const [imageConfig, setImageConfig] = useState(initialImageConfig)
+  const [mcpConnections, setMcpConnections] = useState(initialMcpConnections)
+  const [skills, setSkills] = useState(initialSkills)
   const [selectedAgent, setSelectedAgent] = useState(() => searchParams.get('agent'))
   const [selectedModel, setSelectedModel] = useState(() =>
     tabParam === 'images' ? 'images' : searchParams.get('model'),
@@ -103,6 +114,7 @@ export function AiWorkspace({
   const [requestedModel, setRequestedModel] = useState<Selection>()
   const [agentDirty, setAgentDirty] = useState(false)
   const [modelDirty, setModelDirty] = useState(false)
+  const [capabilityDirty, setCapabilityDirty] = useState(false)
   const [pendingSession, setPendingSession] = useState<SessionChange | null>(null)
   const [pendingLeave, setPendingLeave] = useState<(LeaveTarget & { description: string }) | null>(null)
   const sessionTrigger = useRef<HTMLElement>(null)
@@ -172,13 +184,14 @@ export function AiWorkspace({
     },
     [navigateAway, openLeaveDialog],
   )
-  const session = useAiSession({ agents, models, onOpenDraft: openDraft })
+  const session = useAiSession({ agents, models, webSearchAvailable, onOpenDraft: openDraft })
 
+  const configurationDirty = agentDirty || modelDirty || capabilityDirty
   useEffect(() => {
-    leaveRisk.current = { dirty: agentDirty || modelDirty, draftKeys: session.unsavedDrafts.map((draft) => draft.key) }
-  }, [agentDirty, modelDirty, session.unsavedDrafts])
+    leaveRisk.current = { dirty: configurationDirty, draftKeys: session.unsavedDrafts.map((draft) => draft.key) }
+  }, [configurationDirty, session.unsavedDrafts])
 
-  const needsLeaveConfirmation = agentDirty || modelDirty || session.unsavedDrafts.length > 0
+  const needsLeaveConfirmation = configurationDirty || session.unsavedDrafts.length > 0
   useEffect(() => {
     if (!needsLeaveConfirmation) return
     function beforeUnload(event: BeforeUnloadEvent) {
@@ -256,7 +269,9 @@ export function AiWorkspace({
       url.searchParams.delete('tab')
     } else {
       url.searchParams.set('tab', tab)
-      if (id !== null) url.searchParams.set(tab === 'agents' ? 'agent' : 'model', id)
+      if (id !== null && (tab === 'agents' || tab === 'models')) {
+        url.searchParams.set(tab === 'agents' ? 'agent' : 'model', id)
+      }
     }
     if (tab !== previousTab) {
       if (focusTab) requestedFocus.current = tab
@@ -270,7 +285,7 @@ export function AiWorkspace({
   }
 
   const selectEntry = useCallback(
-    (tab: ManagementTab, id: string | null) => {
+    (tab: SelectionTab, id: string | null) => {
       if (tab === 'agents') setSelectedAgent(id)
       else setSelectedModel(id)
       const param = new URL(window.location.href).searchParams.get('tab')
@@ -295,6 +310,8 @@ export function AiWorkspace({
     },
     [navigateTab, selectedModel],
   )
+
+  const openCapabilities = useCallback(() => navigateTab('capabilities', null, true), [navigateTab])
 
   const updateAgents = useCallback((next: SetStateAction<SiteAiAgentDto[]>) => {
     agentsGeneration.current += 1
@@ -347,7 +364,11 @@ export function AiWorkspace({
           className="shrink-0 gap-x-4 gap-y-0 pb-0 sm:justify-start [&>div:last-child]:min-w-0 [&>div:last-child]:shrink"
           actions={
             <>
-              <TabsList variant="line" aria-label="AI 工作台" className="max-w-full justify-start gap-0 p-0">
+              <TabsList
+                variant="line"
+                aria-label="AI 工作台"
+                className="max-w-full justify-start gap-0 p-0 max-[379px]:grid max-[379px]:w-full max-[379px]:grid-cols-2"
+              >
                 {workspaceTabs.map(({ id, label }) => (
                   <TabsTrigger
                     key={id}
@@ -381,9 +402,11 @@ export function AiWorkspace({
             models={models}
             tools={tools}
             imageReady={imageReady}
+            webSearchAvailable={webSearchAvailable}
             onSelectAgent={tryAgent}
             onOpenAgent={openAgent}
             onOpenModel={openModel}
+            onOpenCapabilities={openCapabilities}
             onClear={(trigger) => requestSessionChange({}, trigger)}
           />
         </TabsContent>
@@ -396,6 +419,9 @@ export function AiWorkspace({
             tools={tools}
             models={models}
             imageConfig={imageConfig}
+            mcpConnections={mcpConnections}
+            skills={skills}
+            webSearchAvailable={webSearchAvailable}
             masterKeyAvailable={masterKeyAvailable}
             defaultSystemPrompt={defaultSystemPrompt}
             running={session.cannotReset}
@@ -404,6 +430,7 @@ export function AiWorkspace({
             onAgentsChange={updateAgents}
             onTryAgent={tryAgent}
             onOpenModel={openModel}
+            onOpenCapabilities={openCapabilities}
           />
         </TabsContent>
         <TabsContent value="models" forceMount className="min-w-0 data-[state=inactive]:hidden">
@@ -421,6 +448,20 @@ export function AiWorkspace({
             onImageConfigChange={setImageConfig}
             onRefreshAgents={refreshAgents}
             onOpenAgent={openAgent}
+          />
+        </TabsContent>
+        <TabsContent value="capabilities" forceMount className="min-w-0 data-[state=inactive]:hidden">
+          <AiCapabilityManagement
+            active={activeTab === 'capabilities'}
+            agents={agents}
+            mcpConnections={mcpConnections}
+            skills={skills}
+            webSearchAvailable={webSearchAvailable}
+            masterKeyAvailable={masterKeyAvailable}
+            onMcpConnectionsChange={setMcpConnections}
+            onSkillsChange={setSkills}
+            onRefreshAgents={refreshAgents}
+            onDirtyChange={setCapabilityDirty}
           />
         </TabsContent>
       </Tabs>

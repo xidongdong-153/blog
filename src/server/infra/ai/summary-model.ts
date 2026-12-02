@@ -109,6 +109,7 @@ export function isPrivateOrReservedIp(ip: string): boolean {
   if (net.isIPv4(clean)) {
     return isPrivateOrReservedIpv4(clean)
   }
+  if (!net.isIPv6(clean)) return false
 
   // IPv6 匹配
   if (clean === '::1' || clean === '0:0:0:0:0:0:0:1' || clean === '::') return true
@@ -244,6 +245,7 @@ export interface RestrictedFetchOptions {
   isProduction?: boolean
   timeoutMs?: number
   maxResponseBytes?: number
+  fetch?: typeof globalThis.fetch
 }
 
 function responseTooLarge(maxBytes: number): SummaryModelError {
@@ -277,20 +279,28 @@ export function createRestrictedFetch(options?: RestrictedFetchOptions): typeof 
   const isProd = options?.isProduction ?? process.env.NODE_ENV === 'production'
   const timeoutMs = options?.timeoutMs ?? 20_000
   const maxResponseBytes = options?.maxResponseBytes ?? MAX_SUMMARY_RESPONSE_BYTES
+  const request = options?.fetch
 
   return async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const urlString = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     validateAiBaseUrl(urlString, { isProduction: isProd })
 
-    if (isProd) {
-      const parsed = new URL(urlString)
-      await validateHostResolution(parsed.hostname)
-    }
-
-    // 严禁跟随任何重定向，结合 timeoutMs 与外部 signal
     const timeoutSignal = AbortSignal.timeout(timeoutMs)
     const effectiveSignal = init?.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal
+    effectiveSignal.throwIfAborted()
+    if (isProd) {
+      const parsed = new URL(urlString)
+      const { promise: interrupted, reject } = Promise.withResolvers<never>()
+      const abortLookup = () => reject(effectiveSignal.reason)
+      effectiveSignal.addEventListener('abort', abortLookup, { once: true })
+      try {
+        await Promise.race([validateHostResolution(parsed.hostname), interrupted])
+      } finally {
+        effectiveSignal.removeEventListener('abort', abortLookup)
+      }
+    }
 
+    // 严禁跟随任何重定向。
     const modifiedInit: RequestInit = {
       ...init,
       signal: effectiveSignal,
@@ -299,7 +309,7 @@ export function createRestrictedFetch(options?: RestrictedFetchOptions): typeof 
 
     let response: Response
     try {
-      response = await globalThis.fetch(input, modifiedInit)
+      response = await (request ?? globalThis.fetch)(input, modifiedInit)
     } catch (err) {
       throw classifyAiError(err)
     }

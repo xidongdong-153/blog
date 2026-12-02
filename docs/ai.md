@@ -1,5 +1,5 @@
 ---
-description: '临时会话、Agent 管理、文本与生图模型配置、文章摘要和素材'
+description: '临时会话、Agent 管理、模型配置、联网搜索、MCP 连接、Skills、文章摘要和素材'
 status: implemented
 paths:
   - 'src/server/app.ts'
@@ -11,9 +11,11 @@ paths:
   - 'src/server/infra/ai/**'
   - 'src/server/infra/db/schema/ai.ts'
   - 'src/server/infra/db/migrations/0012_ai_workspace_config.sql'
+  - 'src/server/infra/db/migrations/0013_ai_agent_capabilities.sql'
   - 'src/server/infra/db/schema/assets.ts'
   - 'src/server/infra/db/schema/posts.ts'
   - 'src/lib/ai-agent.ts'
+  - 'src/lib/ai-capabilities.ts'
   - 'src/lib/ai-article-agent.ts'
   - 'src/lib/ai-article.ts'
   - 'src/lib/assets.ts'
@@ -32,15 +34,16 @@ paths:
 
 应用装配层注册内置文章 Agent 及工具。HTTP 路由和后台首屏使用同一份注册表和配置服务。文章工具调用文章和素材的服务入口。[Agent 注册表](../src/server/ai-agents.ts) · [Hono 应用](../src/server/app.ts)
 
-| 路径                                | 职责                                               |
-| ----------------------------------- | -------------------------------------------------- |
-| `src/server/modules/ai/agents/`     | Agent 配置、历史校验、工具限额和 SSE 对话          |
-| `src/server/modules/ai/text-model/` | 文本模型、全局默认、凭据和 SDK 模型实例            |
-| `src/server/modules/ai/images/`     | 单槽位生图配置、验证与生成                         |
-| `src/server/modules/posts/agent/`   | 文章 Agent 定义、提示词规则、工具和历史结果 Schema |
-| `src/server/modules/posts/`         | 工作稿、初稿、编辑器写作候选和公开摘要缓存         |
-| `src/server/modules/assets/`        | 素材管理、文件存储和公开读取                       |
-| `src/app/(site)/_components/ai/`    | 共用对话界面，由调用方提供接口、身份和工具展示     |
+| 路径                                  | 职责                                               |
+| ------------------------------------- | -------------------------------------------------- |
+| `src/server/modules/ai/agents/`       | Agent 配置、历史校验、工具限额和 SSE 对话          |
+| `src/server/modules/ai/capabilities/` | MCP 与 Skill 配置、联网搜索和 Skill 读取           |
+| `src/server/modules/ai/text-model/`   | 文本模型、全局默认、凭据和 SDK 模型实例            |
+| `src/server/modules/ai/images/`       | 单槽位生图配置、验证与生成                         |
+| `src/server/modules/posts/agent/`     | 文章 Agent 定义、提示词规则、工具和历史结果 Schema |
+| `src/server/modules/posts/`           | 工作稿、初稿、编辑器写作候选和公开摘要缓存         |
+| `src/server/modules/assets/`          | 素材管理、文件存储和公开读取                       |
+| `src/app/(site)/_components/ai/`      | 共用对话界面，由调用方提供接口、身份和工具展示     |
 
 ## 默认模型与凭据
 
@@ -141,7 +144,7 @@ pnpm summary:sync
 
 ## Agent 管理
 
-从 `/admin/ai?tab=agents` 选择内置文章 Agent 或自定义 Agent。配置包括名称、说明、模型绑定、温度、系统提示词和工具开关。内置 Agent 的名称与 ID 固定，支持复制及恢复默认配置。自定义 Agent 支持新建、编辑、复制和删除。工具能力来自站点注册清单，运行时会追加优先于系统提示词的服务端规则。[配置服务](../src/server/modules/ai/agents/agent-config.service.ts) · [文章 Agent 定义](../src/server/modules/posts/agent/article.agent.ts)
+从 `/admin/ai?tab=agents` 选择内置文章 Agent 或自定义 Agent。配置包括名称、说明、模型绑定、温度、系统提示词和工具开关。内置 Agent 的名称与 ID 固定，支持复制及恢复默认配置。自定义 Agent 支持新建、编辑、复制和删除。内置工具来自站点注册清单，运行时会追加优先于系统提示词的服务端规则。[配置服务](../src/server/modules/ai/agents/agent-config.service.ts) · [文章 Agent 定义](../src/server/modules/posts/agent/article.agent.ts)
 
 `modelConfigId` 为 `null` 时跟随当前全局默认，也可绑定一个具体的文本模型。`temperature` 取 `0` 至 `1`，留空时沿用模型默认值。名称最多 80 字符、说明最多 240 字符、系统提示词最多 12000 字符。有未保存的编辑时，可在切换条目前保存、放弃更改或留在此页。保存失败会保留原条目和编辑内容。[Agent 类型](../src/lib/ai-agent.ts)
 
@@ -151,15 +154,60 @@ pnpm summary:sync
 | `POST /api/ai/agents` · `PUT /api/ai/agents/:id`                 | 提交 `{ name, description, modelConfigId, temperature, systemPrompt, toolIds }`，更新另带 `revision`。 |
 | `POST /api/ai/agents/:id/copy` · `POST /api/ai/agents/:id/reset` | 提交 `{ revision }`，复制当前已保存配置或恢复内置默认值。                                              |
 | `DELETE /api/ai/agents/:id`                                      | 提交 `{ revision }` 删除自定义 Agent，返回删除的 ID。                                                  |
-| `GET /api/ai/tools`                                              | 返回工具名称、用途与输入输出说明。                                                                     |
+| `GET /api/ai/tools`                                              | 返回内置工具名称、用途与输入输出说明。                                                                 |
 
-原 `writer` ID 继续指向 `article`。旧版四字段配置请求及回包沿用 `modelConfigId: 'default'` 表示跟随全局默认。新版配置请求和清单用 `null` 表示跟随。新版请求传 `'default'` 是显式绑定迁移保留的文本模型记录。[Agent 路由](../src/server/modules/ai/agents/agents.route.ts)
+原 `writer` ID 继续指向 `article`。旧版四字段配置请求及回包沿用 `modelConfigId: 'default'` 表示跟随全局默认。新版配置请求和清单用 `null` 表示跟随。新版请求传 `'default'` 是显式绑定迁移保留的文本模型记录。Agent 配置另含 `webSearchEnabled`、`mcpConnectionIds`、`skillIds`。旧客户端更新时省略这些字段，服务会保留已保存的设置。[Agent 路由](../src/server/modules/ai/agents/agents.route.ts)
+
+## 工具与技能
+
+从控制台打开「AI 工作台 → 工具与技能」(`/admin/ai?tab=capabilities`)，管理 MCP 连接和 Skills，查看联网搜索配置状态。到「Agent 管理」选中目标 Agent，在「联网搜索、MCP 与 Skills」打开所需开关，再保存。每个 Agent 最多绑定 8 个 MCP 连接和 16 个 Skills。回到临时会话选择该 Agent，使用支持工具调用的文本模型。[能力配置类型](../src/lib/ai-capabilities.ts)
+
+迁移后的旧 Agent、新建 Agent 和恢复默认后的内置 Agent 默认关闭联网搜索，MCP 和 Skill 清单为空。复制 Agent 会沿用原配置。全局停用 MCP 连接或 Skill 后，下一轮会话跳过该项，Agent 仍保留绑定。删除会同时移除所有 Agent 的对应绑定。[能力配置服务](../src/server/modules/ai/capabilities/capabilities.service.ts) · [迁移 SQL](../src/server/infra/db/migrations/0013_ai_agent_capabilities.sql)
+
+### 联网搜索
+
+本地在 `.env.local` 填写 `TAVILY_API_KEY` 后重启开发服务。通过 CI/CD 部署时，在 GitHub 的 Deployment 环境设置同名 Secret，再按发布流程部署。后台显示密钥配置状态。[部署环境配置](deployment.md#github-环境配置约定)
+
+在临时会话选择「联网搜索」快捷操作，输入问题后发送。模型调用 `web-search` 时，服务端把查询词发给 Tavily。会话卡片显示查询和「来源」链接，每次最多 5 条。搜索工具缺少密钥时，本轮会话提示原因。已有密钥但查询失败时，检查 Tavily 密钥、额度以及应用到 Tavily 的网络连接。[联网搜索工具](../src/server/modules/ai/capabilities/web-search.tool.ts)
+
+### MCP 连接
+
+在「工具与技能」点「新建 MCP 连接」，填名称和服务的 Streamable HTTP 完整地址，例如 `https://mcp.example.com/mcp`。地址填写协议、主机、可选端口和路径。生产环境使用指向公网的 HTTPS 地址。服务需要认证时，在「Bearer Token」字段填写令牌值。令牌由 `AI_CREDENTIAL_ENCRYPTION_KEY` 加密保存，服务端只向保存的端点发送令牌。浏览器读取令牌的保存状态和掩码。[凭据加密](../src/server/infra/ai/credential-crypto.ts)
+
+点「保存并验证」，服务端用已保存的地址完成握手并读取 MCP 工具列表。也可以先点「仅保存」，再点「验证连接」。验证成功后显示时间和工具。验证失败后可以继续编辑已保存的配置。验证本身只在成功时更新记录。
+
+修改已保存令牌的连接地址时，重新填写令牌或清除旧令牌。更新地址或令牌会清空验证记录和工具列表，需要再次验证。停用时也可以验证。
+
+提示令牌不可用时，检查 `AI_CREDENTIAL_ENCRYPTION_KEY` 或重新录入令牌。服务拒绝连接时，核对令牌和权限。生产环境提示地址无效时，核对 HTTPS 端点与服务器的 DNS 解析结果。连接或读取工具超时时，核对服务状态。[MCP 客户端](../src/server/infra/ai/mcp-client.ts)
+
+每轮会话为已绑定、启用且验证通过的连接发现工具，最多加载 64 个 MCP 工具。连接失败、没有可用工具或达到上限时，会话给出提示。工具参数会发送给对应的 MCP 服务，工具的实际操作由上游服务及令牌权限决定。调用完成后，会话卡片显示服务名称、工具名称和文本结果。[会话工具](../src/server/modules/ai/agents/agent-capability-tools.ts)
+
+这里由博客后台 Agent 连接外部 MCP 服务。「MCP 授权」页 `/admin/mcp` 管理外部客户端访问本站文章服务 `/api/mcp` 的 OAuth 授权。[站长文章 MCP](api.md#站长文章-mcp)
+
+### Skills
+
+在「工具与技能」中新建 Skill，填写名称、说明和正文，再把该 Skill 绑定到 Agent。名称最多 80 字符，说明最多 240 字符，正文最多 12000 字符。说明写适用场景，正文写操作步骤或输出格式。[能力配置类型](../src/lib/ai-capabilities.ts)
+
+会话开始时，模型收到该 Agent 已启用的 Skill 名称和说明。模型判断需要时，调用 `load-skill` 按需加载正文，会话显示已读取的名称。正文作为文本指令交给所选模型，Agent 可使用的工具由自身配置决定。录入正文时避开令牌等凭据。[读取 Skill](../src/server/modules/ai/capabilities/load-skill.tool.ts)
+
+### 管理接口
+
+下列接口需要站长身份。`GET` 返回配置列表，新增和更新返回保存后的配置。MCP 回包中的令牌信息为保存状态和掩码。更新、删除和验证都要带当前 `revision`。收到 409 `AI_MCP_REVISION_CONFLICT` 或 `AI_SKILL_REVISION_CONFLICT` 时，重新载入配置再编辑。[能力配置路由](../src/server/modules/ai/capabilities/capabilities.route.ts)
+
+| 接口                                                                                               | 请求与结果                                                                                                                    |
+| -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/ai/mcp-connections` · `POST /api/ai/mcp-connections` · `PUT /api/ai/mcp-connections/:id` | 新增和更新提交 `{ name, endpoint, enabled, bearerToken? }`。更新省略 `bearerToken` 保留原令牌，传 `null` 清除，传令牌值替换。 |
+| `GET /api/ai/skills` · `POST /api/ai/skills` · `PUT /api/ai/skills/:id`                            | 新增和更新提交 `{ name, description, instructions, enabled }`。                                                               |
+| `POST /api/ai/mcp-connections/:id/check`                                                           | 提交 `{ revision }`，验证已保存的连接，返回更新后的配置。                                                                     |
+| `DELETE /api/ai/mcp-connections/:id` · `DELETE /api/ai/skills/:id`                                 | 提交 `{ revision }`，返回 `{ id }`。                                                                                          |
 
 ## 临时会话
 
-`/admin/ai` 默认进入临时会话，另有「Agent 管理」和「模型配置」两个标签。会话保存在当前页面内存，切换标签可继续，刷新或离开后清空。可按 Agent 绑定选用模型，也可为会话临时选另一条已验证模型。切模型保留消息，在消息流显示分界。切换 Agent 时需要确认清空已有会话。[会话状态](<../src/app/(site)/_components/admin/ai/use-ai-session.ts>)
+`/admin/ai` 默认进入临时会话，另有「Agent 管理」「模型配置」和「工具与技能」。会话保存在当前页面内存，切换标签可继续，刷新或离开后清空。可按 Agent 绑定选用模型，也可为会话临时选另一条已验证模型。切模型保留消息，在消息流显示分界。切换 Agent 时需要确认清空已有会话。[会话状态](<../src/app/(site)/_components/admin/ai/use-ai-session.ts>)
 
 从 Agent 管理点「保存并试跑」可以保存并打开临时会话。同一 Agent 保留已有消息并标出配置变更，新的配置从下一轮起生效。可用「清空重测」从空上下文开始。[Agent 管理组件](<../src/app/(site)/_components/admin/ai/ai-agent-management.tsx>)
+
+续聊时，服务端把历史搜索和 MCP 结果作为资料交给模型。历史 Skill 的读取记录仅传名称。每轮可调用的工具由最新的开关和绑定决定。[会话历史](../src/server/modules/ai/agents/agent-messages.ts)
 
 `POST /api/ai/agents/:id/chat` 接收 SDK 的 `{ messages, modelConfigId? }`，返回 UI message SSE。统一入口 `/api/ai/agents/chat` 另接收 `agentId`。省略 `modelConfigId` 时沿用该 Agent 的绑定。每轮开始读取 Agent 和模型配置并附上实际配置 ID 及 revision。请求最多 512 KiB、40 条消息，单条文字最多 32000 字符。[对话路由](../src/server/modules/ai/agents/agents.route.ts) · [对话服务](../src/server/modules/ai/agents/agent-chat.service.ts)
 
@@ -177,7 +225,7 @@ pnpm summary:sync
 | `post-draft`      | 根据概述生成可审阅的初稿，用户可从卡片保存为新工作稿。                                                               |
 | `generate-image`  | 每次生成一张图片并保存到素材库。                                                                                     |
 
-AI SDK 串行执行工具，每轮最多调用 8 次工具，其中最多 4 次生图。单步模型输出上限为 4000 token。启用生图时总期限为 600 秒，其余为 180 秒。工具开关控制当前轮可执行的工具，历史消息按站点注册工具的输入和输出 Schema 校验。关闭工具后仍可携带上轮的已完成结果。[文章工具 Schema](../src/lib/ai-article.ts)
+AI SDK 串行执行工具，每轮最多调用 8 次，其中最多 4 次生图、3 次联网搜索。单步模型输出上限为 4000 token。启用生图时总期限为 600 秒，其余为 180 秒。工具开关控制当前轮可执行的工具。内置工具的历史消息按注册的输入和输出 Schema 校验，关闭工具后仍可携带已完成的结果。[文章工具 Schema](../src/lib/ai-article.ts) · [对话服务](../src/server/modules/ai/agents/agent-chat.service.ts)
 
 ## 校验与错误
 

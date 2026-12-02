@@ -2,6 +2,7 @@ import { Hono } from 'hono'
 import { siteAiAgentRegistry } from './ai-agents'
 import { adminRoute } from './modules/admin/admin.route'
 import { createAgentsRoute } from './modules/ai/agents/agents.route'
+import { aiCapabilitiesRoute } from './modules/ai/capabilities/capabilities.route'
 import { imagesRoute } from './modules/ai/images/images.route'
 import { summaryConfigRoute } from './modules/ai/text-model/summary-config.route'
 import { assetsRoute, publicAiAssetsRoute } from './modules/assets/assets.route'
@@ -33,6 +34,7 @@ export function createApp() {
     .route('/ai/images/assets', assetsRoute)
     .route('/ai/images', imagesRoute)
     .route('/media/ai', publicAiAssetsRoute)
+    .route('/ai', aiCapabilitiesRoute)
     .route('/ai', createAgentsRoute(siteAiAgentRegistry))
 }
 

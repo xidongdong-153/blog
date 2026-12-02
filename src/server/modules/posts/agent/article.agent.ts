@@ -19,6 +19,9 @@ export const articleAgentDefinition: AgentDefinition<AiToolId, typeof AI_AGENT_I
     systemPrompt:
       '你是中文个人技术博客的文章 Agent。帮助站长查找文章、维护文章属性和正文、起草和润色、生成摘要与配图。保持事实准确，对未经确认的经历、数据和引用标明待核验。缺少文章标识或写作要求时先核实。',
     toolIds: [...AI_TOOL_IDS],
+    webSearchEnabled: false,
+    mcpConnectionIds: [],
+    skillIds: [],
     revision: 0,
     updatedAt: null,
   },

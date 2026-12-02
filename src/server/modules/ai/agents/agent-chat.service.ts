@@ -1,27 +1,29 @@
 import type { ToolSet } from 'ai'
-import type { AgentRegistry, AgentToolDefinition } from './agent-definition'
+import type { AgentRegistry } from './agent-definition'
 import type { AiRunMetadata } from '@/lib/ai-agent'
 import type { AppDatabase } from '@/server/infra/db/client'
 import { randomUUID } from 'node:crypto'
 import { createAgentUIStreamResponse, stepCountIs, ToolLoopAgent } from 'ai'
 import { AI_MAX_OUTPUT_TOKENS, AI_MAX_TOOL_CALLS, AI_RUN_TIMEOUT_MS } from '@/lib/ai-agent'
+import { WEB_SEARCH_TOOL_NAME } from '@/lib/ai-capability-tools'
 import { db as defaultDb } from '@/server/infra/db/client'
+import { listAgentMcpConnections, listAgentSkills } from '@/server/modules/ai/capabilities/capabilities.service'
 import { agentErrorText, AiAgentServiceError, safeAgentError } from '@/server/modules/ai/shared/agents.errors'
 import { createDefaultTextModel, getReadyTextModelConfig } from '@/server/modules/ai/text-model/text-model.service'
+import { capabilityRules, prepareCapabilityTools } from './agent-capability-tools'
 import { resolveAiAgent } from './agent-config.service'
 import { parseAgentMessages } from './agent-messages'
 
 function guardTools(
   tools: ToolSet,
-  definitions: readonly AgentToolDefinition[],
+  limits: ReadonlyMap<string, number | undefined>,
   enabledToolIds: readonly string[],
   runSignal: AbortSignal,
 ): ToolSet {
   let calls = 0
   const callsByTool = new Map<string, number>()
   const enabled = new Set(enabledToolIds)
-  const guardedTools = definitions.map(({ id, maxCalls }) => {
-    const tool = tools[id]
+  const guardedTools = Object.entries(tools).map(([id, tool]) => {
     const execute = tool.execute
     if (!execute) return [id, tool] as const
     const guardedTool: ToolSet[string] = {
@@ -31,6 +33,7 @@ function guardTools(
         signal.throwIfAborted()
         if (!enabled.has(id)) throw new AiAgentServiceError('AI_TOOL_DISABLED', '此 Tool 已停用')
         const count = callsByTool.get(id) ?? 0
+        const maxCalls = limits.get(id)
         if (calls >= AI_MAX_TOOL_CALLS || (maxCalls !== undefined && count >= maxCalls))
           throw new AiAgentServiceError('AI_TOOL_LIMIT', '本轮 Tool 调用已达上限，请开启下一轮对话')
         calls++
@@ -55,19 +58,30 @@ export async function chatWithAgent<ToolId extends string>(
     agent: agentConfig,
     capabilities,
     config,
+    mcpConnections,
+    skills,
   } = await database.transaction(async (tx) => {
     const resolved = await resolveAiAgent(registry, agentId, tx)
     const model = await getReadyTextModelConfig(options.modelConfigId ?? resolved.agent.modelConfigId, tx)
-    return { ...resolved, config: model }
+    const mcpConnections = await listAgentMcpConnections(resolved.agent.mcpConnectionIds, tx)
+    const skills = await listAgentSkills(resolved.agent.skillIds, tx)
+    return { ...resolved, config: model, mcpConnections, skills }
   })
   const messages = parseAgentMessages(input, capabilities.tools)
   const enabled = capabilities.tools.filter(({ id }) => agentConfig.toolIds.includes(id))
   const timeoutMs = Math.max(AI_RUN_TIMEOUT_MS, ...enabled.map(({ runTimeoutMs }) => runTimeoutMs ?? 0))
   const timeoutSignal = AbortSignal.timeout(timeoutMs)
   const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal
+  let closeCapabilities: (() => Promise<void>) | undefined
   try {
     signal.throwIfAborted()
     if (!config) throw new AiAgentServiceError('AI_MODEL_NOT_READY', '所选模型不可用，请检查模型配置与连通验证')
+    const external = await prepareCapabilityTools(agentConfig, mcpConnections, skills, signal)
+    closeCapabilities = external.close
+    signal.throwIfAborted()
+    const activeToolIds = [...agentConfig.toolIds, ...Object.keys(external.tools)]
+    const toolLimits = new Map<string, number | undefined>(enabled.map(({ id, maxCalls }) => [id, maxCalls]))
+    toolLimits.set(WEB_SEARCH_TOOL_NAME, 3)
     const metadata: AiRunMetadata = {
       runId: randomUUID(),
       agentId: agentConfig.id,
@@ -75,34 +89,41 @@ export async function chatWithAgent<ToolId extends string>(
       modelId: config.modelId,
       modelRevision: config.revision,
       agentRevision: agentConfig.revision,
+      ...(external.warnings.length ? { capabilityWarnings: external.warnings } : {}),
     }
     const tools = guardTools(
-      capabilities.createTools({ config, database, signal }),
-      capabilities.tools,
-      agentConfig.toolIds,
+      { ...capabilities.createTools({ config, database, signal }), ...external.tools },
+      toolLimits,
+      activeToolIds,
       signal,
     )
+    const skillCatalog = skills.length
+      ? `以下 Skill 可按当前任务需要调用 load-skill 读取正文。${JSON.stringify(
+          skills.map(({ id, name, description }) => ({ id, name, description })),
+        )}`
+      : undefined
     const agent = new ToolLoopAgent({
       id: agentConfig.id,
       model: createDefaultTextModel(config, { timeoutMs: AI_RUN_TIMEOUT_MS }),
-      instructions: capabilities.rules
-        ? `${agentConfig.systemPrompt}\n${capabilities.rules}`
-        : agentConfig.systemPrompt,
+      instructions: [agentConfig.systemPrompt, capabilities.rules, skillCatalog, capabilityRules]
+        .filter(Boolean)
+        .join('\n'),
       temperature: agentConfig.temperature ?? undefined,
       tools,
-      activeTools: agentConfig.toolIds,
+      activeTools: activeToolIds,
       toolCallConcurrency: 1,
+      onStepError: external.close,
+      onAbort: external.close,
       stopWhen: stepCountIs(AI_MAX_TOOL_CALLS + 1),
       prepareStep: ({ steps }) => {
         const calls = steps.flatMap((step) => step.toolCalls)
         if (calls.length >= AI_MAX_TOOL_CALLS) return { activeTools: [] }
-        const exhausted = enabled
-          .filter(
-            ({ id, maxCalls }) =>
-              maxCalls !== undefined && calls.filter((call) => call.toolName === id).length >= maxCalls,
-          )
-          .map(({ id }) => id)
-        return { activeTools: agentConfig.toolIds.filter((id) => !exhausted.includes(id)) }
+        return {
+          activeTools: activeToolIds.filter((id) => {
+            const maxCalls = toolLimits.get(id)
+            return maxCalls === undefined || calls.filter((call) => call.toolName === id).length < maxCalls
+          }),
+        }
       },
       maxOutputTokens: AI_MAX_OUTPUT_TOKENS,
       maxRetries: 0,
@@ -116,11 +137,13 @@ export async function chatWithAgent<ToolId extends string>(
       timeout: { totalMs: timeoutMs },
       sendReasoning: false,
       sendSources: false,
-      messageMetadata: () => metadata,
+      messageMetadata: ({ part }) => (part.type === 'start' || part.type === 'finish' ? metadata : undefined),
+      onEnd: external.close,
       onError: (error) => agentErrorText(safeAgentError(signal.aborted ? signal.reason : error)),
       headers: { 'Cache-Control': 'private, no-store, max-age=0', 'X-Robots-Tag': 'noindex, nofollow' },
     })
   } catch (error) {
+    await closeCapabilities?.()
     throw safeAgentError(signal.aborted ? signal.reason : error)
   }
 }

@@ -1,3 +1,4 @@
+import type { AiMcpToolSummary } from '@/lib/ai-capabilities'
 import { sql } from 'drizzle-orm'
 import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
@@ -56,9 +57,40 @@ export const aiAgentConfigs = sqliteTable(
     temperature: real('temperature'),
     systemPrompt: text('system_prompt').notNull(),
     toolIds: text('tool_ids', { mode: 'json' }).$type<string[]>().notNull(),
+    webSearchEnabled: integer('web_search_enabled', { mode: 'boolean' }).notNull().default(false),
+    mcpConnectionIds: text('mcp_connection_ids', { mode: 'json' }).$type<string[]>().notNull().default([]),
+    skillIds: text('skill_ids', { mode: 'json' }).$type<string[]>().notNull().default([]),
     revision: integer('revision').notNull(),
     createdAt: text('created_at').notNull(),
     updatedAt: text('updated_at').notNull(),
   },
   (table) => [index('site_ai_agent_configs_model_config_id_idx').on(table.modelConfigId)],
 )
+
+export const aiMcpConnections = sqliteTable('site_ai_mcp_connections', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  endpoint: text('endpoint').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull(),
+  status: text('status').$type<'needs_check' | 'ready'>().notNull().default('needs_check'),
+  checkedAt: text('checked_at'),
+  tools: text('tools', { mode: 'json' }).$type<AiMcpToolSummary[]>().notNull().default([]),
+  credentialCiphertext: text('credential_ciphertext'),
+  credentialIv: text('credential_iv'),
+  credentialAuthTag: text('credential_auth_tag'),
+  credentialMask: text('credential_mask'),
+  revision: integer('revision').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})
+
+export const aiSkills = sqliteTable('site_ai_skills', {
+  id: text('id').primaryKey(),
+  name: text('name').notNull(),
+  description: text('description').notNull(),
+  instructions: text('instructions').notNull(),
+  enabled: integer('enabled', { mode: 'boolean' }).notNull(),
+  revision: integer('revision').notNull(),
+  createdAt: text('created_at').notNull(),
+  updatedAt: text('updated_at').notNull(),
+})

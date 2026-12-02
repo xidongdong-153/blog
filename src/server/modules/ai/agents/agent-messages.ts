@@ -2,6 +2,14 @@ import type { AgentToolDefinition } from './agent-definition'
 import type { AiAgentMessage } from '@/lib/ai-agent'
 import { z } from 'zod/v3'
 import { MAX_AI_MESSAGE_LENGTH, MAX_AI_MESSAGES } from '@/lib/ai-agent'
+import {
+  isMcpToolName,
+  LOAD_SKILL_TOOL_NAME,
+  loadSkillOutputSchema,
+  mcpToolOutputSchema,
+  WEB_SEARCH_TOOL_NAME,
+  webSearchOutputSchema,
+} from '@/lib/ai-capability-tools'
 import { AiAgentServiceError } from '@/server/modules/ai/shared/agents.errors'
 
 const partSchema = z.object({ type: z.string().max(100) }).passthrough()
@@ -19,6 +27,23 @@ const toolPartSchema = z.object({
   output: z.unknown().optional(),
   errorText: z.string().max(2000).optional(),
 })
+const dynamicToolNameSchema = z
+  .string()
+  .max(64)
+  .refine((name) => name === WEB_SEARCH_TOOL_NAME || name === LOAD_SKILL_TOOL_NAME || isMcpToolName(name))
+
+function dynamicToolHistory(name: string, output: unknown): string {
+  if (name === WEB_SEARCH_TOOL_NAME) {
+    const result = webSearchOutputSchema.parse(output)
+    return `上轮联网搜索资料：${JSON.stringify(result)}`.slice(0, MAX_AI_MESSAGE_LENGTH)
+  }
+  if (name === LOAD_SKILL_TOOL_NAME) {
+    const { name } = loadSkillOutputSchema.parse(output)
+    return `上轮读取了 Skill「${name}」。`
+  }
+  const result = mcpToolOutputSchema.parse(output)
+  return `上轮 MCP 工具资料：${JSON.stringify(result)}`.slice(0, MAX_AI_MESSAGE_LENGTH)
+}
 
 export function parseAgentMessages(input: unknown, knownTools: readonly AgentToolDefinition[]): AiAgentMessage[] {
   const parsed = messagesSchema.safeParse(input)
@@ -44,8 +69,9 @@ export function parseAgentMessages(input: unknown, knownTools: readonly AgentToo
           parts.push({ type: 'step-start' })
           continue
         }
+        const dynamicName = part.type === 'dynamic-tool' ? dynamicToolNameSchema.parse(part.toolName) : undefined
         const tool = tools.get(part.type)
-        if (!tool) throw new Error('unknown tool')
+        if (!tool && !dynamicName) throw new Error('unknown tool')
         const toolPart = toolPartSchema.parse(part)
         if (calls.has(toolPart.toolCallId)) throw new Error('duplicate tool call')
         calls.add(toolPart.toolCallId)
@@ -57,6 +83,11 @@ export function parseAgentMessages(input: unknown, knownTools: readonly AgentToo
           parts.push({ type: 'text', text: '上轮 Tool 调用失败，未产生可用结果。' })
           continue
         }
+        if (!tool && dynamicName) {
+          parts.push({ type: 'text', text: dynamicToolHistory(dynamicName, toolPart.output) })
+          continue
+        }
+        if (!tool) throw new Error('unknown tool')
         parts.push({
           type: `tool-${tool.id}`,
           toolCallId: toolPart.toolCallId,

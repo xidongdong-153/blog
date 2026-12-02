@@ -11,6 +11,9 @@ importers:
       '@ai-sdk/anthropic':
         specifier: 4.0.97
         version: 4.0.97(zod@4.5.4)
+      '@ai-sdk/mcp':
+        specifier: 2.0.91
+        version: 2.0.91(zod@4.5.4)
       '@ai-sdk/openai':
         specifier: 4.0.109
         version: 4.0.109(zod@4.5.4)
@@ -185,6 +188,9 @@ importers:
       tsx:
         specifier: ^4.23.13
         version: 4.23.13
+      undici:
+        specifier: 7.29.1
+        version: 7.29.1
       unified:
         specifier: ^11.0.5
         version: 11.0.5
