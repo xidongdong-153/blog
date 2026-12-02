@@ -23,6 +23,17 @@ const WIDTH_CLASSES = {
   lg: 'max-w-xl',
 } as const
 
+const NESTED_OVERLAY_SELECTOR = [
+  '[data-radix-popper-content-wrapper] > [data-state="open"]:not([data-slot="tooltip-content"])',
+  '[data-slot="popover-content"][data-state="open"]',
+  '[data-slot="select-content"][data-state="open"]',
+  '[data-slot="dropdown-menu-content"][data-state="open"]',
+  '[role="listbox"]:not([data-state="closed"]):not([data-state="closed"] *)',
+  '[role="menu"]:not([data-state="closed"]):not([data-state="closed"] *)',
+  '[role="alertdialog"]:not([data-state="closed"]):not([data-state="closed"] *)',
+  '[data-slot="admin-command-palette"]',
+].join(', ')
+
 /**
  * 后台右侧工作抽屉：支持 Portal 挂载、180ms 显隐过渡、Escape 关闭、焦点捕获与归还以及背景滚动锁。
  */
@@ -108,12 +119,16 @@ export function SideDrawer({
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return
       if (event.key === 'Escape') {
+        if (event.defaultPrevented) return
+        if (document.querySelector(NESTED_OVERLAY_SELECTOR)) return
         event.preventDefault()
         event.stopPropagation()
         close()
         return
       }
       if (event.key === 'Tab' && panelRef.current) {
+        const active = document.activeElement
+        if (active?.closest(NESTED_OVERLAY_SELECTOR)) return
         const focusables = Array.from(
           panelRef.current.querySelectorAll<HTMLElement>(
             'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])',
@@ -122,7 +137,6 @@ export function SideDrawer({
         if (focusables.length === 0) return
         const first = focusables[0]
         const last = focusables[focusables.length - 1]
-        const active = document.activeElement
         if (!panelRef.current.contains(active)) {
           event.preventDefault()
           first.focus()
@@ -148,7 +162,7 @@ export function SideDrawer({
     <div
       data-slot="side-drawer"
       data-state={entered ? 'open' : 'closed'}
-      className="fixed inset-0 z-[90] flex justify-end"
+      className="fixed inset-0 z-[75] flex justify-end"
     >
       <div
         aria-hidden="true"

@@ -1,7 +1,7 @@
 'use client'
 
 import type { Editor } from '@tiptap/core'
-import type { RefObject } from 'react'
+import type { ReactNode, RefObject } from 'react'
 import * as Toolbar from '@radix-ui/react-toolbar'
 import { Node } from '@tiptap/core'
 import Document from '@tiptap/extension-document'
@@ -28,9 +28,9 @@ import {
   Sigma,
   Undo2,
 } from 'lucide-react'
-import { useEffect, useMemo } from 'react'
+import { useCallback, useEffect, useRef } from 'react'
 import { imageMarkdown } from '@/lib/ai-images'
-import { MAX_POST_BYTES } from '@/lib/posts'
+import { cn } from '@/lib/utils'
 import { AiImagePicker } from '../ai/ai-image-picker'
 import { Button } from '../ui/button'
 import {
@@ -43,6 +43,11 @@ import {
 } from '../ui/dropdown-menu'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
+
+export interface MarkdownEditorHandle {
+  jumpToOffset: (offset: number) => void
+  focus: () => void
+}
 
 interface SnippetSpec {
   label: string
@@ -101,6 +106,7 @@ const MdxSource = Node.create({
 })
 
 const extensions = [Document.extend({ content: 'mdxSource' }), Text, MdxSource, UndoRedo]
+
 function sourceDocument(value: string) {
   return {
     type: 'doc',
@@ -201,26 +207,42 @@ const COMPONENT_ITEMS: SnippetSpec[] = [
 const SHORTCUTS = [
   { keys: '⌘ / Ctrl + S', action: '保存草稿' },
   { keys: '⌘ / Ctrl + Shift + F', action: '专注写作' },
+  { keys: '⌘ / Ctrl + Shift + K', action: '命令面板' },
+  { keys: '⌘ / Ctrl + K', action: '插入链接' },
   { keys: '⌘ / Ctrl + B', action: '粗体' },
   { keys: '⌘ / Ctrl + I', action: '斜体' },
   { keys: '⌘ / Ctrl + E', action: '行内代码' },
-  { keys: '⌘ / Ctrl + K', action: '插入链接' },
 ]
 
-/** 基于 Tiptap 纯源码块的 MDX 编辑器，提供排版菜单、博客组件插入与字节状态栏。 */
+/** 基于 Tiptap 纯源码块的 MDX 编辑器，支持题头同纸滚动、大纲定位与精简排版工具栏。 */
 export function MarkdownEditor({
   value,
   onChange,
   disabled,
   scrollRef,
-  focusMode = false,
+  headerSlot,
+  contentClassName,
+  editorHandleRef,
 }: {
   value: string
   onChange: (value: string) => void
   disabled: boolean
   scrollRef?: RefObject<HTMLDivElement | null>
   focusMode?: boolean
+  headerSlot?: ReactNode
+  contentClassName?: string
+  editorHandleRef?: RefObject<MarkdownEditorHandle | null>
 }) {
+  const internalScrollRef = useRef<HTMLDivElement | null>(null)
+
+  const setScrollContainer = useCallback(
+    (node: HTMLDivElement | null) => {
+      internalScrollRef.current = node
+      if (scrollRef) scrollRef.current = node
+    },
+    [scrollRef],
+  )
+
   const editor = useEditor({
     extensions,
     content: sourceDocument(value),
@@ -235,7 +257,7 @@ export function MarkdownEditor({
         'aria-multiline': 'true',
         spellcheck: 'false',
         class:
-          'min-h-[460px] p-5 text-[14px] leading-7 text-foreground caret-primary selection:bg-primary/20 outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0',
+          'min-h-[12rem] py-1 font-mono text-[14px] leading-[1.85] text-foreground caret-primary selection:bg-primary/20 outline-none focus:outline-none focus-visible:outline-none focus-visible:ring-0',
       },
       handleDOMEvents: {
         keydown(view, event) {
@@ -266,23 +288,55 @@ export function MarkdownEditor({
     editor?.setEditable(!disabled)
   }, [editor, disabled])
 
-  const telemetry = useMemo(() => {
-    const bytes = new TextEncoder().encode(value).length
-    const lines = value ? value.split('\n').length : 0
-    const kb = (bytes / 1024).toFixed(1)
-    const ratio = bytes / MAX_POST_BYTES
-    return { bytes, lines, chars: value.length, kb, ratio }
-  }, [value])
+  useEffect(() => {
+    if (!editorHandleRef) return
+    if (!editor) {
+      editorHandleRef.current = null
+      return
+    }
+    editorHandleRef.current = {
+      focus: () => {
+        if (!editor.isDestroyed) editor.commands.focus('end')
+      },
+      jumpToOffset: (offset: number) => {
+        if (editor.isDestroyed) return
+        const maxPos = Math.max(1, editor.state.doc.content.size - 1)
+        const docTextLength = editor.state.doc.textContent.length
+        const clampedOffset = Math.max(0, Math.min(offset, docTextLength))
+        const pmPos = Math.max(1, Math.min(clampedOffset + 1, maxPos))
+
+        editor.chain().focus().setTextSelection(pmPos).run()
+
+        window.requestAnimationFrame(() => {
+          const container = internalScrollRef.current
+          if (!container || editor.isDestroyed) return
+          try {
+            const coords = editor.view.coordsAtPos(pmPos)
+            const containerRect = container.getBoundingClientRect()
+            const relativeTop = coords.top - containerRect.top + container.scrollTop
+            const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+            container.scrollTo({
+              top: Math.max(0, relativeTop - 72),
+              behavior: reducedMotion ? 'auto' : 'smooth',
+            })
+          } catch {
+            // 坐标计算异常时保留已聚焦选区
+          }
+        })
+      },
+    }
+    return () => {
+      editorHandleRef.current = null
+    }
+  }, [editor, editorHandleRef])
 
   return (
-    <div
-      data-mdx-editor="true"
-      className="flex min-w-0 flex-col overflow-hidden rounded-xl border border-hair bg-background/60"
-    >
+    <div data-mdx-editor="true" className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
       <Toolbar.Root
         aria-label="正文格式"
-        className="flex min-h-11 flex-wrap items-center gap-0.5 border-b border-hair bg-muted/35 px-2 py-1"
+        className="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-hair bg-muted/20 px-2 [scrollbar-width:none] sm:px-3 [&::-webkit-scrollbar]:hidden"
       >
+        {/* 组 1：结构与行内格式 */}
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -293,9 +347,9 @@ export function MarkdownEditor({
                     size="sm"
                     aria-label="标题级别"
                     disabled={disabled || !editor}
-                    className="h-9 gap-1 px-2 text-muted-foreground hover:text-foreground"
+                    className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
                   >
-                    <Heading2 />
+                    <Heading2 className="size-3.5" />
                     <ChevronDown className="size-3 opacity-60" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -326,9 +380,9 @@ export function MarkdownEditor({
                   aria-label={label}
                   disabled={disabled || !editor}
                   onClick={() => insertSnippet(editor, before, after)}
-                  className="text-muted-foreground hover:text-foreground"
+                  className="size-8 text-muted-foreground hover:text-foreground"
                 >
-                  <Icon />
+                  <Icon className="size-3.5" />
                 </Button>
               </Toolbar.Button>
             </TooltipTrigger>
@@ -338,8 +392,9 @@ export function MarkdownEditor({
           </Tooltip>
         ))}
 
-        <Toolbar.Separator className="mx-1 h-4 w-px bg-hair" />
+        <Toolbar.Separator className="mx-1 h-4 w-px shrink-0 bg-hair" />
 
+        {/* 组 2：段落与插图 */}
         <AiImagePicker
           label="从素材库插入正文"
           disabled={disabled || !editor}
@@ -356,10 +411,10 @@ export function MarkdownEditor({
               size="sm"
               disabled={disabled || !editor}
               aria-label="从素材库插入正文"
-              className="gap-1 px-2 text-muted-foreground hover:text-foreground"
+              className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
             >
-              <ImageIcon aria-hidden="true" />
-              插图
+              <ImageIcon className="size-3.5" aria-hidden="true" />
+              <span>插图</span>
             </Button>
           </Toolbar.Button>
         </AiImagePicker>
@@ -374,9 +429,9 @@ export function MarkdownEditor({
                   aria-label={label}
                   disabled={disabled || !editor}
                   onClick={() => insertSnippet(editor, before, after, block)}
-                  className="text-muted-foreground hover:text-foreground"
+                  className="size-8 text-muted-foreground hover:text-foreground"
                 >
-                  <Icon />
+                  <Icon className="size-3.5" />
                 </Button>
               </Toolbar.Button>
             </TooltipTrigger>
@@ -384,8 +439,9 @@ export function MarkdownEditor({
           </Tooltip>
         ))}
 
-        <Toolbar.Separator className="mx-1 h-4 w-px bg-hair" />
+        <Toolbar.Separator className="mx-1 h-4 w-px shrink-0 bg-hair" />
 
+        {/* 组 3：代码块、公式与 MDX 组件 */}
         <DropdownMenu>
           <Tooltip>
             <TooltipTrigger asChild>
@@ -396,9 +452,9 @@ export function MarkdownEditor({
                     size="sm"
                     aria-label="代码块模板"
                     disabled={disabled || !editor}
-                    className="h-9 gap-1 px-2 text-muted-foreground hover:text-foreground"
+                    className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
                   >
-                    <FileCode />
+                    <FileCode className="size-3.5" />
                     <ChevronDown className="size-3 opacity-60" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -429,9 +485,9 @@ export function MarkdownEditor({
                     size="sm"
                     aria-label="数学公式"
                     disabled={disabled || !editor}
-                    className="h-9 gap-1 px-2 text-muted-foreground hover:text-foreground"
+                    className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
                   >
-                    <Sigma />
+                    <Sigma className="size-3.5" />
                     <ChevronDown className="size-3 opacity-60" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -462,10 +518,10 @@ export function MarkdownEditor({
                     size="sm"
                     aria-label="MDX 组件"
                     disabled={disabled || !editor}
-                    className="h-9 gap-1 px-2 text-muted-foreground hover:text-foreground"
+                    className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
                   >
-                    <MessageSquareText />
-                    <span className="hidden text-xs sm:inline">组件</span>
+                    <MessageSquareText className="size-3.5" />
+                    <span className="hidden sm:inline">组件</span>
                     <ChevronDown className="size-3 opacity-60" />
                   </Button>
                 </DropdownMenuTrigger>
@@ -495,45 +551,46 @@ export function MarkdownEditor({
           </DropdownMenuContent>
         </DropdownMenu>
 
-        <Toolbar.Separator className="mx-1 h-4 w-px bg-hair" />
+        {/* 组 4：撤销、重做与快捷键参考 */}
+        <div className="ml-auto flex shrink-0 items-center gap-0.5 pl-2">
+          <Toolbar.Separator className="mr-1 h-4 w-px shrink-0 bg-hair" />
 
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Toolbar.Button asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="撤销"
-                disabled={disabled || !editor}
-                onClick={() => editor?.chain().focus().undo().run()}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <Undo2 />
-              </Button>
-            </Toolbar.Button>
-          </TooltipTrigger>
-          <TooltipContent sideOffset={8}>撤销</TooltipContent>
-        </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Toolbar.Button asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="撤销"
+                  disabled={disabled || !editor}
+                  onClick={() => editor?.chain().focus().undo().run()}
+                  className="size-8 text-muted-foreground hover:text-foreground"
+                >
+                  <Undo2 className="size-3.5" />
+                </Button>
+              </Toolbar.Button>
+            </TooltipTrigger>
+            <TooltipContent sideOffset={8}>撤销</TooltipContent>
+          </Tooltip>
 
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Toolbar.Button asChild>
-              <Button
-                variant="ghost"
-                size="icon-sm"
-                aria-label="重做"
-                disabled={disabled || !editor}
-                onClick={() => editor?.chain().focus().redo().run()}
-                className="text-muted-foreground hover:text-foreground"
-              >
-                <Redo2 />
-              </Button>
-            </Toolbar.Button>
-          </TooltipTrigger>
-          <TooltipContent sideOffset={8}>重做</TooltipContent>
-        </Tooltip>
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Toolbar.Button asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  aria-label="重做"
+                  disabled={disabled || !editor}
+                  onClick={() => editor?.chain().focus().redo().run()}
+                  className="size-8 text-muted-foreground hover:text-foreground"
+                >
+                  <Redo2 className="size-3.5" />
+                </Button>
+              </Toolbar.Button>
+            </TooltipTrigger>
+            <TooltipContent sideOffset={8}>重做</TooltipContent>
+          </Tooltip>
 
-        <div className="ml-auto">
           <Popover>
             <Tooltip>
               <TooltipTrigger asChild>
@@ -542,9 +599,9 @@ export function MarkdownEditor({
                     variant="ghost"
                     size="icon-sm"
                     aria-label="快捷键参考"
-                    className="text-muted-foreground hover:text-foreground"
+                    className="size-8 text-muted-foreground hover:text-foreground"
                   >
-                    <Keyboard />
+                    <Keyboard className="size-3.5" />
                   </Button>
                 </PopoverTrigger>
               </TooltipTrigger>
@@ -556,7 +613,7 @@ export function MarkdownEditor({
                 {SHORTCUTS.map((item) => (
                   <div key={item.keys} className="flex items-center justify-between gap-2">
                     <dt className="text-muted-foreground">{item.action}</dt>
-                    <dd className="rounded border border-hair bg-muted/50 px-1.5 py-0.5 font-mono text-xs text-foreground">
+                    <dd className="rounded border border-hair bg-muted/50 px-1.5 py-0.5 font-mono text-[11px] text-foreground">
                       {item.keys}
                     </dd>
                   </div>
@@ -567,30 +624,33 @@ export function MarkdownEditor({
         </div>
       </Toolbar.Root>
 
-      <div
-        ref={scrollRef}
-        className={`overflow-auto overscroll-contain transition-[height] duration-200 ${
-          focusMode ? 'h-[max(460px,calc(100dvh-16rem))]' : 'h-[max(460px,calc(100dvh-23rem))]'
-        }`}
-      >
-        <EditorContent editor={editor} />
-      </div>
-
-      <div className="flex flex-wrap items-center justify-between gap-2 border-t border-hair bg-muted/25 px-4 py-1.5 font-mono text-xs tabular-nums text-muted-foreground">
-        <span>
-          {telemetry.chars} 字符 · {telemetry.lines} 行
-        </span>
-        <span
-          className={
-            telemetry.ratio > 1
-              ? 'font-medium text-destructive'
-              : telemetry.ratio > 0.85
-                ? 'text-amber-700 dark:text-amber-400'
-                : ''
-          }
+      <div ref={setScrollContainer} className="min-h-0 flex-1 overflow-y-auto overscroll-contain">
+        <div
+          className={cn(
+            'mx-auto flex min-h-full w-full max-w-[48rem] flex-col px-5 pt-6 sm:px-8 sm:pt-8',
+            contentClassName,
+          )}
         >
-          {telemetry.kb} / 1024 KB
-        </span>
+          {headerSlot}
+          <div className="relative min-w-0 flex-1">
+            {!value && (
+              <p
+                aria-hidden="true"
+                className="pointer-events-none absolute top-1 left-0 font-mono text-[14px] leading-[1.85] text-muted-foreground/55 select-none"
+              >
+                在此撰写正文，支持 Markdown 与 MDX 组件…
+              </p>
+            )}
+            <EditorContent editor={editor} className="min-w-0" />
+          </div>
+          <div
+            aria-hidden="true"
+            onClick={() => {
+              if (!disabled) editor?.commands.focus('end')
+            }}
+            className="min-h-32 flex-1 cursor-text pb-32"
+          />
+        </div>
       </div>
     </div>
   )

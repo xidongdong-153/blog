@@ -196,6 +196,13 @@ export function PostList({
     }
   }, [])
 
+  function cancelDebounce() {
+    if (debounceTimerRef.current) {
+      window.clearTimeout(debounceTimerRef.current)
+      debounceTimerRef.current = null
+    }
+  }
+
   function navigateWithSearch(nextQuery: string, replace = true) {
     const target = buildPostsUrl({ status, category, query: nextQuery })
     startFilter(() => {
@@ -205,10 +212,7 @@ export function PostList({
   }
 
   function clearSearch() {
-    if (debounceTimerRef.current) {
-      window.clearTimeout(debounceTimerRef.current)
-      debounceTimerRef.current = null
-    }
+    cancelDebounce()
     setSearchValue('')
     if (query.trim()) {
       navigateWithSearch('', true)
@@ -319,6 +323,7 @@ export function PostList({
                 key={item.value}
                 href={buildPostsUrl({ status: item.value, category, query: searchValue })}
                 aria-current={active ? 'page' : undefined}
+                onClick={cancelDebounce}
                 className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-2.5 text-xs font-medium whitespace-nowrap transition-colors focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-ring ${
                   active
                     ? 'border-hair bg-card text-foreground shadow-2xs'
@@ -344,6 +349,7 @@ export function PostList({
           <Select
             value={category || 'all'}
             onValueChange={(next) => {
+              cancelDebounce()
               const nextCategory = next === 'all' ? '' : next
               startFilter(() => router.push(buildPostsUrl({ status, category: nextCategory, query: searchValue })))
             }}
@@ -367,10 +373,7 @@ export function PostList({
             className="relative min-w-0 flex-1 sm:w-64 sm:flex-initial"
             onSubmit={(event) => {
               event.preventDefault()
-              if (debounceTimerRef.current) {
-                window.clearTimeout(debounceTimerRef.current)
-                debounceTimerRef.current = null
-              }
+              cancelDebounce()
               navigateWithSearch(searchValue, false)
             }}
           >
@@ -399,7 +402,7 @@ export function PostList({
               onChange={(event) => {
                 const next = event.target.value
                 setSearchValue(next)
-                if (debounceTimerRef.current) window.clearTimeout(debounceTimerRef.current)
+                cancelDebounce()
                 debounceTimerRef.current = window.setTimeout(() => {
                   debounceTimerRef.current = null
                   if (next.trim() !== query.trim()) {
@@ -425,6 +428,25 @@ export function PostList({
               </button>
             )}
           </form>
+
+          {hasFilters && (
+            <Button
+              asChild
+              variant="ghost"
+              size="sm"
+              className="h-9 shrink-0 px-2.5 text-xs text-muted-foreground hover:text-foreground"
+            >
+              <Link
+                href="/admin/posts"
+                onClick={() => {
+                  cancelDebounce()
+                  setSearchValue('')
+                }}
+              >
+                重置筛选
+              </Link>
+            </Button>
+          )}
         </div>
       </div>
 
@@ -441,7 +463,7 @@ export function PostList({
 
       {/* 文章台账 */}
       <div aria-busy={busy || filtering} className="overflow-hidden rounded-xl border border-hair bg-card">
-        <div className="hidden grid-cols-[minmax(0,1fr)_11.5rem_4.5rem_7rem_8.5rem] gap-4 border-b border-hair bg-muted/30 px-5 py-2.5 text-xs font-medium text-muted-foreground md:grid">
+        <div className="hidden grid-cols-[minmax(0,1fr)_9.5rem_4.5rem_6.5rem_8.5rem] gap-4 border-b border-hair bg-muted/30 px-5 py-2.5 text-xs font-medium text-muted-foreground md:grid">
           <span>文章</span>
           <span>状态</span>
           <span>分类</span>
@@ -471,7 +493,7 @@ export function PostList({
               return (
                 <li
                   key={post.id}
-                  className="grid min-w-0 gap-x-4 gap-y-2.5 px-5 py-3 transition-colors hover:bg-muted/25 md:grid-cols-[minmax(0,1fr)_11.5rem_4.5rem_7rem_8.5rem] md:items-center"
+                  className="grid min-w-0 gap-x-4 gap-y-2.5 px-5 py-3 transition-colors hover:bg-muted/25 md:grid-cols-[minmax(0,1fr)_9.5rem_4.5rem_6.5rem_8.5rem] md:items-center"
                 >
                   <div className="min-w-0">
                     <Link
@@ -512,7 +534,6 @@ export function PostList({
                     <StatusPill tone={post.published ? 'ok' : 'muted'} dot>
                       {post.published ? '已发布' : '草稿'}
                     </StatusPill>
-                    <span className="font-mono text-xs tabular-nums text-muted-foreground">r{post.revision}</span>
                     {post.published && post.hasUnpublishedChanges && <StatusPill tone="warn">待发布更新</StatusPill>}
                   </div>
 
@@ -557,23 +578,25 @@ export function PostList({
         )}
       </div>
 
-      <nav aria-label="文章列表分页" className="flex items-center justify-between border-t border-hair pt-4 text-sm">
-        <span className="font-mono text-xs tabular-nums text-muted-foreground">
-          第 {data.page} / {data.totalPages} 页
-        </span>
-        <div className="flex gap-2">
-          {data.page > 1 && (
-            <Button asChild variant="outline" size="sm">
-              <Link href={buildPostsUrl({ status, category, query: searchValue, page: data.page - 1 })}>上一页</Link>
-            </Button>
-          )}
-          {data.page < data.totalPages && (
-            <Button asChild variant="outline" size="sm">
-              <Link href={buildPostsUrl({ status, category, query: searchValue, page: data.page + 1 })}>下一页</Link>
-            </Button>
-          )}
-        </div>
-      </nav>
+      {(data.totalPages > 1 || data.page > 1) && (
+        <nav aria-label="文章列表分页" className="flex items-center justify-between border-t border-hair pt-4 text-sm">
+          <span className="font-mono text-xs tabular-nums text-muted-foreground">
+            第 {data.page} / {data.totalPages} 页
+          </span>
+          <div className="flex gap-2">
+            {data.page > 1 && (
+              <Button asChild variant="outline" size="sm">
+                <Link href={buildPostsUrl({ status, category, query: searchValue, page: data.page - 1 })}>上一页</Link>
+              </Button>
+            )}
+            {data.page < data.totalPages && (
+              <Button asChild variant="outline" size="sm">
+                <Link href={buildPostsUrl({ status, category, query: searchValue, page: data.page + 1 })}>下一页</Link>
+              </Button>
+            )}
+          </div>
+        </nav>
+      )}
 
       {pending && (
         <PostConfirmDialog

@@ -45,6 +45,7 @@ export function PostConfirmDialog({
       }}
     >
       <AlertDialogContent
+        className="border-hair bg-card font-sans shadow-[var(--surface-shadow)]"
         onEscapeKeyDown={(event) => {
           if (busy) event.preventDefault()
         }}

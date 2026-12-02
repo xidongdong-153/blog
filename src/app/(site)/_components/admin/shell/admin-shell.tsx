@@ -14,10 +14,14 @@ import { AdminSidebar } from './admin-sidebar'
 
 const SIDEBAR_STORAGE_KEY = 'admin-sidebar-collapsed'
 
-function isAutoCollapseRoute(pathname: string): boolean {
+function isEditorRoute(pathname: string): boolean {
   if (pathname === '/admin/posts/new') return true
-  if (pathname === '/admin/ai' || pathname.startsWith('/admin/ai/')) return true
   return /^\/admin\/posts\/[^/]+\/edit$/.test(pathname)
+}
+
+function isAutoCollapseRoute(pathname: string): boolean {
+  if (isEditorRoute(pathname)) return true
+  return pathname === '/admin/ai' || pathname.startsWith('/admin/ai/')
 }
 
 function resolveRouteLabel(pathname: string): string {
@@ -41,9 +45,10 @@ interface AdminShellProps {
 /**
  * 方案 A 墨案工作台壳层：
  * - `/admin/.../preview` 保持纯净居中阅读视图；
+ * - 文章写作路由隐藏壳层顶栏并切换为全宽全高画布；
  * - 桌面端可折叠左侧轨 + 44px 粘性顶栏 + 内容画布；
  * - `< 768px` 自动切换为滑出抽屉侧栏；
- * - 全局 `⌘K` / `Ctrl+K` 命令面板与健康探活。
+ * - 全局 `⌘K` / `Ctrl+K`（正文编辑内 `⌘⇧K`）命令面板与健康探活。
  */
 export function AdminShell({ data, children }: AdminShellProps) {
   const pathname = usePathname()
@@ -84,7 +89,18 @@ export function AdminShell({ data, children }: AdminShellProps) {
 
     const handleGlobalKeyDown = (event: KeyboardEvent) => {
       if (event.isComposing || event.keyCode === 229) return
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {
+      if (event.defaultPrevented) return
+      if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === 'k') {
+        const targetEl =
+          event.target instanceof HTMLElement
+            ? event.target
+            : event.target instanceof Node
+              ? event.target.parentElement
+              : null
+        const isInMdxEditor = Boolean(targetEl && (targetEl.isContentEditable || targetEl.closest('[data-mdx-editor]')))
+        if (!event.shiftKey && isInMdxEditor) {
+          return
+        }
         event.preventDefault()
         setPaletteOpen((prev) => !prev)
       }
@@ -131,17 +147,26 @@ export function AdminShell({ data, children }: AdminShellProps) {
     )
   }
 
+  const editorRoute = isEditorRoute(pathname)
   const routeLabel = resolveRouteLabel(pathname)
   const showQuickWrite = pathname !== '/admin/posts/new'
 
   return (
-    <div data-slot="admin-shell" className="flex min-h-screen bg-background font-sans text-foreground">
+    <div
+      data-slot="admin-shell"
+      className={
+        editorRoute
+          ? 'flex h-dvh overflow-hidden bg-background font-sans text-foreground'
+          : 'flex min-h-screen bg-background font-sans text-foreground'
+      }
+    >
       {/* 桌面端固定左侧轨 */}
       <aside
+        data-slot="admin-sidebar"
         aria-label="后台侧边栏"
-        className={`hidden shrink-0 border-r border-hair bg-muted/35 transition-[width] duration-[180ms] ease-out motion-reduce:transition-none md:sticky md:top-0 md:block md:h-screen ${
-          collapsed ? 'w-14' : 'w-[220px]'
-        }`}
+        className={`hidden shrink-0 border-r border-hair bg-muted/35 transition-[width] duration-[180ms] ease-out motion-reduce:transition-none md:sticky md:top-0 md:block ${
+          editorRoute ? 'md:h-full' : 'md:h-screen'
+        } ${collapsed ? 'w-14' : 'w-[220px]'}`}
       >
         <AdminSidebar data={data} collapsed={collapsed} onToggleCollapse={toggleCollapse} />
       </aside>
@@ -172,52 +197,69 @@ export function AdminShell({ data, children }: AdminShellProps) {
       )}
 
       {/* 右侧主区域 */}
-      <div className="flex min-w-0 flex-1 flex-col">
-        <header className="sticky top-0 z-30 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-hair bg-muted/35 px-4 backdrop-blur-md sm:px-6">
-          <div className="flex min-w-0 items-center gap-2.5">
-            <button
-              type="button"
-              onClick={() => setMobileOpen(true)}
-              aria-label="打开导航菜单"
-              className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring md:hidden"
-            >
-              <Menu className="size-4" aria-hidden="true" />
-            </button>
-            <span className="truncate text-xs font-medium text-muted-foreground">工作台</span>
-            <span aria-hidden="true" className="text-xs text-muted-foreground/50">
-              /
-            </span>
-            <span className="truncate text-xs font-semibold text-foreground">{routeLabel}</span>
-          </div>
+      <div
+        className={
+          editorRoute ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden' : 'flex min-w-0 flex-1 flex-col'
+        }
+      >
+        {!editorRoute && (
+          <header
+            data-slot="admin-topbar"
+            className="sticky top-0 z-30 flex h-11 shrink-0 items-center justify-between gap-3 border-b border-hair bg-muted/35 px-4 backdrop-blur-md sm:px-6"
+          >
+            <div className="flex min-w-0 items-center gap-2.5">
+              <button
+                type="button"
+                onClick={() => setMobileOpen(true)}
+                aria-label="打开导航菜单"
+                className="inline-flex size-8 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring md:hidden"
+              >
+                <Menu className="size-4" aria-hidden="true" />
+              </button>
+              <span className="truncate text-xs font-medium text-muted-foreground">工作台</span>
+              <span aria-hidden="true" className="text-xs text-muted-foreground/50">
+                /
+              </span>
+              <span className="truncate text-xs font-semibold text-foreground">{routeLabel}</span>
+            </div>
 
-          <div className="flex shrink-0 items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setPaletteOpen(true)}
-              aria-label="打开命令面板"
-              className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-hair bg-background/80 px-2.5 text-xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
-            >
-              <Search className="size-3.5" aria-hidden="true" />
-              <span className="hidden sm:inline">命令与检索</span>
-              <kbd className="hidden rounded border border-hair bg-muted/60 px-1 py-0.5 font-mono text-[10px] leading-none sm:inline">
-                ⌘K
-              </kbd>
-            </button>
+            <div className="flex shrink-0 items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setPaletteOpen(true)}
+                aria-label="打开命令面板"
+                className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-hair bg-background/80 px-2.5 text-xs text-muted-foreground transition-colors hover:bg-card hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              >
+                <Search className="size-3.5" aria-hidden="true" />
+                <span className="hidden sm:inline">命令与检索</span>
+                <kbd className="hidden rounded border border-hair bg-muted/60 px-1 py-0.5 font-mono text-[10px] leading-none sm:inline">
+                  ⌘K
+                </kbd>
+              </button>
 
-            <AdminHealthPopover initialHealth={data.initialHealth} />
+              <AdminHealthPopover initialHealth={data.initialHealth} />
 
-            {showQuickWrite && (
-              <Button asChild size="sm" className="h-8 px-2.5">
-                <Link href="/admin/posts/new">
-                  <PenLine className="size-3.5" aria-hidden="true" />
-                  <span className="hidden sm:inline">新建文章</span>
-                </Link>
-              </Button>
-            )}
-          </div>
-        </header>
+              {showQuickWrite && (
+                <Button asChild size="sm" className="h-8 px-2.5">
+                  <Link href="/admin/posts/new">
+                    <PenLine className="size-3.5" aria-hidden="true" />
+                    <span className="hidden sm:inline">新建文章</span>
+                  </Link>
+                </Button>
+              )}
+            </div>
+          </header>
+        )}
 
-        <main className="mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 lg:px-8">{children}</main>
+        <main
+          className={
+            editorRoute
+              ? 'flex min-h-0 min-w-0 flex-1 flex-col overflow-hidden'
+              : 'mx-auto w-full max-w-7xl flex-1 px-4 py-5 sm:px-6 lg:px-8'
+          }
+        >
+          {children}
+        </main>
       </div>
 
       <AdminCommandPalette open={paletteOpen} onOpenChange={setPaletteOpen} posts={data.commandPosts} />

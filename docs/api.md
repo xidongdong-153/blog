@@ -6,7 +6,7 @@ paths:
   - 'src/app/api/**'
   - 'src/app/.well-known/**'
   - 'src/app/(site)/oauth/mcp/**'
-  - 'src/app/(site)/admin/mcp/**'
+  - 'src/app/(admin)/admin/mcp/**'
   - 'src/server/modules/**'
   - 'src/server/shared/response.ts'
   - 'src/server/infra/email.ts'

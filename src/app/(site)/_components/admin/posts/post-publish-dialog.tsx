@@ -94,14 +94,14 @@ export function PostPublishDialog({
       key: 'title',
       label: '标题',
       tone: trimmedTitle ? 'ok' : 'error',
-      detail: trimmedTitle || '缺少文章标题，点击前往填写',
+      detail: trimmedTitle || '缺少文章标题',
       onJump: () => triggerJump(onFocusTitle),
     },
     {
       key: 'description',
       label: '摘要',
       tone: trimmedDescription ? 'ok' : 'warn',
-      detail: trimmedDescription || '未填写摘要（可选建议，点击补充）',
+      detail: trimmedDescription || '未填写摘要（可选）',
       onJump: () => triggerJump(onFocusDescription),
     },
     {
@@ -109,11 +109,7 @@ export function PostPublishDialog({
       label: '文章地址',
       tone: slugValid ? 'ok' : 'error',
       mono: slugValid,
-      detail: slugValid
-        ? `/blog/${slug}`
-        : trimmedSlug
-          ? '文章地址格式无效，仅支持小写字母、数字和连字符（点击修改）'
-          : '未设置文章地址（点击前往设置）',
+      detail: slugValid ? `/blog/${slug}` : trimmedSlug ? '格式无效，仅支持小写字母、数字和连字符' : '未设置文章地址',
       onJump: () => triggerJump(() => onFocusInspectorField('post-slug')),
     },
     {
@@ -127,18 +123,14 @@ export function PostPublishDialog({
       key: 'cover',
       label: '封面图',
       tone: coverInvalid ? 'error' : trimmedCover ? 'ok' : 'muted',
-      detail: coverInvalid
-        ? '封面 URL 格式无效（点击修改）'
-        : trimmedCover
-          ? '已配置封面图'
-          : '未设置封面图（可选建议，点击配置）',
+      detail: coverInvalid ? '封面 URL 格式无效' : trimmedCover ? '已配置封面图' : '未设置封面图（可选）',
       onJump: () => triggerJump(() => onFocusInspectorField('post-cover')),
     },
     {
       key: 'unsaved',
       label: '未保存更改',
       tone: hasUnsavedChanges ? 'warn' : 'ok',
-      detail: hasUnsavedChanges ? '当前有未保存更改，确认发布时会自动保存工作稿' : '当前工作稿已保存',
+      detail: hasUnsavedChanges ? '有未保存更改，发布时将自动保存' : '工作稿已保存',
     },
   ]
 
@@ -151,6 +143,7 @@ export function PostPublishDialog({
       }}
     >
       <AlertDialogContent
+        className="border-hair bg-card font-sans shadow-[var(--surface-shadow)]"
         onEscapeKeyDown={(event) => {
           if (busy) event.preventDefault()
         }}
@@ -169,15 +162,13 @@ export function PostPublishDialog({
         <AlertDialogHeader>
           <AlertDialogTitle>{isPublished ? '发布文章更新' : '发布前就绪检查'}</AlertDialogTitle>
           <AlertDialogDescription className="leading-relaxed">
-            {hasBlockingIssues
-              ? '存在必须修正的检查项，点击对应条目可直接定位修改。'
-              : '确认以下发布检查项无误后，文章将保存并公开给访客访问。'}
+            {hasBlockingIssues ? '存在待修正项，选择对应条目可直接定位。' : '确认检查项无误后，文章将保存并公开。'}
           </AlertDialogDescription>
         </AlertDialogHeader>
 
         {!trimmedContent && <AdminCallout tone="error">正文内容为空，发布前请先编写文章正文。</AdminCallout>}
 
-        <ul className="divide-y divide-hair rounded-lg border border-hair bg-card">
+        <ul className="divide-y divide-hair overflow-hidden rounded-lg border border-hair bg-muted/25">
           {items.map((item) => {
             const isActionable = Boolean(item.onJump) && !busy
             const rowContent = (
@@ -187,7 +178,13 @@ export function PostPublishDialog({
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-medium text-foreground">{item.label}</span>
                     {isActionable && (
-                      <span className="inline-flex items-center gap-0.5 text-[11px] text-muted-foreground">
+                      <span
+                        className={`inline-flex shrink-0 items-center gap-0.5 text-[11px] ${
+                          item.tone === 'error'
+                            ? 'font-medium text-rose-700 dark:text-rose-400'
+                            : 'text-muted-foreground'
+                        }`}
+                      >
                         <span>{item.tone === 'error' ? '去修正' : '定位'}</span>
                         <ArrowUpRight className="size-3" aria-hidden="true" />
                       </span>
@@ -195,7 +192,7 @@ export function PostPublishDialog({
                   </div>
                   <p
                     className={`mt-0.5 truncate text-xs ${
-                      item.tone === 'error' ? 'text-destructive' : 'text-muted-foreground'
+                      item.tone === 'error' ? 'text-rose-700 dark:text-rose-400' : 'text-muted-foreground'
                     } ${item.mono ? 'font-mono' : ''}`}
                   >
                     {item.detail}
@@ -210,7 +207,7 @@ export function PostPublishDialog({
                   <button
                     type="button"
                     onClick={item.onJump}
-                    className="w-full cursor-pointer transition-colors hover:bg-muted/40 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
+                    className="w-full cursor-pointer transition-colors hover:bg-muted/55 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring"
                   >
                     {rowContent}
                   </button>

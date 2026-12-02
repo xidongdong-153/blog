@@ -37,20 +37,21 @@ flowchart TD
 
 ## 顶层路径
 
-| 路径                                 | 职责                                                                         |
-| ------------------------------------ | ---------------------------------------------------------------------------- |
-| `src/app/(site)/`                    | 公开页面和管理页；路由组不增加 URL 前缀                                      |
-| `src/app/(site)/_components/<功能>/` | 页面组件，按 site、home、blog、notes、comment、links、visitor、admin 分组    |
-| `src/server/modules/<域>/`           | posts、auth、comments、links、ai、presence、visitors、admin、system 业务模块 |
-| `src/server/infra/`                  | 数据库、模型客户端、凭据加密、邮件等跨模块基础设施                           |
-| `src/server/shared/`                 | 跨模块无状态工具，统一响应封装等                                             |
-| `src/lib/`                           | 内容读取、浏览器可用 Schema、日期、搜索与协议等入口                          |
-| `src/site.config.ts`                 | 站点标题、导航、社交链接与正式域名                                           |
-| `src/profile.config.ts`              | 个人简介、技术栈、经历与教育                                                 |
-| `content/notes/<slug>.md`            | 本地笔记；目录不存在时读取空列表                                             |
-| `content/drafts/`                    | 可选本地草稿，被 Git 忽略，不是公开内容源                                    |
-| `scripts/`                           | 数据库连通性检查、摘要同步等已有维护入口                                     |
-| `docs/`                              | 本项目的主题文档与索引                                                       |
+| 路径                                 | 职责                                                                                                                 |
+| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
+| `src/app/(site)/`                    | 公开页面；路由组不增加 URL 前缀                                                                                      |
+| `src/app/(admin)/`                   | 后台管理页面与独立工作台壳层（脱离公开页头、页脚与背景画布）                                                         |
+| `src/app/(site)/_components/<功能>/` | 页面组件，按 site、home、blog、notes、comment、links、visitor、admin（含 shell/overview/posts/ai/assets/mcp/ui）分组 |
+| `src/server/modules/<域>/`           | posts、auth、comments、links、ai、presence、visitors、admin、system 业务模块                                         |
+| `src/server/infra/`                  | 数据库、模型客户端、凭据加密、邮件等跨模块基础设施                                                                   |
+| `src/server/shared/`                 | 跨模块无状态工具，统一响应封装等                                                                                     |
+| `src/lib/`                           | 内容读取、浏览器可用 Schema、日期、搜索与协议等入口                                                                  |
+| `src/site.config.ts`                 | 站点标题、导航、社交链接与正式域名                                                                                   |
+| `src/profile.config.ts`              | 个人简介、技术栈、经历与教育                                                                                         |
+| `content/notes/<slug>.md`            | 本地笔记；目录不存在时读取空列表                                                                                     |
+| `content/drafts/`                    | 可选本地草稿，被 Git 忽略，不是公开内容源                                                                            |
+| `scripts/`                           | 数据库连通性检查、摘要同步等已有维护入口                                                                             |
+| `docs/`                              | 本项目的主题文档与索引                                                                                               |
 
 `content/blog/<slug>/post.mdx` 已不是线上内容源；本地文章通过后台导入为工作稿。编辑和发布契约见[内容管理](content.md)。笔记路径由 `process.cwd()` 锚定仓库根，不随源码目录移动。
 
@@ -58,9 +59,9 @@ flowchart TD
 
 ## 页面与组件放置
 
-页面文件用 `page.tsx` 和 default export，布局用 `layout.tsx`。根布局管 metadata 模板与主题防闪烁；站点布局放共享页头、页脚和背景。
+页面文件用 `page.tsx` 和 default export，布局用 `layout.tsx`。根布局管 metadata 模板与主题防闪烁；公开站点布局（`(site)/layout.tsx`）放共享页头、页脚和背景；后台路由组（`(admin)/layout.tsx` 与 `(admin)/admin/layout.tsx`）独立挂载 `AdminUiProvider`、站长鉴权与 `AdminShell` 工作台壳层。
 
-不在仓库根另建 `app/` 或 `pages/`，不建第二套 `src/components/`。页面私有组件不移到 `src/lib/`，也不按 ui/common 另建顶层组件分组。管理后台已有 `admin/ui/` 是 shadcn/Radix 基础组件目录，继续复用；AI 业务组件放 `admin/ai/`。
+不在仓库根另建 `app/` 或 `pages/`，不建第二套 `src/components/`。页面私有组件不移到 `src/lib/`，也不按 ui/common 另建顶层组件分组。管理后台复用 `admin/ui/`（Radix Primitives + Tailwind 基础控件）与 `admin/shell/`（壳层导航与命令面板），业务组件按域放 `admin/overview/`、`admin/posts/`、`admin/ai/`、`admin/assets/`、`admin/mcp/`。
 
 管理页面和 API 分别鉴权。服务端页面读取 session 并用 `isSiteAdmin` 校验站长，未登录或非站长调用 `notFound()` 隐蔽路由；metadata 禁止索引、跟随和缓存。不能只靠隐藏前端入口保护后台。
 

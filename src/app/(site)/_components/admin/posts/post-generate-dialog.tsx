@@ -17,6 +17,7 @@ import {
 } from '../ui/alert-dialog'
 import { Button } from '../ui/button'
 import { AdminCallout } from '../ui/callout'
+import { FormField } from '../ui/form-field'
 import { ShinyText } from '../ui/shiny-text'
 import { StarBorder } from '../ui/star-border'
 import { Textarea } from '../ui/textarea'
@@ -98,7 +99,7 @@ export function PostGenerateDialog({
     >
       <AlertDialogContent
         role="dialog"
-        className="max-h-[calc(100dvh_-_2rem)] max-w-[calc(100vw_-_2rem)] overflow-y-auto font-sans"
+        className="max-h-[calc(100dvh_-_2rem)] max-w-[calc(100vw_-_2rem)] overflow-y-auto border-hair bg-card font-sans shadow-[var(--surface-shadow)]"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           overviewRef.current?.focus()
@@ -121,22 +122,15 @@ export function PostGenerateDialog({
               <Sparkles aria-hidden="true" className="size-4 text-primary" />
               <span>AI 生成初稿</span>
             </AlertDialogTitle>
-            <AlertDialogDescription>根据内容概述填入文章属性与正文，生成后可继续编辑。</AlertDialogDescription>
+            <AlertDialogDescription>根据概述填入文章属性与正文，不会自动保存或发布。</AlertDialogDescription>
           </AlertDialogHeader>
 
-          <div className="flex min-w-0 flex-col gap-2">
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <label htmlFor="post-draft-overview" className="text-xs font-medium text-foreground">
-                内容概述 <span className="text-destructive">*</span>
-              </label>
-              <span
-                id="post-draft-overview-limit"
-                className="ml-auto font-mono text-xs tabular-nums text-muted-foreground"
-              >
-                {overview.length} / {MAX_DRAFT_OVERVIEW_LENGTH}
-              </span>
-            </div>
-
+          <FormField
+            label="内容概述"
+            htmlFor="post-draft-overview"
+            required
+            error={submittedEmpty && !overview.trim() ? '请输入内容概述' : undefined}
+          >
             <StarBorder active={generating} contentClassName="p-0.5">
               <Textarea
                 ref={overviewRef}
@@ -156,12 +150,22 @@ export function PostGenerateDialog({
               />
             </StarBorder>
 
-            {submittedEmpty && !overview.trim() && (
-              <p role="alert" className="text-xs text-destructive">
-                请输入内容概述
-              </p>
-            )}
-          </div>
+            <div className="flex items-center justify-between gap-2 pt-1">
+              {generating ? (
+                <p role="status" className="text-xs">
+                  <ShinyText>正在生成初稿，请稍候…</ShinyText>
+                </p>
+              ) : (
+                <span />
+              )}
+              <span
+                id="post-draft-overview-limit"
+                className="ml-auto font-mono text-[11px] tabular-nums text-muted-foreground"
+              >
+                {overview.length} / {MAX_DRAFT_OVERVIEW_LENGTH}
+              </span>
+            </div>
+          </FormField>
 
           {hasExistingContent && (
             <label
@@ -176,7 +180,7 @@ export function PostGenerateDialog({
                 onChange={(event) => setReplaceConfirmed(event.target.checked)}
                 className="mt-0.5 size-4 shrink-0 cursor-pointer rounded border-hair accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring disabled:cursor-not-allowed"
               />
-              <span>替换当前正文及相关文章属性，包括未保存的修改。生成后不会自动保存或发布。</span>
+              <span>替换当前正文及相关文章属性，包括未保存的修改。</span>
             </label>
           )}
 
@@ -193,12 +197,6 @@ export function PostGenerateDialog({
                 )}
               </div>
             </AdminCallout>
-          )}
-
-          {generating && (
-            <p role="status" className="text-xs">
-              <ShinyText>正在生成初稿，请稍候…</ShinyText>
-            </p>
           )}
 
           <AlertDialogFooter>

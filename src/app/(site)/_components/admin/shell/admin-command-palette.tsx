@@ -53,7 +53,7 @@ const PAGE_ROUTES = [
 ] as const
 
 /**
- * 后台全局命令面板（⌘K / Ctrl+K）：支持页面直达、文章按标题或 Slug 检索跳转以及快捷操作。
+ * 后台全局命令面板（⌘K / Ctrl+K，正文编辑内 ⌘⇧K）：支持页面直达、文章按标题或 Slug 检索跳转以及快捷操作。
  */
 export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandPaletteProps) {
   const router = useRouter()
@@ -99,6 +99,14 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
 
   const navigateTo = useCallback(
     (href: string) => {
+      const ev = new CustomEvent('admin:before-navigate', {
+        cancelable: true,
+        detail: { href },
+      })
+      if (!window.dispatchEvent(ev)) {
+        close()
+        return
+      }
       close()
       router.push(href)
     },

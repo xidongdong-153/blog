@@ -662,12 +662,9 @@ html:has([data-writer-focus='true']) #site-rock-impact-fx {
 
 html:has([data-writer-focus='true']) #site-header,
 html:has([data-writer-focus='true']) #site-footer,
-html:has([data-writer-focus='true']) [data-slot='admin-nav'] {
+html:has([data-writer-focus='true']) [data-slot='admin-sidebar'],
+html:has([data-writer-focus='true']) [data-slot='admin-topbar'] {
   display: none;
-}
-
-html:has([data-writer-focus='true']) main {
-  padding-block: 1rem;
 }
 
 body {

@@ -5,6 +5,8 @@ paths:
   - 'src/app/(site)/_components/**'
   - 'src/app/(site)/layout.tsx'
   - 'src/app/(site)/template.tsx'
+  - 'src/app/(admin)/layout.tsx'
+  - 'src/app/(admin)/admin/layout.tsx'
   - 'src/app/layout.tsx'
   - 'src/app/globals.css'
   - 'next.config.ts'
@@ -34,7 +36,7 @@ paths:
 - `src/app/(site)/_components/comment/comment-section.tsx`（社交登录、评论树读取、平铺回复与前台管理）
 - `src/app/(site)/_components/links/links-showcase.tsx` / `friends-vein-stage.tsx` / `friends-vein.ts` / `friend-links-directory.tsx` / `random-friend-button.tsx` / `friend-apply-modal.tsx`（友链分形石脉图、列表视图切换、随机访问与友链申请弹窗）
 
-MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 client。高频滚动联动场景（如 TOC 进度条）使用 `requestAnimationFrame` 直接更新 DOM 样式，避免高频触发 React 整树重渲染。`SiteHeader` 外框固定 `h-[4.5rem]` 占位消除切换重排，通过 `--header-p`（`0..1`）与 `--header-hide`（`0..1`）共用自停机指数阻尼 RAF 驱动顶置 72px 透明通栏、40px（移动端 48px）无框书眉尺（顶部柔雾羽化背板、站名/路径交叉淡化与两端渐隐发丝线）以及下滑滚动耦合退隐/停滚磁吸落定之间的连续过渡，同步直写游标 DOM 保持零滞后，`/admin` 保持常驻，不使用会引发页面重排的动态 margin。
+MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 client。高频滚动联动场景（如 TOC 进度条）使用 `requestAnimationFrame` 直接更新 DOM 样式，避免高频触发 React 整树重渲染。`SiteHeader` 外框固定 `h-[4.5rem]` 占位消除切换重排，通过 `--header-p`（`0..1`）与 `--header-hide`（`0..1`）共用自停机指数阻尼 RAF 驱动顶置 72px 透明通栏、40px（移动端 48px）无框书眉尺（顶部柔雾羽化背板、站名/路径交叉淡化与两端渐隐发丝线）以及下滑滚动耦合退隐/停滚磁吸落定之间的连续过渡，同步直写游标 DOM 保持零滞后，不使用会引发页面重排的动态 margin。
 
 判断标准：组件要 `useState` / `useEffect` / 浏览器 API 才转 client；只展示数据、拼接 className 的都留在 server（如 `PaperSurface`、`PageHeader`、`SiteFooter`、`PostCard`、`NoteCard`）。client 边界收得越小越好，不要为了方便把整棵子树标成 client。
 
@@ -138,35 +140,44 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
 
 ## Admin 通用界面与表单约定
 
-适用于 `/admin` 下全部后台页面（控制台、文章管理与编辑器、MCP、AI 及后续新增后台页），作为后台界面与基础表单组件的唯一约定来源：
+适用于 `/admin` 下全部后台页面（总览、实时监控、文章管理与编辑器、素材库、AI、MCP 及后续新增后台页），作为后台界面与基础表单组件的唯一约定来源：
 
-- **色彩与外框**：复用全站语义 token（`background`、`foreground`、`card`、`muted`、`muted-foreground`、`primary`、`border`、`hair`）与双主题配色，不硬编码底色。`/admin/layout.tsx` 统一提供 `max-w-7xl` 外框；内容区块卡片统一采用 `rounded-xl border border-hair bg-card/88`，避免多层嵌套卡片与无意义阴影叠加。
+- **独立后台壳层（`AdminShell`）与外框**：
+  - 后台路由独立置于 `src/app/(admin)/`，脱离公开页头、页脚与全站背景画布。`src/app/(admin)/layout.tsx` 挂载 `AdminUiProvider`，`src/app/(admin)/admin/layout.tsx` 校验站长权限并装配 `AdminShell`（`admin/shell/admin-shell.tsx`）。
+  - `AdminShell` 提供桌面端可折叠左侧轨（`AdminSidebar`，`220px` / 折叠 `56px`，折叠态持久化至 `localStorage`；编辑路由与 `/admin/ai` 默认自动收窄）、`44px` 粘性顶栏（路由面包屑、命令面板入口、`AdminHealthPopover` 遥测探活与快捷「新建文章」）、`< 768px` 移动端滑出侧栏抽屉（`z-[90]`）与全局命令面板（`AdminCommandPalette`，`z-[100]`）。
+  - 普通后台页主区域由 `AdminShell` 统一提供 `max-w-7xl` 外框；复用全站语义 token 与双主题配色，不硬编码底色，内容区块卡片采用 `rounded-xl border border-hair bg-card`（或 `bg-card/88`），避免多层嵌套卡片与无意义阴影叠加。
+  - **编辑路由与外部预览路由例外**：`/admin/posts/new` 与 `/admin/posts/[id]/edit` 自动隐藏壳层顶栏并切换为 `h-dvh overflow-hidden` 全视口画布，由编辑器单行融合顶栏接管操作；专注写作态（`data-writer-focus="true"`）进一步联动 `globals.css` 隐藏壳层侧栏与顶栏。`/admin/posts/[id]/preview` 使用纯净居中预览壳层，不渲染侧栏、顶栏与命令面板。
+- **快捷键分工**：
+  - 后台全局按 `⌘K` / `Ctrl+K` 唤起 `AdminCommandPalette`（支持页面跳转、按标题/Slug 检索文章与快捷操作，路由跳转前派发可取消的 `admin:before-navigate` 事件供编辑器拦截未保存离开）。
+  - 当焦点位于正文编辑器（`contentEditable` 或 `[data-mdx-editor]`）内时，`⌘K` / `Ctrl+K` 留给编辑器插入 Markdown 链接，改由 `⌘⇧K` / `Ctrl+Shift+K` 唤起命令面板。文章写作台其余快捷键与交互细节见[内容管理](content.md#编辑预览与-mdx)。
 - **桌面端布局**：配置类页面不把单列表单强行限窄导致右侧大面积留白；桌面端优先采用全宽双栏（如 `lg:grid-cols-[minmax(0,1fr)_22rem]`，左主表单、右吸顶状态/摘要与影响范围），窄屏自动回落为单列。
-- **基础表单控件（`admin/ui/`）**：所有后台页面统一复用 `src/app/(site)/_components/admin/ui/` 中的共享控件（`Button`、`Input`、`Textarea`、`Select`、`Switch`、`Tabs`、`Popover`、`Collapsible`、`AlertDialog`、`DropdownMenu`、`DatePicker` 等），不另造同义控件。
-  - `Input`、`Textarea` 及组合输入框容器默认采用 `border-hair` + `bg-muted/45`，**移除聚焦/选中高亮边框与外轮廓**（不加 `focus:border-primary/*`、`focus-visible:outline-*` 或 `focus-within:ring-*`），聚焦仅保留柔和底色变化（`focus:bg-card/90`）。
-  - 文本域在多行编辑场景保留清晰行高与内边距，校验错误保持红色语义提示并贴近出错字段或提交栏。
+- **基础表单控件与复用边界（`admin/ui/`）**：所有后台页面统一复用 `src/app/(site)/_components/admin/ui/` 中的共享控件（`Button`、`Input`、`Textarea`、`Select`、`Switch`、`Tabs`、`Popover`、`Collapsible`、`AlertDialog`、`DropdownMenu`、`DatePicker`、`SideDrawer` 等），不另造同义控件：
+  - `Input`、`Textarea` 默认采用 `border-hair` + `bg-muted/45`，悬停 `bg-muted/65`，聚焦转为 `bg-card/90` 并提供柔和主色焦点环（`focus-visible:border-primary focus-visible:ring-2 focus-visible:ring-primary/20`）；校验失败使用 `aria-invalid` 红色语义边框与文字。
+  - `FormField`（`form-field.tsx`，同文件提供未保存底部粘性操作条 `DirtyBar`）：统一标签、必填星标、只读锁定标识（如已发布文章的 slug）、辅助说明与 `role="alert"` 错误反馈。
+  - `AdminPageHeader`（`page-header.tsx`）：用于普通后台页的单行紧凑页头（`title`、`meta`、`actions`），无英文眉标装饰；文章写作台等全视口融合顶栏路由不使用该组件。
+  - `StatusPill`（`status-pill.tsx`）：紧凑语义状态胶囊（`ok` / `warn` / `error` / `muted` / `primary`，可选 `dot`），用于发布状态、健康探活与校验结果。
+  - `AdminCallout`（`callout.tsx`）：`1px` 全边框配柔和语义底色提示横幅（`info` / `warn` / `error` / `ok`），不使用厚左边框，用于页面级错误与状态反馈。
 - **弹框与浮层分流**：
-  - 危险操作与二次确认（删除、清空、清除凭据等）使用 `admin/ui/alert-dialog.tsx`，说明操作对象与不可逆后果。
-  - 独立配置/编辑类弹框（如助手配置）复用站内搜索同款 `site/use-search-motion.ts`、`PaperSurface` 与 `site/overlay-scroll-lock.ts`，采用居中磨砂遮罩、固定顶栏（含 `Esc` 提示与关闭按钮）、可滚动主体与固定底栏，支持 `Esc`/点击遮罩关闭、Tab 焦点捕获与关闭后焦点归还。
-  - 通过 `createPortal(..., document.body)` 挂载的后台弹框不得依赖局部 Provider（如 `AiThemeProvider`）提供的 CSS token，内部排版、间距与字阶直接使用标准 Tailwind。
+  - 危险操作与二次确认（删除、清空、发布前检查、未保存离开、清除凭据等）使用 `admin/ui/alert-dialog.tsx`（`z-[80]`），说明操作对象与后果。
+  - 右侧工作抽屉（文章属性、文章 Agent 助手配置等）统一使用 `admin/ui/side-drawer.tsx`（`SideDrawer`）：经 `createPortal(..., document.body)` 挂载于 `z-[75]`（位于 `z-[80]` 的 Radix `Select` / `Popover` / `DropdownMenu` / `AlertDialog` / `Tooltip` 与 `z-[100]` 的命令面板之下），提供 `180ms` 显隐过渡、滚动锁与焦点捕获/归还；当抽屉内部打开嵌套 Radix 弹层或命令面板时，`Esc` 与 `Tab` 自动让位于内层浮层，保证逐层 `Esc` 关闭不误关整个抽屉。
+  - 通过 `createPortal(..., document.body)` 挂载的后台弹框与抽屉直接使用标准 Tailwind 与全站语义 token，不依赖局部样式 Provider。
 - **表单流程与文案**：
   - 字段按真实依赖顺序从上到下分组（例如先连接与凭据、再拉取与选择），禁用态在旁侧写明前置条件，不默默置灰。
   - 强依赖的多步操作（如保存并验证）合并为单一主路径按钮并实时展示阶段文案，同时保留「仅保存」「放弃修改」等次操作；成功与错误反馈放在操作栏上方就近提示。
-  - 标题直接写模块名称，不堆砌装饰性英文 eyebrow/kicker；不向界面暴露内部并发锁字段（如 `版本 rN`）或研发视角标签。
-- **样式技术栈边界**：新增后台页面与通用组件优先使用标准 Tailwind + `admin/ui/`；不再为普通后台页引入新的 Radix Themes 依赖，避免样式体系混用。
-
-- **素材库**在 `/admin/assets` 管理图片。类型、公开状态和搜索词写入 URL，首屏由 RSC 读取，后续页按游标续读。详情浮层复用 `site/use-overlay-motion.ts`、`PaperSurface` 与 `site/overlay-scroll-lock.ts`，从缩略图展开并归还焦点。删除使用共享 `AlertDialog`。
+  - 标题直接写模块名称，不堆砌装饰性英文 eyebrow/kicker；不向界面暴露内部并发锁字段（如 `rN` / `版本 rN`）或研发视角标签。
+- **样式技术栈边界**：后台页面与通用组件全面使用标准 Tailwind + `admin/ui/`（Radix Primitives），不再引入 Radix Themes 依赖，避免样式体系混用。
+- **素材库**在 `/admin/assets` 管理图片。类型、公开状态和搜索词写入 URL，首屏由 RSC 读取，后续页按游标续读。详情浮层复用 `site/use-overlay-motion.ts`、`PaperSurface` 与 `site/overlay-scroll-lock.ts`（`z-[100]`），从缩略图展开并归还焦点。删除使用共享 `AlertDialog`。
 
 ## Admin AI 组件
 
 在遵循上方「Admin 通用界面与表单约定」的基础上，`/admin/ai`（`_components/admin/ai/`）的特有约定如下：
 
-- 顶层提供 **文章 Agent** 与 **模型配置** 两个 Tab。默认直达文章 Agent 对话，`?tab=models` 直达模型配置。
-- 工作区主体挂载 `AiThemeProvider` 同步站点明暗主题；`ai-agent-config-panel.tsx` 负责助手配置弹框，内含系统提示词（支持「恢复默认」与「放弃修改」）及原 Tool 能力开关与折叠的输入/输出说明。
+- 顶层提供 **文章 Agent**、**模型配置**（`?tab=models`）与 **图片生成**（`?tab=images`）三个 Tab，默认直达文章 Agent 对话。
+- `ai-agent-config-panel.tsx` 复用共享 `SideDrawer`（`width="lg"`）作为右侧助手配置抽屉，内含系统提示词（支持「恢复默认」与「放弃修改」）及原 Tool 能力开关与折叠的输入/输出说明。
 - **默认模型配置**（`ai-summary-settings-form.tsx`、`use-model-settings.ts`）：第 1 步「连接与凭据」提供常见服务商快捷预设、随协议联动的地址示例及更换域名不沿用旧 Key 提醒；第 2 步「选择模型」支持自由输入与可搜索弹窗挑选（保存保留已拉取列表）；主操作「保存并测试启用」按顺序调用 `PUT /summary-config` 与 `POST /summary-config/check`，右栏吸顶展示当前模型、接口协议、服务域名、凭据掩码、上次验证时间（`checkedAt`）与共用范围。
-- **对话与气泡排版**（`ai-conversation.tsx`、`ai-tool-message.tsx`）：1 对 1 私聊去掉每条消息上方的重复名字行，头像与气泡顶部对齐；统一合并空助手消息与加载占位，避免流式首字前或提前停止后出现双头像或空行。用户气泡采用松烟墨青渐变（深色模式转为低饱和青玄墨沁玻璃底与细青边），助手气泡与思考态对齐 `PaperSurface` 纸面质感并附带悬停复制按钮。快捷写作工具（生成文章初稿 / 提炼文章摘要 / 生成图片）以可取消的任务标签挂载在输入框上方，不覆盖已有输入。
+- **对话与气泡排版**（`ai-conversation.tsx`、`ai-tool-message.tsx`）：1 对 1 私聊去掉每条消息上方的重复名字行，头像与气泡顶部对齐；统一合并空助手消息与加载占位，避免流式首字前或提前停止后出现双头像或空行。用户气泡采用松烟墨青渐变（深色模式转为低饱和青玄墨沁玻璃底与细青边），助手气泡与思考态对齐纸面质感并附带悬停复制按钮。快捷写作工具（查找文章 / 生成文章初稿 / 生成文章摘要 / 生成图片）以可取消的任务标签挂载在输入框上方，不覆盖已有输入。
 - 对话、输入、Agent 配置和模型表单状态由 `AiWorkspace` 持有，切换 Tabs 不丢状态；新建对话在存在消息时弹确认框，并说明已保存草稿不受影响。使用 AI SDK 官方 `useChat` 与 typed tool parts；仅成功且通过 schema 校验的完整初稿显示保存入口，普通 Enter 换行、Ctrl/Meta+Enter 发送、输入法组合期间不发送。
-- 窄屏同时检查滚动区内部内容的实际宽度：聊天竖向滚动区局部约束 `.rt-ScrollAreaViewport > div` 宽度，不全局改写库样式，确保长中文、模型 ID 与工具结果在 viewport 内完整换行。AI 错误按稳定 code 选择恢复入口，不通过提示文案匹配；接口、存储与取消边界见[AI 模型与写作](ai.md)。
+- 窄屏需检查聊天滚动区内部内容的实际宽度，确保长中文、模型 ID 与工具结果在 viewport 内完整换行。AI 错误按稳定 code 选择恢复入口，不通过提示文案匹配；接口、存储与取消边界见[AI 模型与写作](ai.md)。
 
 ## Metadata
 
@@ -202,17 +213,17 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
 
 来源：用户确认搜索按钮展开／收回效果后，要求所有应用内浮层沿用这一交互。浮层从真实触发按钮、链接或图片的位置展开，关闭时收回原入口；无固定触发入口的通知按自身位置展开与收起。
 
-| 类型                                                        | 入口与实现                                                                               |
-| ----------------------------------------------------------- | ---------------------------------------------------------------------------------------- |
-| 搜索、登录、友链申请                                        | `site/command-search-modal.tsx`、`site/auth-modal.tsx`、`links/friend-apply-modal.tsx`   |
-| 图片灯箱、移动文章目录                                      | `blog/image-zoom.tsx`、`blog/floating-action-group.tsx`；图片以原图为起终点              |
-| 页头文章预览、移动导航、账号菜单                            | `site/site-header.tsx`、`site/header-auth.tsx`                                           |
-| 工位、访客与文章在读说明                                    | `home/presence.tsx`、`visitor/visitor-stats.tsx`、`visitor/article-viewer-count.tsx`     |
-| 年度记录节点、首页图标标签                                  | `home/yearly-timeline.tsx`、`home/hero.tsx`                                              |
-| 后台确认框、下拉及子菜单、日历与快捷键浮窗、Tooltip、Select | `admin/ui/` 共享组件；覆盖文章管理、编辑器和 AI 设置入口                                 |
-| 后台图片详情                                                | `admin/assets/image-detail-dialog.tsx`；从缩略图展开并收回                               |
-| 后台文章 Agent 配置弹框                                     | `admin/ai/ai-agent-config-panel.tsx`；复用 `site/use-search-motion.ts` 与 `PaperSurface` |
-| 后台文章属性抽屉、通知                                      | `admin/posts/post-editor.tsx`、`admin/admin-ui-provider.tsx`                             |
+| 类型                                                        | 入口与实现                                                                                                     |
+| ----------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------- |
+| 搜索、登录、友链申请                                        | `site/command-search-modal.tsx`、`site/auth-modal.tsx`、`links/friend-apply-modal.tsx`                         |
+| 图片灯箱、移动文章目录                                      | `blog/image-zoom.tsx`、`blog/floating-action-group.tsx`；图片以原图为起终点                                    |
+| 页头文章预览、移动导航、账号菜单                            | `site/site-header.tsx`、`site/header-auth.tsx`                                                                 |
+| 工位、访客与文章在读说明                                    | `home/presence.tsx`、`visitor/visitor-stats.tsx`、`visitor/article-viewer-count.tsx`                           |
+| 年度记录节点、首页图标标签                                  | `home/yearly-timeline.tsx`、`home/hero.tsx`                                                                    |
+| 后台确认框、下拉及子菜单、日历与快捷键浮窗、Tooltip、Select | `admin/ui/` 共享组件；覆盖文章管理、编辑器和 AI 设置入口                                                       |
+| 后台图片详情                                                | `admin/assets/image-detail-dialog.tsx`；从缩略图展开并收回                                                     |
+| 后台文章属性与助手配置抽屉                                  | `admin/ui/side-drawer.tsx`（`z-[75]`）；被 `post-editor.tsx` 与 `ai-agent-config-panel.tsx` 复用               |
+| 后台命令面板、健康探活、通知                                | `admin/shell/admin-command-palette.tsx`、`admin/shell/admin-health-popover.tsx`、`admin/admin-ui-provider.tsx` |
 
 上表路径均相对 `src/app/(site)/_components/`。正文内的 `details`、章节折叠与浏览器原生选择器不属于浮层。
 

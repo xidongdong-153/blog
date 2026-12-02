@@ -2,10 +2,11 @@ import type { Metadata } from 'next'
 import Image from 'next/image'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { AdminCallout } from '@/app/(site)/_components/admin/ui/callout'
+import { StatusPill } from '@/app/(site)/_components/admin/ui/status-pill'
 import { AiGeneratedLabel } from '@/app/(site)/_components/blog/ai-generated-label'
 import { MdxContent } from '@/app/(site)/_components/blog/mdx-content'
 import { TableOfContents } from '@/app/(site)/_components/blog/toc'
-import { PaperSurface } from '@/app/(site)/_components/site/paper-surface'
 import { BLOG_CATEGORY_LABELS, calculateReadingTime, extractHeadings, formatDate } from '@/lib/content'
 import { sanitizeCssColor } from '@/lib/utils'
 import { requirePostAdmin } from '@/server/modules/posts/posts-admin'
@@ -43,43 +44,44 @@ export default async function PreviewPostPage({
   }
   if (error) {
     return (
-      <div className="mx-auto max-w-3xl">
-        <div className="mb-4 flex items-center justify-between gap-3">
-          <h1 className="font-serif text-2xl font-medium">无法预览</h1>
+      <div className="mx-auto max-w-3xl space-y-5 font-sans">
+        <div className="flex flex-wrap items-center justify-between gap-3 border-b border-hair pb-4">
+          <div className="flex items-center gap-2.5">
+            <h1 className="text-xl font-semibold tracking-tight text-foreground">无法预览</h1>
+            <StatusPill tone="error">工作稿预览</StatusPill>
+          </div>
           <Link
             href={`/admin/posts/${post.id}/edit`}
-            className="font-mono text-xs text-primary underline-offset-4 hover:underline"
+            className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 font-mono text-xs text-primary transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             ← 返回编辑器
           </Link>
         </div>
-        <pre
-          role="alert"
-          className="mt-4 whitespace-pre-wrap break-words rounded-xl border border-destructive/35 bg-destructive/5 p-4 text-sm text-destructive"
-        >
-          {error}
-        </pre>
+        <AdminCallout tone="error">
+          <pre className="whitespace-pre-wrap break-words font-mono text-xs leading-relaxed text-foreground">
+            {error}
+          </pre>
+        </AdminCallout>
       </div>
     )
   }
   const headings = extractHeadings(doc.content)
   const safeHeroColor = sanitizeCssColor(doc.heroColor)
+  const statusLabel = post.published ? (post.hasUnpublishedChanges ? '已发布（含未发布修改）' : '已发布') : '草稿'
 
   return (
     <div className="mx-auto w-full max-w-5xl">
       {safeHeroColor && <style>{`:root { --page-highlight: ${safeHeroColor} }`}</style>}
-      <div className="relative isolate mb-8 flex flex-wrap items-center justify-between gap-3 overflow-hidden rounded-xl px-4 py-2.5 text-xs">
-        <PaperSurface />
-        <div className="flex flex-wrap items-center gap-2 font-mono text-muted-foreground tabular-nums">
-          <span className="font-medium text-foreground">工作稿预览</span>
-          <span aria-hidden="true">·</span>
-          <span>r{post.revision}</span>
-          <span aria-hidden="true">·</span>
-          <span>{post.published ? '已发布（预览当前工作稿）' : '草稿'}</span>
+      <div className="mb-8 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hair bg-card/90 px-4 py-2.5 font-sans text-xs">
+        <div className="flex flex-wrap items-center gap-2 text-muted-foreground">
+          <StatusPill tone="primary" dot>
+            工作稿预览
+          </StatusPill>
+          <span>{statusLabel}</span>
         </div>
         <Link
           href={`/admin/posts/${post.id}/edit`}
-          className="inline-flex min-h-8 items-center gap-1 font-mono text-xs text-primary underline-offset-4 hover:underline"
+          className="inline-flex min-h-8 items-center gap-1 rounded-md px-2 font-mono text-xs text-primary transition-colors hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
           <span>← 返回编辑器</span>
         </Link>

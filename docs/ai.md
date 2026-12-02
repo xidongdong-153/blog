@@ -10,9 +10,9 @@ paths:
   - 'src/lib/ai-assets.ts'
   - 'src/lib/ai-images.ts'
   - 'src/lib/ai-summary.ts'
-  - 'src/app/(site)/admin/ai/**'
+  - 'src/app/(admin)/admin/ai/**'
   - 'src/app/(site)/_components/admin/ai/**'
-  - 'src/app/(site)/admin/assets/**'
+  - 'src/app/(admin)/admin/assets/**'
   - 'src/app/(site)/_components/admin/assets/**'
   - 'scripts/sync-summaries.ts'
 ---
