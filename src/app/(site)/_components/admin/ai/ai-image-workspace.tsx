@@ -7,13 +7,13 @@ import { Download, ImageIcon } from 'lucide-react'
 import Image from 'next/image'
 import { useEffect, useRef, useState } from 'react'
 import {
-  AI_IMAGE_FILE_EXTENSIONS,
   MAX_AI_IMAGE_API_KEY_LENGTH,
   MAX_AI_IMAGE_BASE_URL_LENGTH,
   MAX_AI_IMAGE_MODEL_ID_LENGTH,
   MAX_AI_IMAGE_PROMPT_LENGTH,
 } from '@/lib/ai-images'
 import { ApiRequestError } from '@/lib/api-error'
+import { AI_IMAGE_FILE_EXTENSIONS } from '@/lib/image-media'
 import { Button } from '../ui/button'
 import { AdminCallout } from '../ui/callout'
 import { DirtyBar, FormField } from '../ui/form-field'

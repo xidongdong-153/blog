@@ -29,7 +29,7 @@ import {
   Undo2,
 } from 'lucide-react'
 import { useCallback, useEffect, useRef } from 'react'
-import { imageMarkdown } from '@/lib/ai-images'
+import { imageMarkdown } from '@/lib/assets'
 import { cn } from '@/lib/utils'
 import { AiImagePicker } from '../ai/ai-image-picker'
 import { Button } from '../ui/button'
@@ -44,9 +44,17 @@ import {
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 
+export interface MarkdownSourceSnapshot {
+  content: string
+  /** 与字符串切片一致的 UTF-16 偏移，省略时代表整篇正文。 */
+  range?: { from: number; to: number }
+}
+
 export interface MarkdownEditorHandle {
   jumpToOffset: (offset: number) => void
   focus: () => void
+  captureSource: () => MarkdownSourceSnapshot | null
+  replaceSource: (snapshot: MarkdownSourceSnapshot, replacement: string) => boolean
 }
 
 interface SnippetSpec {
@@ -295,6 +303,26 @@ export function MarkdownEditor({
       return
     }
     editorHandleRef.current = {
+      captureSource: () => {
+        if (editor.isDestroyed || editor.view.composing) return null
+        const { doc, selection } = editor.state
+        const content = doc.textContent
+        const { from, to } = selection
+        // 唯一的 mdxSource 节点从位置 1 开始，内部位置与 UTF-16 偏移一一对应。
+        const range = from >= 1 && from < to && to <= content.length + 1 ? { from: from - 1, to: to - 1 } : undefined
+        return { content, range }
+      },
+      replaceSource: (snapshot, replacement) => {
+        if (editor.isDestroyed || !editor.isEditable || editor.view.composing) return false
+        const { doc, tr } = editor.state
+        if (doc.textContent !== snapshot.content) return false
+        const { from, to } = snapshot.range ?? { from: 0, to: snapshot.content.length }
+        if (from < 0 || to > snapshot.content.length || from >= to) return false
+        if (snapshot.content.slice(from, to) === replacement) return true
+        editor.view.dispatch(closeHistory(tr.insertText(replacement, from + 1, to + 1)))
+        editor.view.dispatch(closeHistory(editor.state.tr))
+        return true
+      },
       focus: () => {
         if (!editor.isDestroyed) editor.commands.focus('end')
       },

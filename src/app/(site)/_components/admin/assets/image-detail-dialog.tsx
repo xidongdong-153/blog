@@ -1,13 +1,14 @@
 'use client'
 
 import type { FormEvent } from 'react'
-import type { AiAssetLibraryItem } from '@/lib/ai-assets'
+import type { AiAssetLibraryItem } from '@/lib/assets'
 import { ChevronLeft, ChevronRight, Copy, Download, ExternalLink, Globe, Trash2 } from 'lucide-react'
 import Image from 'next/image'
 import { useEffect, useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
-import { AI_IMAGE_FILE_EXTENSIONS, imageMarkdown, MAX_AI_IMAGE_ALT_LENGTH, publicImageUrl } from '@/lib/ai-images'
+import { imageMarkdown, MAX_AI_IMAGE_ALT_LENGTH, publicImageUrl } from '@/lib/assets'
 import { formatDate } from '@/lib/date'
+import { AI_IMAGE_FILE_EXTENSIONS } from '@/lib/image-media'
 import { aiRequest, shareAiImage } from '../ai/ai-request'
 import {
   AlertDialog,

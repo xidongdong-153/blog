@@ -48,7 +48,6 @@ export function PostGenerateDialog({
 
   useEffect(() => {
     if (!open) return
-    setOverview('')
     setReplaceConfirmed(false)
     setSubmittedEmpty(false)
     setError(null)
@@ -73,7 +72,10 @@ export function PostGenerateDialog({
     setError(null)
     try {
       await onGenerate(overview.trim(), controller.signal)
-      if (!controller.signal.aborted) onClose()
+      if (!controller.signal.aborted) {
+        setOverview('')
+        onClose()
+      }
     } catch (cause) {
       if (!controller.signal.aborted) {
         setError({
@@ -102,7 +104,7 @@ export function PostGenerateDialog({
         className="max-h-[calc(100dvh_-_2rem)] max-w-[calc(100vw_-_2rem)] overflow-y-auto border-hair bg-card font-sans shadow-[var(--surface-shadow)]"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
-          overviewRef.current?.focus()
+          requestAnimationFrame(() => overviewRef.current?.focus())
         }}
         onCloseAutoFocus={(event) => {
           event.preventDefault()

@@ -4,12 +4,12 @@ import type { AppDatabase } from '@/server/infra/db/client'
 import type { PostRecord } from '@/server/infra/db/schema/posts'
 import { randomUUID } from 'node:crypto'
 import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
-import { referencedImageAssetId } from '@/lib/ai-images'
+import { referencedImageAssetId } from '@/lib/assets'
 import { postInputSchema } from '@/lib/posts'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { aiAssets, articleSummaries } from '@/server/infra/db/schema/ai'
 import { comments } from '@/server/infra/db/schema/comments'
-import { posts } from '@/server/infra/db/schema/posts'
+import { articleSummaries, posts } from '@/server/infra/db/schema/posts'
+import { shareImageAssets } from '@/server/modules/assets/assets.service'
 import { siteConfig } from '@/site.config'
 
 export type PostWriteTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
@@ -73,7 +73,9 @@ function toManagedPost(row: PostRecord): ManagedPost {
   }
 }
 
-export function toPublicPost(row: PostRecord): BlogPost | undefined {
+export type PublishedPost = BlogPost & { commentKey: string }
+
+export function toPublicPost(row: PostRecord): PublishedPost | undefined {
   if (!row.published) return undefined
   return { ...withoutLegacySeries(row.published), slug: row.slug, commentKey: row.id, draft: false }
 }
@@ -111,7 +113,7 @@ export async function listPublishedSlugs(database: AppDatabase = defaultDb): Pro
   )
 }
 
-export async function listPublishedPosts(database: AppDatabase = defaultDb): Promise<BlogPost[]> {
+export async function listPublishedPosts(database: AppDatabase = defaultDb): Promise<PublishedPost[]> {
   const rows = await database.select().from(posts).where(isNotNull(posts.published))
   return rows
     .flatMap((row) => {
@@ -463,16 +465,8 @@ export async function commitPostPublication(
     .where(and(eq(posts.id, id), eq(posts.revision, revision)))
     .returning()
   if (!row) return reportPostConflict(id, database, '校验期间文章发生变化，请重新预览后发布')
-  for (let start = 0; start < imageIds.length; start += 250) {
-    const ids = imageIds.slice(start, start + 250)
-    const shared = await database
-      .update(aiAssets)
-      .set({ shared: true })
-      .where(and(inArray(aiAssets.assetId, ids), eq(aiAssets.type, 'image'), isNull(aiAssets.deletedAt)))
-      .returning({ id: aiAssets.assetId })
-    if (shared.length !== ids.length)
-      throw new PostServiceError(400, '文章引用的生成图片已不存在，请重新选择图片', 'POST_IMAGE_NOT_FOUND')
-  }
+  if (!(await shareImageAssets(imageIds, database)))
+    throw new PostServiceError(400, '文章引用的生成图片已不存在，请重新选择图片', 'POST_IMAGE_NOT_FOUND')
   return toManagedPost(row)
 }
 

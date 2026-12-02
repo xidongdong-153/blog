@@ -1,11 +1,11 @@
 'use client'
 
 import type { ReactElement } from 'react'
-import type { AiImageAsset, AiImageAssetPage } from '@/lib/ai-images'
+import type { AiImageAsset, AiImageAssetPage } from '@/lib/assets'
 import Image from 'next/image'
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
-import { publicImageUrl } from '@/lib/ai-images'
+import { publicImageUrl } from '@/lib/assets'
 import { Button } from '../ui/button'
 import { Popover, PopoverContent, PopoverTrigger } from '../ui/popover'
 import { aiRequest } from './ai-request'

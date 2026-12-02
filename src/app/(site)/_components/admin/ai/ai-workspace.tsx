@@ -3,8 +3,14 @@
 import type { AiQuickTaskId } from './ai-conversation'
 import type { DraftImagePlacement, DraftImages } from './ai-image-tool-message'
 import type { DraftSaveState } from './ai-tool-message'
-import type { AiAgentConfigInput, AiAgentDto, AiAgentMessage, AiToolDto } from '@/lib/ai-agent'
-import type { AiImageAsset, AiImageConfigDto } from '@/lib/ai-images'
+import type {
+  ArticleAgentConfigInput,
+  ArticleAgentDto,
+  ArticleAgentMessage,
+  ArticleToolDto,
+} from '@/lib/ai-article-agent'
+import type { AiImageConfigDto } from '@/lib/ai-images'
+import type { AiImageAsset } from '@/lib/assets'
 import type { GeneratedPostDraft } from '@/lib/post-draft'
 import type { ManagedPost } from '@/lib/posts'
 import type { AiSummaryConfigDto } from '@/server/modules/ai/text-model/summary-config.types'
@@ -13,18 +19,14 @@ import { DefaultChatTransport } from 'ai'
 import { Cpu, RotateCcw, SlidersHorizontal } from 'lucide-react'
 import { useRouter, useSearchParams } from 'next/navigation'
 import { useMemo, useRef, useState } from 'react'
-import {
-  AI_AGENT_ID,
-  aiAgentConfigInputSchema,
-  MAX_AI_MESSAGE_LENGTH,
-  MAX_AI_MESSAGES,
-  MAX_AI_REQUEST_BYTES,
-} from '@/lib/ai-agent'
-import { imageMarkdown, publicImageUrl } from '@/lib/ai-images'
+import { MAX_AI_MESSAGE_LENGTH, MAX_AI_MESSAGES, MAX_AI_REQUEST_BYTES } from '@/lib/ai-agent'
+import { AI_AGENT_ID, aiAgentConfigInputSchema } from '@/lib/ai-article-agent'
 import { ApiRequestError } from '@/lib/api-error'
+import { imageMarkdown, publicImageUrl } from '@/lib/assets'
 import { generatedPostDraftSchema } from '@/lib/post-draft'
 import { createEmptyPost, postInputSchema } from '@/lib/posts'
 import { cn } from '@/lib/utils'
+import { AiAvatar } from '../../ai/ai-avatar'
 import { postRequest } from '../posts/post-api'
 import {
   AlertDialog,
@@ -41,7 +43,6 @@ import { AdminPageHeader } from '../ui/page-header'
 import { StatusPill } from '../ui/status-pill'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { AiAgentConfigPanel } from './ai-agent-config-panel'
-import { AiAvatar } from './ai-avatar'
 import { fetchAiChat } from './ai-chat-errors'
 import { AiConversation } from './ai-conversation'
 import { AiImageWorkspace } from './ai-image-workspace'
@@ -72,10 +73,10 @@ export function AiWorkspace({
   defaultSystemPrompt,
   masterKeyAvailable,
 }: {
-  initialAgents: AiAgentDto[]
+  initialAgents: ArticleAgentDto[]
   initialModelConfig: AiSummaryConfigDto | null
   initialImageConfig: AiImageConfigDto | null
-  tools: AiToolDto[]
+  tools: ArticleToolDto[]
   defaultSystemPrompt: string
   masterKeyAvailable: boolean
 }) {
@@ -87,7 +88,7 @@ export function AiWorkspace({
 
   const [agent, setAgent] = useState(initialAgents.find((item) => item.id === AI_AGENT_ID) ?? null)
   const [configOpen, setConfigOpen] = useState(false)
-  const [agentDraft, setAgentDraft] = useState<AiAgentConfigInput>({
+  const [agentDraft, setAgentDraft] = useState<ArticleAgentConfigInput>({
     revision: agent?.revision ?? 0,
     modelConfigId: 'default',
     systemPrompt: agent?.systemPrompt ?? '',
@@ -120,10 +121,11 @@ export function AiWorkspace({
   const runEpoch = useRef(0)
 
   const transport = useMemo(
-    () => new DefaultChatTransport<AiAgentMessage>({ api: `/api/ai${ARTICLE_AGENT_PATH}/chat`, fetch: fetchAiChat }),
+    () =>
+      new DefaultChatTransport<ArticleAgentMessage>({ api: `/api/ai${ARTICLE_AGENT_PATH}/chat`, fetch: fetchAiChat }),
     [],
   )
-  const chat = useChat<AiAgentMessage>({
+  const chat = useChat<ArticleAgentMessage>({
     id: `${AI_AGENT_ID}-${session}`,
     transport,
     throttle: 60,
@@ -235,7 +237,7 @@ export function AiWorkspace({
     setAgentError('')
     setAgentMessage('')
     try {
-      const next = await aiRequest<AiAgentDto>(ARTICLE_AGENT_PATH, 'PUT', parsed.data)
+      const next = await aiRequest<ArticleAgentDto>(ARTICLE_AGENT_PATH, 'PUT', parsed.data)
       setAgent(next)
       setAgentDraft({
         revision: next.revision,

@@ -1,11 +1,12 @@
 'use client'
 
-import type { AiAgentMessage } from '@/lib/ai-agent'
-import type { AiImageAsset } from '@/lib/ai-images'
+import type { ArticleAgentMessage } from '@/lib/ai-article-agent'
+import type { AiImageAsset } from '@/lib/assets'
 import { Download, ImageIcon } from 'lucide-react'
 import Image from 'next/image'
 import { useState } from 'react'
-import { AI_IMAGE_FILE_EXTENSIONS, aiImageAssetSchema, imageMarkdown } from '@/lib/ai-images'
+import { aiImageAssetSchema, imageMarkdown } from '@/lib/assets'
+import { AI_IMAGE_FILE_EXTENSIONS } from '@/lib/image-media'
 import { Button } from '../ui/button'
 import { Input } from '../ui/input'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
@@ -19,7 +20,7 @@ export interface DraftImages {
 
 export type DraftImagePlacement = 'cover' | 'illustration'
 
-type ImagePart = Extract<AiAgentMessage['parts'][number], { type: 'tool-generate-image' }>
+type ImagePart = Extract<ArticleAgentMessage['parts'][number], { type: 'tool-generate-image' }>
 
 export function AiImageToolMessage({
   part,

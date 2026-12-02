@@ -8,6 +8,9 @@ import { validateAiBaseUrlAsync } from '@/server/infra/ai/summary-model'
 import { db } from '@/server/infra/db/client'
 import { aiImageConfig } from '@/server/infra/db/schema/ai'
 
+export { CredentialCryptoError } from '@/server/infra/ai/credential-crypto'
+export { generateAiImage } from '@/server/infra/ai/image-model'
+
 const IMAGE_CONFIG_ID = 'default'
 type ImageConfigRecord = typeof aiImageConfig.$inferSelect
 
@@ -45,8 +48,8 @@ function readCredential(record: ImageConfigRecord) {
 }
 
 /** 读取后台所需的生图配置和密钥掩码。 */
-export async function getAiImageConfig(): Promise<AiImageConfigDto | null> {
-  const record = await readConfig()
+export async function getAiImageConfig(database: AppDatabase = db): Promise<AiImageConfigDto | null> {
+  const record = await readConfig(database)
   return record ? toDto(record) : null
 }
 
@@ -99,7 +102,7 @@ export async function saveAiImageConfig(input: unknown): Promise<AiImageConfigDt
 
 export async function getConfiguredImageModel(database: AppDatabase = db, revision?: number) {
   const config = await readConfig(database)
-  if (!config) throw new AiImageError('AI_IMAGE_CONFIG_REQUIRED', '请先在「模型配置 → 图片生成」保存图片模型')
+  if (!config) throw new AiImageError('AI_IMAGE_CONFIG_REQUIRED', '请先在「图片生成」中保存图片模型')
   if (revision !== undefined && config.revision !== revision) throw configConflict()
   return { baseUrl: config.baseUrl, modelId: config.modelId, apiKey: decryptCredential(readCredential(config)) }
 }

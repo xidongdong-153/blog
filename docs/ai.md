@@ -1,16 +1,24 @@
 ---
-description: '默认模型与凭据、文章 Agent、摘要缓存、素材管理和图片生成'
+description: '默认模型与凭据、Agent 运行时、文章摘要、图片生成和素材管理'
 status: implemented
 paths:
+  - 'src/server/app.ts'
+  - 'src/server/ai-agents.ts'
   - 'src/server/modules/ai/**'
+  - 'src/server/modules/posts/agent/**'
+  - 'src/server/modules/posts/posts-summary*.ts'
+  - 'src/server/modules/assets/**'
   - 'src/server/infra/ai/**'
   - 'src/server/infra/db/schema/ai.ts'
+  - 'src/server/infra/db/schema/assets.ts'
+  - 'src/server/infra/db/schema/posts.ts'
   - 'src/lib/ai-agent.ts'
+  - 'src/lib/ai-article-agent.ts'
   - 'src/lib/ai-article.ts'
-  - 'src/lib/ai-assets.ts'
+  - 'src/lib/assets.ts'
   - 'src/lib/ai-images.ts'
-  - 'src/lib/ai-summary.ts'
   - 'src/app/(admin)/admin/ai/**'
+  - 'src/app/(site)/_components/ai/**'
   - 'src/app/(site)/_components/admin/ai/**'
   - 'src/app/(admin)/admin/assets/**'
   - 'src/app/(site)/_components/admin/assets/**'
@@ -21,21 +29,21 @@ paths:
 
 ## 模块目录
 
-后端 AI 代码按职责放在 `src/server/modules/ai/` 下。Agent 编排对话并指定本轮启用的工具，每个工具调用对应的业务服务。
+应用装配层显式注册文章 Agent 定义，HTTP 路由和后台首屏读取同一份定义。运行时负责配置和对话，文章工具调用文章和素材的服务入口。[Agent 注册表](../src/server/ai-agents.ts) · [Hono 应用](../src/server/app.ts)
 
-| 目录          | 职责                                                                                                 |
-| ------------- | ---------------------------------------------------------------------------------------------------- |
-| `agents/`     | 对话与配置的 HTTP 入口。`agents/article/` 保存文章 Agent 的定义、配置读写、消息校验和 SSE 对话编排。 |
-| `tools/`      | 工具清单、每轮执行限制，以及文章操作、摘要、初稿和生图工具。文章工具复用 posts 模块的业务服务。      |
-| `text-model/` | Agent、初稿和摘要共用的默认文本模型配置。                                                            |
-| `summary/`    | 摘要生成、公开缓存与离线同步。                                                                       |
-| `images/`     | 图片模型配置和后台试生图。                                                                           |
-| `assets/`     | 素材库、图片存储和公开读取。                                                                         |
-| `shared/`     | AI 模块内共用的鉴权中间件和 Agent 错误转换。                                                         |
+| 路径                                | 职责                                               |
+| ----------------------------------- | -------------------------------------------------- |
+| `src/server/modules/ai/agents/`     | Agent 配置读写、历史校验、工具限额和 SSE 对话      |
+| `src/server/modules/ai/text-model/` | 默认文本模型配置、凭据和 SDK 模型实例              |
+| `src/server/modules/ai/images/`     | 图片模型配置和生成                                 |
+| `src/server/modules/posts/agent/`   | 文章 Agent 定义、提示词规则、工具和历史结果 Schema |
+| `src/server/modules/posts/`         | 工作稿、初稿、编辑器写作候选和公开摘要缓存         |
+| `src/server/modules/assets/`        | 素材管理、文件存储和公开读取                       |
+| `src/app/(site)/_components/ai/`    | 共用对话界面，由调用方提供接口、身份和工具展示     |
 
 ## 默认模型与凭据
 
-`/admin/ai` 的「模型配置」管理摘要、文章初稿和文章 Agent 共用的默认文本模型。`site_ai_summary_config` 保存协议、Base URL、模型 ID、密钥密文、IV、认证 Tag、掩码、状态和 revision。`site_ai_agent_configs` 保存 Agent 配置和 ISO 时间。表定义见 [AI Schema](../src/server/infra/db/schema/ai.ts)。
+`/admin/ai?tab=models` 的「默认模型」管理文章 Agent、编辑器写作和公开摘要共用的文本模型。`site_ai_summary_config` 保存协议、Base URL、模型 ID、密钥密文、IV、认证 Tag、掩码、状态和 revision。`site_ai_agent_configs` 保存 Agent 配置和 ISO 时间。[AI Schema](../src/server/infra/db/schema/ai.ts)
 
 协议为 openai-completions、openai-responses、anthropic-messages。模型适配与安全边界在 [summary-model.ts](../src/server/infra/ai/summary-model.ts)，凭据使用 [credential-crypto.ts](../src/server/infra/ai/credential-crypto.ts)的 AES-256-GCM 与 32 字节 Base64 主密钥。
 
@@ -43,7 +51,7 @@ Base URL 必须经过 validateAiBaseUrlAsync 校验：不含账号密码、查�
 
 ## 图片生成
 
-站长在 AI 工作台的「模型配置 → 图片生成」填写服务地址、模型 ID 和 API Key 并保存，直达地址为 `/admin/ai?tab=images`。服务地址填写 API 前缀，例如 `https://api.openai.com/v1`。试生成使用已保存的配置，每次生成一张图，可在当前页预览和下载。刷新页面后可以读取已保存的配置。
+站长在 AI 工作台的「图片生成」标签填写服务地址、模型 ID 和 API Key 并保存，直达地址为 `/admin/ai?tab=images`。服务地址填写 API 前缀，例如 `https://api.openai.com/v1`。试生成使用已保存的配置，每次生成一张图，可在当前页预览和下载。刷新页面后可以读取已保存的配置。
 
 生图配置保存在 `site_ai_image_config`，使用 `AI_CREDENTIAL_ENCRYPTION_KEY` 加密。浏览器读取服务地址、模型 ID、密钥掩码和 revision。更新服务来源（协议、主机或端口）时需提供新密钥。并发保存或使用过期配置生成都会收到 `409 AI_IMAGE_REVISION_CONFLICT`。
 
@@ -67,7 +75,7 @@ Base URL 必须经过 validateAiBaseUrlAsync 校验：不含账号密码、查�
 
 删除会移除素材条目和原图。若素材 ID 出现在文章工作稿或公开快照的封面、正文中，删除返回 409。编辑素材描述会更新之后插入或复制的 Markdown，已有文章保留各自的替代文本。
 
-素材类型由 `AI_ASSET_TYPES` 和数据库 `type` 字段定义，当前类型是 `image`，上传支持 PNG、JPEG 和 WebP（最多 12 MiB）。旧图片自动归为 `image`。原 `/admin/images` 地址重定向到素材库的图片筛选，旧预览路径和原图地址继续使用。[素材类型](../src/lib/ai-assets.ts) · [素材服务](../src/server/modules/ai/assets/assets.service.ts)
+素材类型由 `AI_ASSET_TYPES` 和数据库 `type` 字段定义，当前类型是 `image`，上传支持 PNG、JPEG 和 WebP（最多 12 MiB）。旧图片自动归为 `image`。原 `/admin/images` 地址重定向到素材库的图片筛选，旧预览路径和原图地址继续使用。[素材类型](../src/lib/assets.ts) · [素材服务](../src/server/modules/assets/assets.service.ts)
 
 | 接口                                  | 用途                                                                                                                          |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -84,15 +92,15 @@ Base URL 必须经过 validateAiBaseUrlAsync 校验：不含账号密码、查�
 
 ## 公开摘要缓存
 
-[summary.service.ts](../src/server/modules/ai/summary/summary.service.ts)生成摘要并管理缓存，[sync-summaries.ts](../scripts/sync-summaries.ts)是显式命令入口，正文哈希来自 [ai-summary.ts](../src/lib/ai-summary.ts)。页面只读取缓存，不在用户请求中调用模型，也不把摘要写回 MDX。
+公开详情按已发布正文的哈希读取摘要缓存。站长可调用 `POST /api/admin/posts/:id/summary`，也可明确要求文章 Agent 保存公开摘要。生成完成后，服务按稳定文章 ID 在同一事务复查已发布正文和摘要开关，再写缓存。[摘要生成与同步](../src/server/modules/posts/posts-summary.service.ts) · [公开缓存读取](../src/server/modules/posts/posts-summary-cache.ts)
 
 ```bash
 pnpm summary:sync
 ```
 
-部署脚本在迁移、连通性检查后和 build 前执行同步；通用 pnpm build 不调用模型。正文修改后旧哈希失效，需显式同步，不能声称保存正文会自动生成新摘要。
+部署拉取已构建镜像后，依次执行 `pnpm db:migrate`、`pnpm db:verify` 和 `pnpm summary:sync`，随后启动新容器。普通 `pnpm build` 只构建应用。公开正文更新后需显式生成或同步，读者页面才会显示匹配正文的新摘要。[部署脚本](../scripts/deploy-docker.sh) · [摘要同步命令](../scripts/sync-summaries.ts)
 
-缓存以 slug 为主键，保存正文 UTF-8 SHA-256、摘要、协议、模型与时间。只哈希正文，frontmatter/属性变化不单独触发生成。结果计数为 total/generated/skipped/disabled/failed。
+缓存以 slug 为主键，保存正文 UTF-8 SHA-256、摘要、协议、模型与时间。哈希只包含正文。结果计数为 `total`、`generated`、`skipped`、`disabled` 和 `failed`。
 
 摘要目标为中文纯文本 2–3 句，约 120–180 字；当前校验允许 80–260 字，拒绝空文本、代码围栏、标题、列表和非 stop 结束。不是完整 Markdown 解析器，不能据此声称拒绝所有行内 Markdown。
 
@@ -109,7 +117,7 @@ pnpm summary:sync
 
 ## 文章 Agent
 
-`/admin/ai` 默认打开「文章 Agent」。默认文本模型由「模型配置」管理，工具开关与系统提示词由「助手配置」管理。
+`/admin/ai` 默认打开「文章 Agent」。文本模型在「默认模型」标签管理，工具开关和系统提示词在「助手配置」管理。
 
 | 接口                               | 请求与结果                                                                               |
 | ---------------------------------- | ---------------------------------------------------------------------------------------- |
@@ -130,7 +138,9 @@ pnpm summary:sync
 | `post-draft`      | 根据概述生成可审阅的初稿，用户可从卡片保存为新工作稿。                                                               |
 | `generate-image`  | 每次生成一张图片并保存到素材库。                                                                                     |
 
-每轮固定模型和 Agent 配置快照。AI SDK 串行执行工具，每轮最多 8 次工具调用，其中最多 4 次生图。启用生图时总期限 600 秒，其余为 180 秒。请求最多 512 KiB、40 条历史消息、单条文字 32000 字符，系统提示词最多 12000 字符。摘要缓存成功写入后使用已发布正文的哈希匹配读者页面。[工具注册](../src/server/modules/ai/tools/tools.registry.ts) · [文章工具规则](../src/lib/ai-article.ts)
+每轮在开始时读取文本模型和 Agent 配置。AI SDK 串行执行工具，每轮最多 8 次工具调用，其中最多 4 次生图。启用生图时总期限 600 秒，其余为 180 秒。请求最多 512 KiB、40 条消息、单条文字 32000 字符，系统提示词最多 12000 字符。
+
+工具开关控制当前轮可执行的工具。历史消息按文章 Agent 的已注册工具及其输入输出 Schema 校验，关闭工具后仍可携带上轮的已完成结果。[文章工具 Schema](../src/lib/ai-article.ts)
 
 ## 校验与错误
 
@@ -170,4 +180,4 @@ pnpm summary:sync
 
 正确：客户端保留 HTTP 状态和稳定错误码，使用 `isAiModelError(code)` 选择入口。
 
-Agent 的请求与消息类型见 [共享 Agent Schema](../src/lib/ai-agent.ts)。服务端入口见 [对话路由](../src/server/modules/ai/agents/agents.route.ts) · [配置服务](../src/server/modules/ai/agents/article/article-config.service.ts) · [对话服务](../src/server/modules/ai/agents/article/article-chat.service.ts)。
+[通用 Agent 类型](../src/lib/ai-agent.ts) · [文章 Agent 类型](../src/lib/ai-article-agent.ts) · [对话路由](../src/server/modules/ai/agents/agents.route.ts) · [配置服务](../src/server/modules/ai/agents/agent-config.service.ts) · [对话服务](../src/server/modules/ai/agents/agent-chat.service.ts) · [文章 Agent 定义](../src/server/modules/posts/agent/article.agent.ts)

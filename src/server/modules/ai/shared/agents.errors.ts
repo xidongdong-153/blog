@@ -1,6 +1,4 @@
-import { classifyAiError } from '@/server/infra/ai/summary-model'
-import { PostDraftServiceError } from '@/server/modules/posts/posts-draft.service'
-import { isPostWriteBusy, PostServiceError } from '@/server/modules/posts/posts.service'
+import { classifyAiError } from '@/server/modules/ai/text-model/text-model.service'
 
 export class AiAgentServiceError extends Error {
   constructor(
@@ -15,10 +13,6 @@ export class AiAgentServiceError extends Error {
 
 export function safeAgentError(error: unknown): AiAgentServiceError {
   if (error instanceof AiAgentServiceError) return error
-  if (error instanceof PostDraftServiceError || error instanceof PostServiceError)
-    return new AiAgentServiceError(error.code, error.message, error.statusCode)
-  if (isPostWriteBusy(error))
-    return new AiAgentServiceError('POST_WRITE_BUSY', '文章正在被其他请求修改，请稍后重试', 409)
   const classified = classifyAiError(error)
   if (classified.code === 'UPSTREAM_TIMEOUT')
     return new AiAgentServiceError('AI_RUN_TIMEOUT', 'AI 运行超时，请缩短内容后重试', 504)
@@ -37,7 +31,6 @@ export function safeAgentError(error: unknown): AiAgentServiceError {
   return new AiAgentServiceError('AI_GENERATION_FAILED', 'AI 生成失败，请稍后重试或检查模型配置', 502)
 }
 
-export function agentErrorText(error: unknown): string {
-  const safe = safeAgentError(error)
-  return JSON.stringify({ code: safe.code, message: safe.message })
+export function agentErrorText({ code, message }: AiAgentServiceError): string {
+  return JSON.stringify({ code, message })
 }

@@ -1,22 +1,16 @@
 import type { SQL } from 'drizzle-orm'
-import type { AiAssetLibraryItem, AiAssetLibraryPage, AiAssetType, AiAssetVisibility } from '@/lib/ai-assets'
-import type { AiImageAsset, AiImageMediaType } from '@/lib/ai-images'
+import type { AiAssetLibraryItem, AiAssetLibraryPage, AiAssetType, AiAssetVisibility, AiImageAsset } from '@/lib/assets'
+import type { AiImageMediaType } from '@/lib/image-media'
 import type { AppDatabase } from '@/server/infra/db/client'
 import { randomUUID } from 'node:crypto'
 import { openAsBlob } from 'node:fs'
 import { mkdir, rm, stat, writeFile } from 'node:fs/promises'
 import { dirname, resolve } from 'node:path'
-import { and, count, desc, eq, isNotNull, isNull, lt, notExists, sql } from 'drizzle-orm'
-import { AI_ASSET_PAGE_SIZE } from '@/lib/ai-assets'
-import {
-  AI_IMAGE_FILE_EXTENSIONS,
-  aiImageAssetIdSchema,
-  aiImageMediaTypeSchema,
-  imagePreviewUrl,
-  publicImageUrl,
-} from '@/lib/ai-images'
+import { and, count, desc, eq, inArray, isNotNull, isNull, lt, notExists, sql } from 'drizzle-orm'
+import { AI_ASSET_PAGE_SIZE, aiImageAssetIdSchema, imagePreviewUrl, publicImageUrl } from '@/lib/assets'
+import { AI_IMAGE_FILE_EXTENSIONS, aiImageMediaTypeSchema } from '@/lib/image-media'
 import { db } from '@/server/infra/db/client'
-import { aiAssets } from '@/server/infra/db/schema/ai'
+import { aiAssets } from '@/server/infra/db/schema/assets'
 import { posts } from '@/server/infra/db/schema/posts'
 
 type AssetRecord = typeof aiAssets.$inferSelect
@@ -141,6 +135,20 @@ export async function shareAsset(assetId: string) {
     .where(activeAsset(assetId))
     .returning({ assetId: aiAssets.assetId })
   return record ? { url: publicImageUrl(record.assetId) } : null
+}
+
+/** 使用发布事务开放封面和正文引用的全部图片。图片缺失时由发布方回滚。 */
+export async function shareImageAssets(imageIds: string[], database: Pick<AppDatabase, 'update'>): Promise<boolean> {
+  for (let start = 0; start < imageIds.length; start += 250) {
+    const ids = imageIds.slice(start, start + 250)
+    const shared = await database
+      .update(aiAssets)
+      .set({ shared: true })
+      .where(and(inArray(aiAssets.assetId, ids), eq(aiAssets.type, 'image'), isNull(aiAssets.deletedAt)))
+      .returning({ id: aiAssets.assetId })
+    if (shared.length !== ids.length) return false
+  }
+  return true
 }
 
 export async function deleteAsset(assetId: string): Promise<'deleted' | 'referenced' | 'missing'> {

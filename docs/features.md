@@ -13,7 +13,7 @@ paths:
 
 本表是功能状态与未实现功能的唯一清单。实现后在这里更新状态，并删除对应占位代码；README 只保留入口，不维护第二张表。
 
-沿用原功能清单并核对关键源码入口。本轮未运行功能路径，“已实现”不表示已验收，也不表示数据库、模型、登录渠道、邮件或外部采集器当前可用。
+“已实现”描述仓库源码提供的能力。功能验收及数据库、模型、登录渠道、邮件和外部采集器的运行状态以对应记录为准。
 
 | 功能                                                     | 状态   | 位置                                                                                                                                                                                                            |
 | -------------------------------------------------------- | ------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -51,14 +51,15 @@ paths:
 | 代码块高亮与复制                                         | 已实现 | `src/app/(site)/_components/blog/mdx-content.tsx`                                                                                                                                                               |
 | Mac 实时活动（独立采集与首页展示）                       | 已实现 | `src/lib/presence.ts`、`src/server/modules/presence/`、`tools/mac-presence/`（菜单栏设置、上报开关与旧源切换）                                                                                                  |
 | AI 文章初稿生成 / 属性与正文自动填充                     | 已实现 | `src/app/(site)/_components/admin/posts/post-generate-dialog.tsx`、`src/server/modules/posts/posts-draft.tool.ts`；复用 AI 设置中的模型，强制 tool + JSON Schema + MDX 校验，最多修正一次；结果需手动保存与发布 |
-| AI 模型配置（摘要、初稿与 Agent 共用默认模型）           | 已实现 | `src/app/(admin)/admin/ai/`、`src/app/(site)/_components/admin/ai/`、`src/server/modules/ai/text-model/summary-config.service.ts`                                                                               |
+| 编辑器 AI 摘要与润色                                     | 已实现 | 编辑器「AI」菜单中的「生成摘要」和「润色正文」，见 [编辑器 AI](content.md#编辑器-ai)                                                                                                                            |
+| AI 默认文本模型配置                                      | 已实现 | `/admin/ai?tab=models`，文章 Agent、编辑器写作和公开摘要共用，见 [默认模型与凭据](ai.md#默认模型与凭据)                                                                                                         |
 | 文章 Agent / 临时对话 / 提示词与工具配置                 | 已实现 | `/admin/ai` 的文章 Agent，见 [文章 Agent](ai.md#文章-agent)                                                                                                                                                     |
 | Agent 查找、读取、创建和修改文章 / 文章摘要              | 已实现 | `/admin/ai` 的文章工具。新增和修改保存到工作稿，可按要求单独保存公开摘要。                                                                                                                                      |
 | Agent 生图 / 封面与正文插图                              | 已实现 | `/admin/ai` 的 `generate-image` 和 `post-update`，编辑器保留手动选图。见 [Agent 生图与文章配图](ai.md#agent-生图与文章配图)                                                                                     |
 | 后台图片生成 / 自定义 Base URL / 预览和下载              | 已实现 | `/admin/ai?tab=images`、`/api/ai/images`，使用独立的 OpenAI Images 兼容配置，见 [图片生成](ai.md#图片生成)                                                                                                      |
 | 站长素材库 / 上传、查询、编辑、删除与复用                | 已实现 | `/admin/assets`，支持图片类型与公开状态筛选，见 [素材库](ai.md#素材库)                                                                                                                                          |
 | 视频素材                                                 | 未开始 | 素材类型配置和数据库类型字段已预留，当前支持图片。                                                                                                                                                              |
-| AI 摘要同步与展示                                        | 已实现 | `scripts/sync-summaries.ts`、`src/server/modules/ai/summary/summary.service.ts`、`src/app/(site)/_components/blog/ai-summary.tsx`、`src/app/(site)/blog/[slug]/page.tsx`                                        |
+| AI 公开摘要生成、同步与展示                              | 已实现 | `pnpm summary:sync` 或显式为已发布文章生成，详情页按公开正文哈希读取，见 [公开摘要缓存](ai.md#公开摘要缓存)                                                                                                     |
 | 访客统计与文章实时在线状态                               | 已实现 | `server.ts`、`src/lib/visitor.ts`、`src/server/modules/visitors/`、`src/app/(site)/_components/visitor/`                                                                                                        |
 | 顶栏站长登录入口与弹窗                                   | 已实现 | `src/app/(site)/_components/site/site-header.tsx`、`src/app/(site)/_components/site/header-auth.tsx`、`src/app/(site)/_components/site/auth-modal.tsx`                                                          |
 | 管理员管理控制台 (/admin)                                | 已实现 | `src/app/(admin)/admin/`、`src/server/modules/admin/`、`src/app/(site)/_components/admin/`                                                                                                                      |

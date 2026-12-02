@@ -1,7 +1,7 @@
 'use client'
 
 import type { DraftImages } from './ai-image-tool-message'
-import type { AiAgentMessage, AiToolDto } from '@/lib/ai-agent'
+import type { ArticleAgentMessage, ArticleToolDto } from '@/lib/ai-article-agent'
 import type { GeneratedPostDraft } from '@/lib/post-draft'
 import { ArrowRight, Check, ChevronDown, FileText, Sparkles, Wrench } from 'lucide-react'
 import Image from 'next/image'
@@ -23,7 +23,7 @@ export interface DraftSaveState {
   error?: string
 }
 
-type ToolPart = Extract<AiAgentMessage['parts'][number], { type: 'tool-article-summary' | 'tool-post-draft' }>
+type ToolPart = Extract<ArticleAgentMessage['parts'][number], { type: 'tool-article-summary' | 'tool-post-draft' }>
 
 /** 展示工具执行状态与结构化产物卡片，仅校验通过的初稿允许保存。 */
 export function AiToolMessage({
@@ -36,7 +36,7 @@ export function AiToolMessage({
   onSave,
 }: {
   part: ToolPart
-  tools: AiToolDto[]
+  tools: ArticleToolDto[]
   active: boolean
   images?: DraftImages
   saveState?: DraftSaveState

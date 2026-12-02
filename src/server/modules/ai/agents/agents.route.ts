@@ -1,27 +1,27 @@
+import type { AgentDefinition } from './agent-definition'
 import type { AppDatabase } from '@/server/infra/db/client'
 import type { AuthSession } from '@/server/modules/auth/auth.service'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
-import { AI_AGENT_ID, MAX_AI_REQUEST_BYTES } from '@/lib/ai-agent'
-import { requireAiAdmin } from '@/server/modules/ai/shared/admin-middleware'
+import { MAX_AI_REQUEST_BYTES } from '@/lib/ai-agent'
 import { AiAgentServiceError } from '@/server/modules/ai/shared/agents.errors'
-import { getAiTools } from '@/server/modules/ai/tools/tools.registry'
+import { requireAiAdmin } from '@/server/modules/auth/admin-middleware'
 import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
-import { chatWithArticleAgent } from './article/article-chat.service'
-import { getAiAgents, saveArticleAgent } from './article/article-config.service'
-
-function isArticleAgent(agentId: string): boolean {
-  return agentId === AI_AGENT_ID || agentId === 'writer'
-}
+import { chatWithAgent } from './agent-chat.service'
+import { getAiAgent, saveAiAgent } from './agent-config.service'
+import { getAgentTools } from './agent-definition'
 
 const agentNotFound = () => createFailureResponse('Agent 不存在', undefined, 'AI_AGENT_NOT_FOUND')
 
 export function createAgentsRoute(
+  definitions: readonly AgentDefinition[],
   options: {
     database?: AppDatabase
     session?: (headers: Headers) => Promise<AuthSession | null>
   } = {},
 ) {
+  const findAgent = (id: string) =>
+    definitions.find((definition) => definition.defaults.id === id || definition.aliases?.includes(id))
   const route = new Hono()
   route.use('*', requireAiAdmin(options.session))
   route.use(
@@ -38,22 +38,25 @@ export function createAgentsRoute(
       return c.json(createFailureResponse('请求格式无效', undefined, 'AI_INVALID_REQUEST'), 400)
     return c.json(createFailureResponse('AI 操作失败，请稍后重试', undefined, 'AI_INTERNAL_ERROR'), 500)
   })
-  route.get('/agents', async (c) => c.json(createSuccessResponse(await getAiAgents(options.database))))
+  route.get('/agents', async (c) => {
+    const agents = await Promise.all(definitions.map((definition) => getAiAgent(definition, options.database)))
+    return c.json(createSuccessResponse(agents))
+  })
   route.put('/agents/:agentId', async (c) => {
-    if (!isArticleAgent(c.req.param('agentId'))) return c.json(agentNotFound(), 404)
-    const saved = await saveArticleAgent(await c.req.json(), options.database)
+    const definition = findAgent(c.req.param('agentId'))
+    if (!definition) return c.json(agentNotFound(), 404)
+    const saved = await saveAiAgent(definition, await c.req.json(), options.database)
     return c.json(createSuccessResponse(saved))
   })
-  route.get('/tools', (c) => c.json(createSuccessResponse(getAiTools())))
+  route.get('/tools', (c) => c.json(createSuccessResponse(definitions.flatMap(getAgentTools))))
   route.post('/agents/:agentId/chat', async (c) => {
-    if (!isArticleAgent(c.req.param('agentId'))) return c.json(agentNotFound(), 404)
+    const definition = findAgent(c.req.param('agentId'))
+    if (!definition) return c.json(agentNotFound(), 404)
     const body: unknown = await c.req.json()
     if (!body || typeof body !== 'object' || !('messages' in body))
       throw new AiAgentServiceError('AI_INVALID_REQUEST', '请提供对话消息')
-    return chatWithArticleAgent(body.messages, { database: options.database, signal: c.req.raw.signal })
+    return chatWithAgent(definition, body.messages, { database: options.database, signal: c.req.raw.signal })
   })
   route.all('/agents/*', (c) => c.json(agentNotFound(), 404))
   return route
 }
-
-export const agentsRoute = createAgentsRoute()

@@ -2,11 +2,10 @@ import type { Metadata } from 'next'
 import Image from 'next/image'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { computeArticleContentHash } from '@/lib/ai-summary'
 import { BLOG_CATEGORY_LABELS, buildBlogListUrl } from '@/lib/blog-meta'
 import { calculateReadingTime, extractHeadings, formatDate, getBlogPost } from '@/lib/content'
 import { sanitizeCssColor } from '@/lib/utils'
-import { getArticleSummaryBySlug } from '@/server/modules/ai/summary/summary.service'
+import { getPublicPostSummary } from '@/server/modules/posts/posts-summary-cache'
 import { AiGeneratedLabel } from '../../_components/blog/ai-generated-label'
 import { AiSummary } from '../../_components/blog/ai-summary'
 import { ArticleReaderShell, ReaderFocusButton } from '../../_components/blog/article-reader-shell'
@@ -45,18 +44,7 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
   const categoryLabel = BLOG_CATEGORY_LABELS[post.category]
   const safeHeroColor = sanitizeCssColor(post.heroColor)
 
-  let summary: string | null = null
-  if (!post.disableAiSummary) {
-    try {
-      const currentHash = computeArticleContentHash(post.content)
-      const record = await getArticleSummaryBySlug(post.slug)
-      if (record && record.contentHash === currentHash && record.summary.trim()) {
-        summary = record.summary.trim()
-      }
-    } catch {
-      summary = null
-    }
-  }
+  const summary = await getPublicPostSummary(post)
 
   return (
     <>

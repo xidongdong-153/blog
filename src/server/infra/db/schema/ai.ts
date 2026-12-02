@@ -1,4 +1,3 @@
-import type { AiAssetType } from '@/lib/ai-assets'
 import { integer, sqliteTable, text } from 'drizzle-orm/sqlite-core'
 
 export const aiSummaryConfig = sqliteTable('site_ai_summary_config', {
@@ -33,27 +32,6 @@ export const aiImageConfig = sqliteTable('site_ai_image_config', {
   updatedAt: text('updated_at').notNull(),
 })
 
-export const aiAssets = sqliteTable('site_ai_image_assets', {
-  sequence: integer('sequence').primaryKey({ autoIncrement: true }),
-  assetId: text('asset_id').notNull().unique(),
-  mediaType: text('media_type').notNull(),
-  alt: text('alt').notNull(),
-  shared: integer('shared', { mode: 'boolean' }).notNull().default(false),
-  createdAt: text('created_at').notNull(),
-  type: text('type').$type<AiAssetType>().notNull().default('image'),
-  deletedAt: text('deleted_at'),
-})
-
-export const articleSummaries = sqliteTable('site_article_summaries', {
-  slug: text('slug').primaryKey(),
-  contentHash: text('content_hash').notNull(),
-  summary: text('summary').notNull(),
-  protocol: text('protocol').notNull(),
-  model: text('model_id').notNull(),
-  createdAt: integer('created_at', { mode: 'timestamp_ms' }).notNull(),
-  updatedAt: integer('updated_at', { mode: 'timestamp_ms' }).notNull(),
-})
-
 export const aiAgentConfigs = sqliteTable('site_ai_agent_configs', {
   id: text('id').primaryKey(),
   modelConfigId: text('model_config_id').notNull(),
@@ -63,6 +41,3 @@ export const aiAgentConfigs = sqliteTable('site_ai_agent_configs', {
   createdAt: text('created_at').notNull(),
   updatedAt: text('updated_at').notNull(),
 })
-
-export type ArticleSummaryRecord = typeof articleSummaries.$inferSelect
-export type NewArticleSummaryRecord = typeof articleSummaries.$inferInsert

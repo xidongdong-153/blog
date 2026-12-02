@@ -3,17 +3,17 @@ import type { AuthSession } from '@/server/modules/auth/auth.service'
 import { Hono } from 'hono'
 import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod/v3'
-import { MAX_IMPORT_BYTES } from '@/lib/posts'
-import { generateSummaryForPost } from '@/server/modules/ai/summary/summary.service'
-import { getReadySummaryConfig } from '@/server/modules/ai/text-model/summary-config.service'
-import { getSession, isSiteAdmin } from '@/server/modules/auth/auth.service'
+import { MAX_IMPORT_BYTES, MAX_POST_BYTES } from '@/lib/posts'
+import { getReadySummaryConfig } from '@/server/modules/ai/text-model/text-model.service'
+import { requireSiteAdmin } from '@/server/modules/auth/admin-middleware'
 import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
 import { generatePostDraft, PostDraftServiceError } from './posts-draft.service'
+import { generateSummaryForPost } from './posts-summary.service'
 import { exportPosts, importPosts, preflightImport } from './posts-transfer'
+import { generatePostWritingAssistance, PostWritingServiceError } from './posts-writing.service'
 import {
   createPost,
   deletePost,
-  findPublishedPost,
   getManagedPost,
   getManagedPostList,
   PostServiceError,
@@ -29,20 +29,7 @@ export function createPostsRoute(
 ) {
   const database = options.database
   const route = new Hono()
-  route.use('*', async (c, next) => {
-    c.header('Cache-Control', 'private, no-store, max-age=0')
-    c.header('X-Robots-Tag', 'noindex, nofollow')
-    const session = await (options.session ?? getSession)(c.req.raw.headers)
-    if (!session?.user?.id) return c.json(createFailureResponse('请先登录'), 401)
-    if (!isSiteAdmin(session.user)) return c.json(createFailureResponse('仅站长可管理文章'), 403)
-    if (!['GET', 'HEAD'].includes(c.req.method)) {
-      const expectedOrigin = new URL(process.env.BETTER_AUTH_URL || c.req.url).origin
-      const origin = c.req.header('Origin')
-      if ((origin && origin !== expectedOrigin) || c.req.header('Sec-Fetch-Site') === 'cross-site')
-        return c.json(createFailureResponse('请求来源不受支持'), 403)
-    }
-    await next()
-  })
+  route.use('*', requireSiteAdmin({ resolveSession: options.session, forbiddenMessage: '仅站长可管理文章' }))
   route.use(
     '*',
     bodyLimit({
@@ -51,7 +38,7 @@ export function createPostsRoute(
     }),
   )
   route.onError((error, c) => {
-    if (error instanceof PostDraftServiceError)
+    if (error instanceof PostDraftServiceError || error instanceof PostWritingServiceError)
       return c.json(createFailureResponse(error.message, undefined, error.code), error.statusCode)
     if (error instanceof PostServiceError) return c.json(createFailureResponse(error.message), error.statusCode)
     if (error instanceof z.ZodError)
@@ -86,6 +73,21 @@ export function createPostsRoute(
     async (c) =>
       c.json(
         createSuccessResponse(await generatePostDraft(await c.req.json(), { database, signal: c.req.raw.signal })),
+      ),
+  )
+
+  route.post(
+    '/writing-assistance',
+    bodyLimit({
+      // JSON 可以用六字节的 Unicode 转义表示单个 ASCII 字符。
+      maxSize: MAX_POST_BYTES * 6 + 1024,
+      onError: (c) => c.json(createFailureResponse('写作请求过大'), 413),
+    }),
+    async (c) =>
+      c.json(
+        createSuccessResponse(
+          await generatePostWritingAssistance(await c.req.json(), { database, signal: c.req.raw.signal }),
+        ),
       ),
   )
 
@@ -164,13 +166,15 @@ export function createPostsRoute(
     })
   })
   route.post('/:id/summary', async (c) => {
-    const post = await getManagedPost(c.req.param('id'), database)
-    const published = await findPublishedPost(post.slug, database)
+    const { id, slug, published } = await getManagedPost(c.req.param('id'), database)
     if (!published) throw new PostServiceError(400, '请先发布文章')
     if (published.disableAiSummary) throw new PostServiceError(400, '此文章已关闭 AI 摘要')
     const config = await getReadySummaryConfig(database)
     if (!config) throw new PostDraftServiceError(400, '请先在 AI 中配置并启用模型', 'AI_MODEL_NOT_READY')
-    await generateSummaryForPost(published, config, { database, signal: c.req.raw.signal })
+    await generateSummaryForPost({ id, slug, content: published.content }, config, {
+      database,
+      signal: c.req.raw.signal,
+    })
     return c.json(createSuccessResponse({ generated: true }))
   })
   return route

@@ -2,8 +2,9 @@
 
 import type { KeyboardEvent as ReactKeyboardEvent, PointerEvent as ReactPointerEvent, RefObject } from 'react'
 import type { LivePreviewStatus } from './live-mdx-preview'
-import type { MarkdownEditorHandle } from './markdown-editor'
+import type { MarkdownEditorHandle, MarkdownSourceSnapshot } from './markdown-editor'
 import type { OutlineItem } from './post-outline'
+import type { PostWritingAction, PostWritingSnapshot } from './post-writing-assistance'
 import type { ManagedPost, PostDocument, PostInput } from '@/lib/posts'
 import {
   ArrowLeft,
@@ -17,7 +18,6 @@ import {
   Minimize2,
   Save,
   SlidersHorizontal,
-  Sparkles,
 } from 'lucide-react'
 import dynamic from 'next/dynamic'
 import Link from 'next/link'
@@ -35,12 +35,14 @@ import { SideDrawer } from '../ui/side-drawer'
 import { StatusPill } from '../ui/status-pill'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { LiveMdxPreview } from './live-mdx-preview'
+import { PostAiMenu } from './post-ai-menu'
 import { postRequest } from './post-api'
 import { PostConfirmDialog } from './post-confirm-dialog'
 import { PostGenerateDialog } from './post-generate-dialog'
 import { extractOutlineHeadings, PostOutlinePopover, PostOutlineRail } from './post-outline'
 import { PostPropertiesPanel } from './post-properties-panel'
 import { PostPublishDialog } from './post-publish-dialog'
+import { PostWritingDialog, usePostWritingAssistance } from './post-writing-assistance'
 
 const MarkdownEditor = dynamic(() => import('./markdown-editor').then((module) => module.MarkdownEditor), {
   ssr: false,
@@ -136,9 +138,12 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
   const [focusTargetRequest, setFocusTargetRequest] = useState<{ targetId: string; nonce: number } | null>(null)
   const [previewStatus, setPreviewStatus] = useState<LivePreviewStatus>({ state: 'empty', label: '等待正文' })
 
+  const writing = usePostWritingAssistance()
+  const aiDialogOpen = generateOpen || Boolean(writing.session?.open)
   const busy = operation !== null
   const busyRef = useRef(false)
-  const generateButtonRef = useRef<HTMLButtonElement>(null)
+  const writingButtonRef = useRef<HTMLButtonElement>(null)
+  const writingSourceRef = useRef<MarkdownSourceSnapshot | null>(null)
   const publishButtonRef = useRef<HTMLButtonElement>(null)
   const inspectorButtonRef = useRef<HTMLButtonElement>(null)
   const leaveTriggerRef = useRef<HTMLElement | null>(null)
@@ -162,6 +167,67 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
   const setDocument = useCallback(<K extends keyof PostDocument>(field: K, value: PostDocument[K]) => {
     setInput((current) => ({ ...current, document: { ...current.document, [field]: value } }))
   }, [])
+
+  function captureWritingSource() {
+    writingSourceRef.current =
+      mode === 'preview'
+        ? { content: doc.content }
+        : (editorHandleRef.current?.captureSource() ?? { content: doc.content })
+  }
+
+  function isWritingSnapshotStale(snapshot: PostWritingSnapshot) {
+    return (
+      doc.content !== snapshot.content || (snapshot.action === 'summary' && doc.description !== snapshot.description)
+    )
+  }
+
+  function openAiAction(action: 'draft' | PostWritingAction, trigger: HTMLButtonElement | null) {
+    if (busyRef.current || aiDialogOpen) return false
+    if (action === 'draft') {
+      writingButtonRef.current = trigger
+      setGenerateOpen(true)
+      return true
+    }
+    const source = writingSourceRef.current ?? { content: doc.content }
+    if (source.content !== doc.content) {
+      toast.error('正文刚刚变更，请重新打开 AI 写作菜单。')
+      return false
+    }
+    const range = action === 'polish' ? source.range : undefined
+    const text = range ? source.content.slice(range.from, range.to) : source.content
+    if (!text.trim()) {
+      toast.error(range ? '选中内容为空，请重新选择。' : '请先输入正文，再使用这项写作功能。')
+      return false
+    }
+    writingButtonRef.current = trigger
+    void writing.generate(
+      action === 'summary'
+        ? { action, content: source.content, description: doc.description }
+        : { action, content: source.content, range },
+    )
+    return true
+  }
+
+  function applyWritingSuggestion(snapshot: PostWritingSnapshot, candidate: string) {
+    const liveContent = editorHandleRef.current?.captureSource()?.content
+    if (
+      busyRef.current ||
+      isWritingSnapshotStale(snapshot) ||
+      (liveContent !== undefined && liveContent !== snapshot.content)
+    ) {
+      return false
+    }
+
+    if (snapshot.action === 'summary') {
+      setDocument('description', candidate)
+      toast.success('摘要已填入导语')
+    } else {
+      if (!editorHandleRef.current?.replaceSource(snapshot, candidate)) return false
+      toast.success(snapshot.range ? '选中内容已替换' : '正文已替换')
+    }
+    if (mode === 'preview') setMode('edit')
+    return true
+  }
 
   // SSR 安全读取持久化分栏比例
   useEffect(() => {
@@ -265,7 +331,7 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
   }
 
   async function perform(action: 'save' | 'preview' | 'publish') {
-    if (busyRef.current || generateOpen) return
+    if (busyRef.current || aiDialogOpen) return
     busyRef.current = true
     setOperation(action)
     setError('')
@@ -410,7 +476,7 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
         return
       }
       if ((event.ctrlKey || event.metaKey) && event.shiftKey && key === 'f') {
-        if (generateOpen || confirmPublish || leaveOpen) return
+        if (aiDialogOpen || confirmPublish || leaveOpen) return
         event.preventDefault()
         setWriterFocus((current) => {
           const next = !current
@@ -423,7 +489,7 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
         if (event.defaultPrevented) return
         const hasOpenOverlay = Boolean(document.querySelector(OPEN_INTERACTIVE_OVERLAY_SELECTOR))
         if (hasOpenOverlay) return
-        if (writerFocus && !generateOpen && !confirmPublish && !leaveOpen && !inspectorOpen) {
+        if (writerFocus && !aiDialogOpen && !confirmPublish && !leaveOpen && !inspectorOpen) {
           event.preventDefault()
           setWriterFocus(false)
         }
@@ -431,7 +497,7 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
     }
     window.addEventListener('keydown', handleKey)
     return () => window.removeEventListener('keydown', handleKey)
-  }, [writerFocus, generateOpen, confirmPublish, leaveOpen, inspectorOpen])
+  }, [writerFocus, aiDialogOpen, confirmPublish, leaveOpen, inspectorOpen])
 
   // 未保存离开拦截：beforeunload + <a> 捕获 + 命令面板自定义事件 admin:before-navigate
   useEffect(() => {
@@ -857,23 +923,7 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
                 <TooltipContent sideOffset={8}>专注写作 (⌘⇧F)</TooltipContent>
               </Tooltip>
 
-              <Tooltip>
-                <TooltipTrigger asChild>
-                  <Button
-                    ref={generateButtonRef}
-                    variant="ghost"
-                    size="sm"
-                    disabled={busy && operation !== 'generate'}
-                    onClick={() => setGenerateOpen(true)}
-                    aria-label="AI 初稿"
-                    className="hidden h-8 gap-1.5 px-2 text-xs text-muted-foreground hover:text-foreground sm:inline-flex"
-                  >
-                    <Sparkles className="size-3.5" aria-hidden="true" />
-                    <span className="hidden xl:inline">AI 初稿</span>
-                  </Button>
-                </TooltipTrigger>
-                <TooltipContent sideOffset={8}>AI 生成初稿</TooltipContent>
-              </Tooltip>
+              <PostAiMenu layout="desktop" disabled={busy} onOpen={captureWritingSource} onSelect={openAiAction} />
 
               <Tooltip>
                 <TooltipTrigger asChild>
@@ -932,16 +982,7 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
         {renderModeTabs(true)}
         {!writerFocus && (
           <div className="flex shrink-0 items-center gap-0.5">
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              disabled={busy && operation !== 'generate'}
-              onClick={() => setGenerateOpen(true)}
-              aria-label="AI 初稿"
-              className="size-8 text-muted-foreground hover:text-foreground"
-            >
-              <Sparkles className="size-3.5" aria-hidden="true" />
-            </Button>
+            <PostAiMenu layout="mobile" disabled={busy} onOpen={captureWritingSource} onSelect={openAiAction} />
             <Button
               variant="ghost"
               size="icon-sm"
@@ -1173,10 +1214,21 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
       <PostGenerateDialog
         open={generateOpen}
         hasExistingContent={Boolean(record) || dirty}
-        returnFocusRef={generateButtonRef}
+        returnFocusRef={writingButtonRef}
         onGenerate={generateDraft}
         onClose={() => setGenerateOpen(false)}
       />
+
+      {writing.session && (
+        <PostWritingDialog
+          session={writing.session}
+          stale={isWritingSnapshotStale(writing.session.snapshot)}
+          returnFocusRef={writingButtonRef}
+          onApply={applyWritingSuggestion}
+          onClose={writing.close}
+          onRetry={(snapshot) => void writing.generate(snapshot)}
+        />
+      )}
 
       {pendingNavigation && (
         <PostConfirmDialog

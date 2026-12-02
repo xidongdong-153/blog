@@ -1,20 +1,10 @@
-import type { AiImageMediaType, AiImageToolInput } from '@/lib/ai-images'
-import { Buffer } from 'node:buffer'
+import type { AiImageToolInput } from '@/lib/ai-images'
 import { createOpenAI } from '@ai-sdk/openai'
 import { APICallError, generateImage, NoImageGeneratedError } from 'ai'
+import { detectImageMediaType } from '@/lib/image-media'
 import { classifyAiError, createRestrictedFetch, SummaryModelError } from './summary-model'
 
 const imageFetch = createRestrictedFetch({ timeoutMs: 120_000, maxResponseBytes: 16 * 1024 * 1024 })
-const pngSignature = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
-const jpegSignature = Buffer.from([0xff, 0xd8, 0xff])
-
-export function detectImageMediaType(bytes: Uint8Array): AiImageMediaType | null {
-  const header = Buffer.from(bytes.buffer, bytes.byteOffset, Math.min(bytes.byteLength, 12))
-  if (header.subarray(0, pngSignature.length).equals(pngSignature)) return 'image/png'
-  if (header.subarray(0, jpegSignature.length).equals(jpegSignature)) return 'image/jpeg'
-  if (header.toString('latin1', 0, 4) === 'RIFF' && header.toString('latin1', 8, 12) === 'WEBP') return 'image/webp'
-  return null
-}
 
 function invalidImageResponse() {
   return new SummaryModelError(

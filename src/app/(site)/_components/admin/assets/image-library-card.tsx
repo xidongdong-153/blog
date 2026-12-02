@@ -1,4 +1,4 @@
-import type { AiAssetLibraryItem } from '@/lib/ai-assets'
+import type { AiAssetLibraryItem } from '@/lib/assets'
 import Image from 'next/image'
 import { formatDate } from '@/lib/date'
 import { cn } from '@/lib/utils'

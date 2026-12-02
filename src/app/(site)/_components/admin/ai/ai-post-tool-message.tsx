@@ -1,4 +1,4 @@
-import type { AI_POST_TOOL_IDS, AiAgentMessage, AiAgentTools } from '@/lib/ai-agent'
+import type { AiAgentTools, ArticleAgentMessage } from '@/lib/ai-article-agent'
 import Link from 'next/link'
 import { StatusPill } from '../ui/status-pill'
 import { getAiChatError } from './ai-chat-errors'
@@ -10,10 +10,10 @@ const LABELS = {
   'tool-post-update': '更新工作稿',
 }
 
-type PostToolPart = Extract<AiAgentMessage['parts'][number], { type: `tool-${(typeof AI_POST_TOOL_IDS)[number]}` }>
+type PostToolPart = Extract<ArticleAgentMessage['parts'][number], { type: keyof typeof LABELS }>
 type ArticleRef = AiAgentTools['post-create']['output']['post']
 
-export function isPostToolPart(part: AiAgentMessage['parts'][number]): part is PostToolPart {
+export function isPostToolPart(part: ArticleAgentMessage['parts'][number]): part is PostToolPart {
   return Object.hasOwn(LABELS, part.type)
 }
 

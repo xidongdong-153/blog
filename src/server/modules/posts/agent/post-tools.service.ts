@@ -8,9 +8,9 @@ import type {
 import type { ManagedPost } from '@/lib/posts'
 import type { AppDatabase } from '@/server/infra/db/client'
 import { ARTICLE_READ_LENGTH } from '@/lib/ai-article'
-import { imageMarkdown } from '@/lib/ai-images'
+import { imageMarkdown } from '@/lib/assets'
 import { postDocumentPatchSchema } from '@/lib/posts'
-import { readAsset } from '@/server/modules/ai/assets/assets.service'
+import { readAsset } from '@/server/modules/assets/assets.service'
 import {
   createPost,
   getManagedPostByKey,
@@ -84,7 +84,7 @@ function findUniqueText(content: string, text: string) {
 export async function updateArticle(
   { id, revision, slug, document, replaceText, insertImage }: z.output<typeof postUpdateToolInputSchema>,
   database: AppDatabase,
-  signal: AbortSignal,
+  signal?: AbortSignal,
 ) {
   const post = await database.transaction(async (tx) => {
     const patch = { ...document }
@@ -116,7 +116,7 @@ export async function updateArticle(
         throw new PostServiceError(400, '正文不能超过 1 MiB')
       }
     }
-    signal.throwIfAborted()
+    signal?.throwIfAborted()
     return patchPost(id, revision, { slug, document: patch }, tx)
   })
   return { post: articleReference(post) }

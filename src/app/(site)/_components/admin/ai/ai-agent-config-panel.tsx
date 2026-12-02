@@ -1,7 +1,7 @@
 'use client'
 
 import type { RefObject } from 'react'
-import type { AiAgentConfigInput, AiToolDto } from '@/lib/ai-agent'
+import type { ArticleAgentConfigInput, ArticleToolDto } from '@/lib/ai-article-agent'
 import { ChevronDown, RotateCcw } from 'lucide-react'
 import { MAX_AI_SYSTEM_PROMPT_LENGTH } from '@/lib/ai-agent'
 import { Button } from '../ui/button'
@@ -33,8 +33,8 @@ export function AiAgentConfigPanel({
 }: {
   open: boolean
   triggerRef?: RefObject<HTMLButtonElement | null>
-  draft: AiAgentConfigInput
-  tools: AiToolDto[]
+  draft: ArticleAgentConfigInput
+  tools: ArticleToolDto[]
   defaultSystemPrompt: string
   dirty: boolean
   running: boolean
@@ -42,7 +42,7 @@ export function AiAgentConfigPanel({
   saving: boolean
   error: string
   message: string
-  onDraftChange: (updater: (current: AiAgentConfigInput) => AiAgentConfigInput) => void
+  onDraftChange: (updater: (current: ArticleAgentConfigInput) => ArticleAgentConfigInput) => void
   onSave: () => void
   onDiscard: () => void
   onRestoreDefaultPrompt: () => void

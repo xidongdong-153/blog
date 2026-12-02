@@ -5,13 +5,14 @@ import {
   AI_ASSET_TYPES,
   aiAssetTypeSchema,
   aiAssetVisibilitySchema,
+  aiImageAltSchema,
+  aiImageAssetIdSchema,
   MAX_AI_ASSET_SEARCH_LENGTH,
   MAX_AI_IMAGE_UPLOAD_BYTES,
-} from '@/lib/ai-assets'
-import { aiImageAltSchema, aiImageAssetIdSchema } from '@/lib/ai-images'
-import { detectImageMediaType } from '@/server/infra/ai/image-model'
+} from '@/lib/assets'
+import { detectImageMediaType } from '@/lib/image-media'
 import { db } from '@/server/infra/db/client'
-import { requireAiAdmin } from '@/server/modules/ai/shared/admin-middleware'
+import { requireAiAdmin } from '@/server/modules/auth/admin-middleware'
 import { getSession, isSiteAdmin } from '@/server/modules/auth/auth.service'
 import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
 import {

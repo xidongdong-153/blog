@@ -19,7 +19,6 @@ import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-o
 import { getAllNotes, resolvePostCommentKey } from '@/lib/content'
 import { databaseConfig, db as defaultDb } from '@/server/infra/db/client'
 import { comments, friendLinks, user } from '@/server/infra/db/schema'
-import { aiImageConfig } from '@/server/infra/db/schema/ai'
 import { mcpGrant, oauthClient, oauthConsent } from '@/server/infra/db/schema/mcp-auth'
 import { posts } from '@/server/infra/db/schema/posts'
 import { getAiImageConfig } from '@/server/modules/ai/images/images.service'
@@ -59,27 +58,12 @@ function toAdminUserSummary(currentUser?: {
   }
 }
 
-async function readAiImagePipeline(targetDb: AppDatabase, useDefaultDb: boolean) {
-  if (useDefaultDb) {
-    const config = await getAiImageConfig().catch(() => null)
-    return {
-      configured: Boolean(config),
-      modelId: config?.modelId ?? '',
-      baseUrl: config?.baseUrl ?? '',
-    }
-  }
-
-  const [record] = await targetDb
-    .select({ baseUrl: aiImageConfig.baseUrl, modelId: aiImageConfig.modelId })
-    .from(aiImageConfig)
-    .where(eq(aiImageConfig.id, 'default'))
-    .limit(1)
-    .catch(() => [])
-
+async function readAiImagePipeline(targetDb: AppDatabase) {
+  const config = await getAiImageConfig(targetDb).catch(() => null)
   return {
-    configured: Boolean(record),
-    modelId: record?.modelId ?? '',
-    baseUrl: record?.baseUrl ?? '',
+    configured: Boolean(config),
+    modelId: config?.modelId ?? '',
+    baseUrl: config?.baseUrl ?? '',
   }
 }
 
@@ -184,7 +168,7 @@ async function buildTelemetrySnapshot(options?: {
         message: '连接失败',
       })),
       getAiSummaryConfig({ database: targetDb }).catch(() => null),
-      readAiImagePipeline(targetDb, useDefaultDb),
+      readAiImagePipeline(targetDb),
       checkPresenceHealth().catch(() => ({
         status: 'standby' as const,
         label: '待机离线',

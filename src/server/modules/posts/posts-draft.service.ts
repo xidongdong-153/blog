@@ -1,14 +1,17 @@
 import type { GeneratedPostDraft } from '@/lib/post-draft'
 import type { AppDatabase } from '@/server/infra/db/client'
-import type { ReadySummaryConfig } from '@/server/modules/ai/text-model/summary-config.service'
+import type { ReadySummaryConfig } from '@/server/modules/ai/text-model/text-model.service'
 import { randomUUID } from 'node:crypto'
 import { generateText, stepCountIs, ToolChoiceViolationError } from 'ai'
 import { eq } from 'drizzle-orm'
 import { generatedPostDraftSchema, postDraftRequestSchema } from '@/lib/post-draft'
-import { classifyAiError, createRestrictedFetch, createSummaryModel } from '@/server/infra/ai/summary-model'
 import { db as defaultDb } from '@/server/infra/db/client'
 import { posts } from '@/server/infra/db/schema/posts'
-import { getReadySummaryConfig } from '@/server/modules/ai/text-model/summary-config.service'
+import {
+  classifyAiError,
+  createDefaultTextModel,
+  getReadySummaryConfig,
+} from '@/server/modules/ai/text-model/text-model.service'
 import { postDraftTool } from './posts-draft.tool'
 
 const DRAFT_TIMEOUT_MS = 120_000
@@ -95,13 +98,7 @@ async function generatePostDraftWithinDeadline(
   if (!config) throw new PostDraftServiceError(400, '请先在 AI 中配置并启用模型', 'AI_MODEL_NOT_READY')
 
   try {
-    const model = createSummaryModel({
-      protocol: config.protocol,
-      baseURL: config.baseUrl,
-      modelId: config.modelId,
-      apiKey: config.apiKey,
-      fetch: createRestrictedFetch({ timeoutMs: DRAFT_TIMEOUT_MS }),
-    })
+    const model = createDefaultTextModel(config, { timeoutMs: DRAFT_TIMEOUT_MS })
     let feedback = ''
     let toolChoiceViolated = false
     for (let attempt = 0; attempt < MAX_DRAFT_ATTEMPTS; attempt++) {

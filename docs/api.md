@@ -34,10 +34,21 @@ paths:
 | `/api/auth`        | auth/auth.route.ts                                               | /auth                                |
 | `/api/ai`          | ai/text-model/summary-config.route.ts、ai/agents/agents.route.ts | 两者均挂在 /ai                       |
 | `/api/ai/images`   | ai/images/images.route.ts                                        | /ai/images                           |
-| `/api/ai/assets`   | ai/assets/assets.route.ts                                        | /ai/assets（兼容 /ai/images/assets） |
-| `/api/media/ai`    | ai/assets/assets.route.ts 的 publicAiAssetsRoute                 | /media/ai                            |
+| `/api/ai/assets`   | assets/assets.route.ts                                           | /ai/assets（兼容 /ai/images/assets） |
+| `/api/media/ai`    | assets/assets.route.ts 的 publicAiAssetsRoute                    | /media/ai                            |
 
 表中模块路径相对于 `src/server/modules/`。新增端点放对应域，route 解析并校验请求，Service 承担业务逻辑。新增独立域在 app.ts 链式挂载；URL 小写，多词用 kebab-case。
+
+## 站长文章写作接口
+
+`POST /api/admin/posts/writing-assistance` 接收编辑器当前的 MDX 正文，返回 `ApiResponse`。按操作读取 `data` 中的候选内容。
+
+| 请求                                    | `data`            |
+| --------------------------------------- | ----------------- |
+| `{ action: 'summary', content }`        | `{ summary }`     |
+| `{ action: 'polish', content, range? }` | `{ replacement }` |
+
+`content` 为非空正文，沿用文章正文的 1 MiB UTF-8 限制。`range` 为 `{ from, to }`，以 JS UTF-16 偏移指定左闭右开的选区，省略时润色整篇。服务端校验替换后的完整 MDX，再返回候选。默认模型尚未启用时返回 `AI_MODEL_NOT_READY`。[编辑器 AI](content.md#编辑器-ai) · [文章写作服务](../src/server/modules/posts/posts-writing.service.ts)
 
 ## 站长文章 MCP
 

@@ -1,4 +1,5 @@
 import * as aiSchema from './ai'
+import * as assetsSchema from './assets'
 import * as authSchema from './auth'
 import * as commentsSchema from './comments'
 import * as linksSchema from './links'
@@ -11,6 +12,7 @@ import * as visitorsSchema from './visitors'
 
 export const schema = {
   ...aiSchema,
+  ...assetsSchema,
   ...authSchema,
   ...commentsSchema,
   ...linksSchema,
@@ -23,6 +25,7 @@ export const schema = {
 }
 
 export * from './ai'
+export * from './assets'
 export * from './auth'
 export * from './comments'
 export * from './links'

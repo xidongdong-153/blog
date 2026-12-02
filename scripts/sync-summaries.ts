@@ -1,4 +1,4 @@
-import { syncAllArticleSummaries } from '@/server/modules/ai/summary/summary.service'
+import { syncAllArticleSummaries } from '@/server/modules/posts/posts-summary.service'
 
 async function main() {
   try {
