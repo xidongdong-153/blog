@@ -10,6 +10,7 @@ import { ShinyText } from '../admin/ui/shiny-text'
 import { AiAvatar } from './ai-avatar'
 
 interface AgentConversationProps<Message extends UIMessage> {
+  active: boolean
   messages: readonly Message[]
   running: boolean
   label: string
@@ -18,6 +19,7 @@ interface AgentConversationProps<Message extends UIMessage> {
   pendingLabels?: { connecting: string; streaming: string }
   renderText?: (text: string, message: Message) => ReactNode
   renderPart?: (part: Message['parts'][number], context: { message: Message; isLast: boolean }) => ReactNode
+  renderAfterMessage?: (message: Message) => ReactNode
   emptyState?: ReactNode
   notices?: ReactNode
   children: ReactNode
@@ -106,6 +108,7 @@ function TextBubble({ text, user, children }: { text: string; user: boolean; chi
 
 /** 受控消息视口，支持注入身份、消息内容、工具结果以及输入区。 */
 export function AgentConversation<Message extends UIMessage>({
+  active,
   messages,
   running,
   label,
@@ -114,32 +117,44 @@ export function AgentConversation<Message extends UIMessage>({
   pendingLabels,
   renderText,
   renderPart,
+  renderAfterMessage,
   emptyState,
   notices,
   children,
 }: AgentConversationProps<Message>) {
   const viewport = useRef<HTMLDivElement>(null)
+  const content = useRef<HTMLDivElement>(null)
   const atBottom = useRef(true)
   const [showLatest, setShowLatest] = useState(false)
   const showStandalonePending = running && messages.at(-1)?.role !== 'assistant'
 
   useEffect(() => {
     const target = viewport.current
-    if (target && atBottom.current) target.scrollTop = target.scrollHeight
-  }, [messages, running])
+    const messagesContainer = content.current
+    if (!active || !target || !messagesContainer) return
+    const syncBottom = () => {
+      if (atBottom.current) target.scrollTop = target.scrollHeight
+    }
+    const observer = new ResizeObserver(syncBottom)
+    observer.observe(messagesContainer)
+    observer.observe(target)
+    syncBottom()
+    return () => observer.disconnect()
+  }, [active])
 
   function scrollLatest() {
+    atBottom.current = true
     const target = viewport.current
     if (target) target.scrollTop = target.scrollHeight
-    atBottom.current = true
     setShowLatest(false)
   }
 
   return (
-    <div className="w-full min-w-0 overflow-hidden rounded-xl border border-hair bg-card">
+    <div className="relative flex w-full min-h-0 min-w-0 flex-1 flex-col">
       <div
         ref={viewport}
         onScroll={(event) => {
+          if (!active) return
           const target = event.currentTarget
           atBottom.current = target.scrollHeight - target.scrollTop - target.clientHeight < 80
           setShowLatest(!atBottom.current)
@@ -147,9 +162,12 @@ export function AgentConversation<Message extends UIMessage>({
         role="region"
         aria-label={label}
         tabIndex={0}
-        className="h-[min(58dvh,40rem)] min-h-72 w-full min-w-0 overflow-y-auto overscroll-contain outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
+        className="min-h-28 w-full min-w-0 flex-1 overflow-y-auto overscroll-contain outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset"
       >
-        <div className="flex w-full min-w-0 flex-col gap-4 px-4 py-5 pb-6 sm:px-6">
+        <div
+          ref={content}
+          className="mx-auto flex min-h-full w-full max-w-3xl min-w-0 flex-col gap-4 px-1 py-4 sm:px-4 sm:py-6"
+        >
           {messages.length === 0 && emptyState}
           {messages.map((message, messageIndex) => {
             if (message.role === 'system') return null
@@ -169,45 +187,57 @@ export function AgentConversation<Message extends UIMessage>({
               return rendered ? [<Fragment key={partKey}>{rendered}</Fragment>] : []
             })
             const showInlinePending = !user && isLast && running && parts.length === 0
-            if (parts.length === 0 && !showInlinePending) return null
 
             return (
-              <div
-                key={message.id}
-                className={cn('flex w-full min-w-0 items-start gap-3', user ? 'justify-end' : 'justify-start')}
-              >
-                {!user && assistantAvatar}
-                <div
-                  className={cn(
-                    'flex min-w-0 flex-col gap-2',
-                    user ? 'max-w-[82%] items-end sm:max-w-[72%]' : 'max-w-[86%] flex-1 items-start sm:max-w-[78%]',
-                  )}
-                >
-                  {showInlinePending ? <ThinkingBubble label={pendingLabels?.streaming ?? '正在生成回复…'} /> : parts}
-                </div>
-                {user && userAvatar}
-              </div>
+              <Fragment key={message.id}>
+                {(parts.length > 0 || showInlinePending) && (
+                  <div
+                    className={cn(
+                      'flex w-full min-w-0 items-start gap-2 sm:gap-3',
+                      user ? 'justify-end' : 'justify-start',
+                    )}
+                  >
+                    {!user && assistantAvatar}
+                    <div
+                      className={cn(
+                        'flex min-w-0 flex-col gap-2',
+                        user ? 'max-w-[86%] items-end sm:max-w-[72%]' : 'flex-1 items-start sm:max-w-[86%]',
+                      )}
+                    >
+                      {showInlinePending ? (
+                        <ThinkingBubble label={pendingLabels?.streaming ?? '正在生成回复…'} />
+                      ) : (
+                        parts
+                      )}
+                    </div>
+                    {user && userAvatar}
+                  </div>
+                )}
+                {renderAfterMessage?.(message)}
+              </Fragment>
             )
           })}
           {showStandalonePending && (
-            <div className="flex w-full min-w-0 items-start justify-start gap-3">
+            <div className="flex w-full min-w-0 items-start justify-start gap-2 sm:gap-3">
               {assistantAvatar}
               <ThinkingBubble label={pendingLabels?.connecting ?? '正在连接…'} />
             </div>
           )}
         </div>
       </div>
-      <div className="border-t border-hair bg-muted/25 px-4 py-3.5 sm:px-5">
-        {showLatest && (
-          <div className="mb-3 flex justify-center">
-            <Button variant="outline" size="sm" onClick={scrollLatest}>
-              <ArrowDown aria-hidden="true" />
-              回到最新消息
-            </Button>
-          </div>
-        )}
-        {notices}
-        {children}
+      <div className="shrink-0 border-t border-hair py-2 sm:py-3">
+        <div className="mx-auto w-full max-w-3xl min-w-0 px-1 sm:px-4">
+          {showLatest && (
+            <div className="mb-2 flex justify-center">
+              <Button variant="outline" size="sm" onClick={scrollLatest} className="min-h-11">
+                <ArrowDown aria-hidden="true" />
+                回到最新消息
+              </Button>
+            </div>
+          )}
+          {notices}
+          {children}
+        </div>
       </div>
     </div>
   )

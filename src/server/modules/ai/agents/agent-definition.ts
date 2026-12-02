@@ -14,9 +14,7 @@ export interface AgentToolDefinition<ToolId extends string = string> extends AiT
   runTimeoutMs?: number
 }
 
-export interface AgentDefinition<ToolId extends string = string, AgentId extends string = string> {
-  defaults: AiAgentDto<ToolId, AgentId>
-  aliases?: readonly string[]
+export interface AgentCapabilities<ToolId extends string = string> {
   rules?: string
   tools: readonly AgentToolDefinition<ToolId>[]
   createTools: (context: {
@@ -26,8 +24,25 @@ export interface AgentDefinition<ToolId extends string = string, AgentId extends
   }) => ToolSet & Record<ToolId, ToolSet[string]>
 }
 
-export function getAgentTools<ToolId extends string>(definition: AgentDefinition<ToolId>): AiToolDto<ToolId>[] {
-  return definition.tools.map(({ id, name, description, inputDescription, outputDescription }) => ({
+export interface AgentDefinition<
+  ToolId extends string = string,
+  AgentId extends string = string,
+> extends AgentCapabilities<ToolId> {
+  defaults: AiAgentDto<ToolId, AgentId>
+  aliases?: readonly string[]
+}
+
+export interface AgentRegistry<ToolId extends string = string> {
+  builtIns: readonly AgentDefinition<ToolId>[]
+  custom: AgentCapabilities<ToolId>
+}
+
+export function findBuiltInAgent<ToolId extends string>(registry: AgentRegistry<ToolId>, id: string) {
+  return registry.builtIns.find((definition) => definition.defaults.id === id || definition.aliases?.includes(id))
+}
+
+export function getAgentTools<ToolId extends string>(capabilities: AgentCapabilities<ToolId>): AiToolDto<ToolId>[] {
+  return capabilities.tools.map(({ id, name, description, inputDescription, outputDescription }) => ({
     id,
     name,
     description,

@@ -1,267 +1,293 @@
 'use client'
 
 import type {
-  AiSummaryConfigDto,
+  AiTextModelDto,
+  AiTextModelListDto,
+  DeleteAiTextModelInput,
   SummaryProtocol,
   UpstreamModelItem,
 } from '@/server/modules/ai/text-model/summary-config.types'
-import { useRef, useState } from 'react'
+import { useState } from 'react'
+import { ApiRequestError } from '@/lib/api-error'
+import { modelApiKeyError, modelOrigin, modelServiceUrlError, useModelAction } from './ai-model-form-shared'
 import { aiRequest } from './ai-request'
 
-export interface ModelProtocolOption {
-  value: SummaryProtocol
-  label: string
-  defaultBaseUrl: string
-  placeholder: string
-}
-
-export const MODEL_PROTOCOL_OPTIONS: ModelProtocolOption[] = [
-  {
-    value: 'openai-completions',
-    label: 'OpenAI Chat Completions（兼容 DeepSeek / OpenRouter 等）',
-    defaultBaseUrl: 'https://api.openai.com/v1',
-    placeholder: 'https://api.openai.com/v1',
-  },
-  {
-    value: 'openai-responses',
-    label: 'OpenAI Responses',
-    defaultBaseUrl: 'https://api.openai.com/v1',
-    placeholder: 'https://api.openai.com/v1',
-  },
-  {
-    value: 'anthropic-messages',
-    label: 'Anthropic Messages（Claude）',
-    defaultBaseUrl: 'https://api.anthropic.com/v1',
-    placeholder: 'https://api.anthropic.com/v1',
-  },
+export const MODEL_PROTOCOL_OPTIONS: { value: SummaryProtocol; label: string }[] = [
+  { value: 'openai-completions', label: 'OpenAI Chat Completions' },
+  { value: 'openai-responses', label: 'OpenAI Responses' },
+  { value: 'anthropic-messages', label: 'Anthropic Messages' },
 ]
 
-export interface ModelProviderPreset {
-  id: string
-  label: string
-  protocol: SummaryProtocol
-  baseUrl: string
-}
-
-export const MODEL_PROVIDER_PRESETS: ModelProviderPreset[] = [
+export const MODEL_PROVIDER_PRESETS = [
   { id: 'openai', label: 'OpenAI', protocol: 'openai-completions', baseUrl: 'https://api.openai.com/v1' },
   { id: 'anthropic', label: 'Anthropic', protocol: 'anthropic-messages', baseUrl: 'https://api.anthropic.com/v1' },
   { id: 'deepseek', label: 'DeepSeek', protocol: 'openai-completions', baseUrl: 'https://api.deepseek.com/v1' },
   { id: 'openrouter', label: 'OpenRouter', protocol: 'openai-completions', baseUrl: 'https://openrouter.ai/api/v1' },
-]
+] as const
 
-function tryParseOrigin(url: string): string | null {
-  try {
-    return new URL(url.trim()).origin.toLowerCase()
-  } catch {
-    return null
+interface ModelFields {
+  name: string
+  protocol: SummaryProtocol
+  baseUrl: string
+  modelId: string
+  apiKey: string
+}
+
+type FieldErrors = Partial<Record<keyof ModelFields, string>>
+type Operation =
+  'save' | 'save-and-check' | 'check-after-save' | 'check' | 'list' | 'clear' | 'remove' | 'default' | 'reload'
+
+function modelFields(model: AiTextModelDto | null): ModelFields {
+  return {
+    name: model?.name ?? '',
+    protocol: model?.protocol ?? 'openai-completions',
+    baseUrl: model?.baseUrl ?? MODEL_PROVIDER_PRESETS[0].baseUrl,
+    modelId: model?.modelId ?? '',
+    apiKey: '',
   }
 }
 
-export type ModelOperation =
-  'save_and_check_saving' | 'save_and_check_checking' | 'save_only' | 'models' | 'clear' | 'refresh' | null
+function hasChanges(fields: ModelFields, base: ModelFields) {
+  return (
+    fields.name.trim() !== base.name ||
+    fields.protocol !== base.protocol ||
+    fields.baseUrl.trim() !== base.baseUrl ||
+    fields.modelId.trim() !== base.modelId ||
+    Boolean(fields.apiKey.trim())
+  )
+}
 
-/** 模型表单状态由工作区持有，切换页签时保留未保存的输入。 */
+function modelPath(id: string) {
+  return `/text-models/${encodeURIComponent(id)}`
+}
+
 export function useModelSettings({
-  initialConfig,
+  model,
+  defaultModelId,
   masterKeyAvailable,
-  onConfigChange,
+  onModelSaved,
+  onModelsLoaded,
+  onModelMissing,
 }: {
-  initialConfig: AiSummaryConfigDto | null
+  model: AiTextModelDto | null
+  defaultModelId: string | null
   masterKeyAvailable: boolean
-  onConfigChange: (config: AiSummaryConfigDto | null) => void
+  onModelSaved: (model: AiTextModelDto, select: boolean) => void
+  onModelsLoaded: (models: AiTextModelDto[]) => void
+  onModelMissing: (keepDraft: boolean) => void
 }) {
-  const [config, setConfig] = useState(initialConfig)
-  const [protocol, setProtocol] = useState<SummaryProtocol>(initialConfig?.protocol ?? 'openai-completions')
-  const [baseUrl, setBaseUrl] = useState(initialConfig?.baseUrl ?? 'https://api.openai.com/v1')
-  const [modelId, setModelId] = useState(initialConfig?.modelId ?? '')
-  const [apiKey, setApiKey] = useState('')
-  const [models, setModels] = useState<UpstreamModelItem[]>([])
-  const [operation, setOperation] = useState<ModelOperation>(null)
-  const [message, setMessage] = useState('')
-  const [error, setError] = useState('')
-  const [clearOpen, setClearOpen] = useState(false)
-  const pending = useRef(false)
+  const action = useModelAction<Operation>()
+  const [draft, setDraft] = useState<{ base: AiTextModelDto | null; fields: ModelFields } | null>(null)
+  const [fieldErrors, setFieldErrors] = useState<FieldErrors>({})
+  const [upstreamModels, setUpstreamModels] = useState<UpstreamModelItem[] | null>(null)
+  const dirty = Boolean(draft && hasChanges(draft.fields, modelFields(draft.base)))
+  const base = draft && dirty ? draft.base : model
+  const fields = draft?.fields ?? modelFields(model)
+  const origin = modelOrigin(fields.baseUrl)
+  const originChanged = Boolean(base?.hasCredential && origin && origin !== modelOrigin(base.baseUrl))
+  const hasUsableKey = Boolean(fields.apiKey.trim() || (base?.hasCredential && !originChanged))
+  const conflicted = action.conflict || Boolean(dirty && base?.revision !== model?.revision)
 
-  const dirty =
-    protocol !== (config?.protocol ?? 'openai-completions') ||
-    baseUrl.trim() !== (config?.baseUrl ?? 'https://api.openai.com/v1') ||
-    modelId.trim() !== (config?.modelId ?? '') ||
-    Boolean(apiKey.trim())
-
-  const savedOrigin = config?.baseUrl ? tryParseOrigin(config.baseUrl) : null
-  const currentOrigin = tryParseOrigin(baseUrl)
-  const originChanged = Boolean(savedOrigin && currentOrigin && savedOrigin !== currentOrigin)
-  const originChangedNeedsKey = Boolean(config?.hasCredential && originChanged && !apiKey.trim())
-  const hasUsableKey = Boolean(apiKey.trim() || (config?.hasCredential && !originChanged))
-
-  function updateConfig(next: AiSummaryConfigDto | null) {
-    setConfig(next)
-    onConfigChange(next)
-  }
-
-  function handleSetBaseUrl(nextUrl: string) {
-    const prevOrigin = tryParseOrigin(baseUrl)
-    const nextOrigin = tryParseOrigin(nextUrl)
-    if (prevOrigin && nextOrigin && prevOrigin !== nextOrigin) {
-      setModels([])
+  function updateFields(next: ModelFields, changedFields: (keyof ModelFields)[]) {
+    if (action.pending.current) return
+    const connectionChanged = next.protocol !== fields.protocol || next.baseUrl.trim() !== fields.baseUrl.trim()
+    if (origin && modelOrigin(next.baseUrl) !== origin) {
+      next.apiKey = ''
     }
-    setBaseUrl(nextUrl)
+    if (connectionChanged || next.apiKey !== fields.apiKey) setUpstreamModels(null)
+    setDraft({ base, fields: next })
+    setFieldErrors((previous) => {
+      const remaining = { ...previous }
+      for (const field of changedFields) delete remaining[field]
+      if (connectionChanged) delete remaining.apiKey
+      return remaining
+    })
+    if (!conflicted) action.clearFeedback()
   }
 
-  function applyPreset(preset: ModelProviderPreset) {
-    setProtocol(preset.protocol)
-    handleSetBaseUrl(preset.baseUrl)
-    setError('')
-    setMessage('')
+  function setField<Key extends keyof ModelFields>(key: Key, value: ModelFields[Key]) {
+    updateFields({ ...fields, [key]: value }, [key])
+  }
+
+  function applyPreset(preset: (typeof MODEL_PROVIDER_PRESETS)[number]) {
+    updateFields({ ...fields, protocol: preset.protocol, baseUrl: preset.baseUrl }, ['protocol', 'baseUrl'])
   }
 
   function discard() {
-    setProtocol(config?.protocol ?? 'openai-completions')
-    setBaseUrl(config?.baseUrl ?? 'https://api.openai.com/v1')
-    setModelId(config?.modelId ?? '')
-    setApiKey('')
-    setError('')
-    setMessage('')
+    setDraft(null)
+    setFieldErrors({})
+    setUpstreamModels(null)
+    action.clearFeedback()
   }
 
-  async function perform(kind: NonNullable<ModelOperation>, action: () => Promise<void>) {
-    if (pending.current) return
-    pending.current = true
-    setOperation(kind)
-    setMessage('')
-    setError('')
-    try {
-      await action()
-    } catch (cause) {
-      setError(cause instanceof Error ? cause.message : '操作失败，请稍后重试')
-    } finally {
-      pending.current = false
-      setOperation(null)
+  async function writeDraft(test: boolean, select: boolean) {
+    if (!dirty || conflicted || (test && !masterKeyAvailable)) return false
+    const apiKey = fields.apiKey.trim()
+    const errors: FieldErrors = {
+      name: fields.name.trim() ? undefined : '请填写配置名称。',
+      baseUrl: modelServiceUrlError(fields.baseUrl),
+      modelId: fields.modelId.trim() ? undefined : '请填写模型 ID。',
+      apiKey:
+        originChanged && !apiKey
+          ? '服务来源已更换，请填写新服务的 API Key。'
+          : test && !hasUsableKey
+            ? '请填写 API Key 后验证。'
+            : apiKey && !masterKeyAvailable
+              ? '请先配置服务端加密主密钥。'
+              : modelApiKeyError(apiKey),
     }
-  }
+    setFieldErrors(errors)
+    if (Object.values(errors).some(Boolean)) return false
 
-  async function saveDraftRequest(): Promise<AiSummaryConfigDto> {
-    if (!baseUrl.trim() || !modelId.trim()) {
-      throw new Error('请填写服务地址和模型 ID')
-    }
-    const next = await aiRequest<AiSummaryConfigDto>('/summary-config', 'PUT', {
-      protocol,
-      baseUrl: baseUrl.trim(),
-      modelId: modelId.trim(),
-      apiKey: apiKey.trim() || undefined,
-    })
-    updateConfig(next)
-    setProtocol(next.protocol)
-    setBaseUrl(next.baseUrl)
-    setModelId(next.modelId)
-    setApiKey('')
-    return next
-  }
-
-  /** 主路径：如有修改则先保存，紧接着测试连通性并启用。 */
-  function saveAndCheck() {
-    return perform(dirty || !config ? 'save_and_check_saving' : 'save_and_check_checking', async () => {
-      if (originChangedNeedsKey) {
-        throw new Error('已更换服务域名，请输入新服务商的 API Key 后再测试启用')
+    return action.run(test ? 'save-and-check' : 'save', async () => {
+      const body = {
+        name: fields.name.trim(),
+        protocol: fields.protocol,
+        baseUrl: fields.baseUrl.trim(),
+        modelId: fields.modelId.trim(),
+        apiKey: apiKey || undefined,
       }
-      if (!hasUsableKey) {
-        throw new Error('请先输入 API Key')
+      const saved = base
+        ? await aiRequest<AiTextModelDto>(modelPath(base.id), 'PUT', { ...body, revision: base.revision })
+        : await aiRequest<AiTextModelDto>('/text-models', 'POST', body)
+      onModelSaved(saved, select && !base)
+      setDraft(null)
+      if (!test) {
+        action.setMessage('配置已保存。')
+        return
       }
-
-      if (dirty || !config) {
-        await saveDraftRequest()
-        setOperation('save_and_check_checking')
-      }
-
+      action.setOperation('check-after-save')
       try {
-        const ready = await aiRequest<AiSummaryConfigDto>('/summary-config/check', 'POST')
-        updateConfig(ready)
-        setMessage('连通性测试通过，模型已启用。')
+        const checked = await aiRequest<AiTextModelDto>(`${modelPath(saved.id)}/check`, 'POST', {
+          revision: saved.revision,
+        })
+        onModelSaved(checked, false)
+        action.setMessage('连通验证通过，模型已就绪。')
       } catch (cause) {
-        const detail = cause instanceof Error ? cause.message : '连通性测试失败'
-        throw new Error(`配置已保存，但连通性测试未通过：${detail}`)
+        if (cause instanceof ApiRequestError) {
+          throw new ApiRequestError(`配置已保存，连通验证失败。${cause.message}`, cause.status, cause.code)
+        }
+        action.setError('配置已保存，连通验证失败。请稍后重试。')
       }
     })
   }
 
-  /** 次路径：仅保存配置草稿，暂不发起测试。 */
-  function saveOnly() {
-    return perform('save_only', async () => {
-      await saveDraftRequest()
-      setMessage('配置已保存，点击「测试连通性并启用」验证通过后即可使用。')
+  function check() {
+    if (!model?.hasCredential || !masterKeyAvailable || dirty || conflicted) return Promise.resolve(false)
+    return action.run('check', async () => {
+      const next = await aiRequest<AiTextModelDto>(`${modelPath(model.id)}/check`, 'POST', { revision: model.revision })
+      onModelSaved(next, false)
+      action.setMessage('连通验证通过，模型已就绪。')
     })
   }
 
-  function fetchModels() {
-    return perform('models', async () => {
-      if (!baseUrl.trim()) throw new Error('请先填写服务地址')
-      if (originChangedNeedsKey) throw new Error('已更换服务域名，请输入新服务商的 API Key 后再获取模型列表')
-      if (!hasUsableKey) throw new Error('请先输入 API Key')
-
-      const next = await aiRequest<UpstreamModelItem[]>('/summary-config/models', 'POST', {
-        baseUrl: baseUrl.trim(),
-        apiKey: apiKey.trim() || undefined,
+  function listModels() {
+    if (!origin || !hasUsableKey || !masterKeyAvailable || conflicted) return Promise.resolve(false)
+    return action.run('list', async () => {
+      const models = await aiRequest<UpstreamModelItem[]>('/text-models/upstream-models', 'POST', {
+        id: base?.id,
+        revision: base?.revision,
+        baseUrl: fields.baseUrl.trim(),
+        apiKey: fields.apiKey.trim() || undefined,
       })
-      setModels(next)
-      if (!modelId.trim() && next.length > 0) {
-        setModelId(next[0].id)
-      }
-      setMessage(
-        next.length > 0 ? `已获取 ${next.length} 个可用模型。` : '服务商未返回模型列表，可直接手动输入模型 ID。',
-      )
-    })
-  }
-
-  function refresh() {
-    return perform('refresh', async () => {
-      const next = await aiRequest<AiSummaryConfigDto | null>('/summary-config')
-      updateConfig(next)
-      setProtocol(next?.protocol ?? 'openai-completions')
-      setBaseUrl(next?.baseUrl ?? 'https://api.openai.com/v1')
-      setModelId(next?.modelId ?? '')
-      setApiKey('')
-      setModels([])
-      setMessage('已重新读取最新配置。')
+      setUpstreamModels(models)
     })
   }
 
   function clearCredential() {
-    return perform('clear', async () => {
-      updateConfig(await aiRequest<AiSummaryConfigDto>('/summary-config/credential', 'DELETE'))
-      setApiKey('')
-      setClearOpen(false)
-      setMessage('已清除凭据，默认模型已停用。')
+    if (!model || dirty || conflicted) return Promise.resolve(false)
+    return action.run('clear', async () => {
+      const next = await aiRequest<AiTextModelDto>(`${modelPath(model.id)}/credential`, 'DELETE', {
+        revision: model.revision,
+      })
+      onModelSaved(next, false)
+      setDraft(null)
+      setUpstreamModels(null)
+      action.setMessage('已清除密钥。')
+    })
+  }
+
+  function setDefault() {
+    if (!model || dirty || conflicted) return Promise.resolve(false)
+    return action.run('default', async () => {
+      const next = await aiRequest<AiTextModelListDto>(`${modelPath(model.id)}/default`, 'PUT', {
+        revision: model.revision,
+        expectedDefaultModelId: defaultModelId,
+      })
+      onModelsLoaded(next.models)
+      action.setMessage('已设为全局默认。')
+    })
+  }
+
+  function remove(input: Omit<DeleteAiTextModelInput, 'revision' | 'expectedDefaultModelId'>) {
+    if (!model || dirty || conflicted) return Promise.resolve(false)
+    return action.run('remove', async () => {
+      const next = await aiRequest<AiTextModelListDto>(modelPath(model.id), 'DELETE', {
+        ...input,
+        revision: model.revision,
+        expectedDefaultModelId: defaultModelId,
+      })
+      onModelsLoaded(next.models)
+    })
+  }
+
+  function refresh() {
+    return action.run('reload', async () => {
+      const { models } = await aiRequest<AiTextModelListDto>('/text-models')
+      const latest = base ? (models.find((item) => item.id === base.id) ?? null) : null
+      onModelsLoaded(models)
+      if (dirty && draft) {
+        const previous = modelFields(draft.base)
+        const next = modelFields(latest)
+        const rebased = latest
+          ? {
+              name: fields.name.trim() !== previous.name ? fields.name : next.name,
+              protocol: fields.protocol !== previous.protocol ? fields.protocol : next.protocol,
+              baseUrl: fields.baseUrl.trim() !== previous.baseUrl ? fields.baseUrl : next.baseUrl,
+              modelId: fields.modelId.trim() !== previous.modelId ? fields.modelId : next.modelId,
+              apiKey: fields.apiKey,
+            }
+          : { ...fields }
+        if (modelOrigin(rebased.baseUrl) !== origin) rebased.apiKey = ''
+        setDraft({ base: latest, fields: rebased })
+      } else {
+        setDraft(null)
+      }
+      if (base && !latest) onModelMissing(dirty)
+      setFieldErrors({})
+      setUpstreamModels(null)
+      action.setMessage(
+        base && !latest && dirty
+          ? '此模型已删除，已保留输入，可另存为新模型。'
+          : dirty
+            ? '已读取最新配置并保留本次修改。请核对后再保存。'
+            : '已读取最新配置。',
+      )
     })
   }
 
   return {
-    config,
-    protocol,
-    baseUrl,
-    modelId,
-    apiKey,
-    models,
-    operation,
-    message,
-    error,
-    clearOpen,
+    fields,
+    fieldErrors,
+    upstreamModels,
     dirty,
-    originChangedNeedsKey,
+    originChanged,
     hasUsableKey,
-    masterKeyAvailable: config?.masterKeyAvailable ?? masterKeyAvailable,
-    setProtocol,
-    setBaseUrl: handleSetBaseUrl,
-    setModelId,
-    setApiKey,
-    setClearOpen,
+    conflicted,
+    operation: action.operation,
+    error: action.error,
+    message: action.message,
+    clearFeedback: action.clearFeedback,
+    setField,
     applyPreset,
     discard,
-    saveAndCheck,
-    saveOnly,
-    fetchModels,
-    refresh,
+    writeDraft,
+    check,
+    listModels,
     clearCredential,
+    setDefault,
+    remove,
+    refresh,
   }
 }
 

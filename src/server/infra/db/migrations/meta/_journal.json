@@ -85,6 +85,13 @@
       "when": 1796025033278,
       "tag": "0011_ai_assets_article_agent",
       "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1796183865558,
+      "tag": "0012_ai_workspace_config",
+      "breakpoints": true
     }
   ]
 }

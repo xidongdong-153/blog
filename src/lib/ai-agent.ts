@@ -5,16 +5,31 @@ export const MAX_AI_REQUEST_BYTES = 512 * 1024
 export const MAX_AI_MESSAGES = 40
 export const MAX_AI_MESSAGE_LENGTH = 32_000
 export const MAX_AI_SYSTEM_PROMPT_LENGTH = 12_000
+export const MAX_AI_AGENT_NAME_LENGTH = 80
+export const MAX_AI_AGENT_DESCRIPTION_LENGTH = 240
 export const AI_RUN_TIMEOUT_MS = 180_000
 export const AI_MAX_TOOL_CALLS = 8
+export const AI_MAX_OUTPUT_TOKENS = 4_000
+export const MIN_AI_AGENT_TEMPERATURE = 0
+export const MAX_AI_AGENT_TEMPERATURE = 1
 
-export function createAiAgentConfigInputSchema<ToolId extends string>(toolIds: readonly ToolId[]) {
+export const aiAgentConfigIdSchema = z.string().trim().min(1).max(128)
+export const aiAgentRevisionSchema = z.object({ revision: z.number().int().nonnegative() }).strict()
+
+export function createAiAgentFieldsSchema<ToolId extends string>(toolIds: readonly ToolId[]) {
   const knownToolIds = new Set<string>(toolIds)
-  const toolId = z.custom<ToolId>((id) => typeof id === 'string' && knownToolIds.has(id), '未知 Tool')
+  const toolId = z.custom<ToolId>((id) => typeof id === 'string' && knownToolIds.has(id), '未知工具')
   return z
     .object({
-      revision: z.number().int().nonnegative(),
-      modelConfigId: z.literal('default'),
+      name: z.string().trim().min(1, '请输入 Agent 名称').max(MAX_AI_AGENT_NAME_LENGTH, '名称不能超过 80 字符'),
+      description: z.string().trim().max(MAX_AI_AGENT_DESCRIPTION_LENGTH, '说明不能超过 240 字符'),
+      modelConfigId: aiAgentConfigIdSchema.nullable(),
+      temperature: z
+        .number({ invalid_type_error: '请输入有效温度' })
+        .finite()
+        .min(MIN_AI_AGENT_TEMPERATURE, `温度不能低于 ${MIN_AI_AGENT_TEMPERATURE}`)
+        .max(MAX_AI_AGENT_TEMPERATURE, `温度不能高于 ${MAX_AI_AGENT_TEMPERATURE}`)
+        .nullable(),
       systemPrompt: z
         .string()
         .trim()
@@ -23,16 +38,22 @@ export function createAiAgentConfigInputSchema<ToolId extends string>(toolIds: r
       toolIds: z
         .array(toolId)
         .max(toolIds.length)
-        .refine((ids) => new Set(ids).size === ids.length, 'Tool 不能重复'),
+        .refine((ids) => new Set(ids).size === ids.length, '工具不能重复'),
     })
     .strict()
 }
 
-export interface AiAgentConfigInput<ToolId extends string = string> {
-  revision: number
-  modelConfigId: 'default'
+export interface AiAgentFields<ToolId extends string = string> {
+  name: string
+  description: string
+  modelConfigId: string | null
+  temperature: number | null
   systemPrompt: string
   toolIds: ToolId[]
+}
+
+export interface AiAgentConfigInput<ToolId extends string = string> extends AiAgentFields<ToolId> {
+  revision: number
 }
 
 export interface AiAgentDto<
@@ -40,8 +61,7 @@ export interface AiAgentDto<
   AgentId extends string = string,
 > extends AiAgentConfigInput<ToolId> {
   id: AgentId
-  name: string
-  description: string
+  isBuiltIn: boolean
   avatar: string
   updatedAt: string | null
 }
@@ -56,6 +76,8 @@ export interface AiToolDto<ToolId extends string = string> {
 
 export interface AiRunMetadata {
   runId: string
+  agentId: string
+  modelConfigId: string
   modelId: string
   modelRevision: number
   agentRevision: number

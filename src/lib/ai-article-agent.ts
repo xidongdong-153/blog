@@ -1,5 +1,5 @@
 import type { z } from 'zod/v3'
-import type { AiAgentConfigInput, AiAgentDto, AiAgentMessage, AiToolDto } from './ai-agent'
+import type { AiAgentConfigInput, AiAgentDto, AiAgentFields, AiAgentMessage, AiToolDto } from './ai-agent'
 import type {
   articleSummaryToolInputSchema,
   articleSummaryToolOutputSchema,
@@ -14,9 +14,10 @@ import type {
 import type { AiImageToolInput } from './ai-images'
 import type { AiImageAsset } from './assets'
 import type { GeneratedPostDraft } from './post-draft'
-import { createAiAgentConfigInputSchema } from './ai-agent'
+import { aiAgentRevisionSchema, createAiAgentFieldsSchema } from './ai-agent'
 
 export const AI_AGENT_ID = 'article'
+export const AI_AGENT_NAME = '文章 Agent'
 export const AI_TOOL_IDS = [
   'post-list',
   'post-read',
@@ -28,8 +29,11 @@ export const AI_TOOL_IDS = [
 ] as const
 export type AiToolId = (typeof AI_TOOL_IDS)[number]
 
-export const aiAgentConfigInputSchema = createAiAgentConfigInputSchema(AI_TOOL_IDS)
-export type ArticleAgentConfigInput = AiAgentConfigInput<AiToolId>
+export const siteAiAgentFieldsSchema = createAiAgentFieldsSchema(AI_TOOL_IDS)
+export const siteAiAgentConfigInputSchema = siteAiAgentFieldsSchema.extend(aiAgentRevisionSchema.shape)
+export type SiteAiAgentFields = AiAgentFields<AiToolId>
+export type SiteAiAgentInput = AiAgentConfigInput<AiToolId>
+export type SiteAiAgentDto = AiAgentDto<AiToolId>
 export type ArticleAgentDto = AiAgentDto<AiToolId, typeof AI_AGENT_ID>
 export type ArticleToolDto = AiToolDto<AiToolId>
 

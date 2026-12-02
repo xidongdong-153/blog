@@ -5,7 +5,15 @@ import { CredentialCryptoError } from '@/server/infra/ai/credential-crypto'
 import { SummaryModelError } from '@/server/infra/ai/summary-model'
 import { requireAiAdmin } from '@/server/modules/ai/shared/admin-middleware'
 import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
-import { AiImageError, generateImageWithSavedConfig, getAiImageConfig, saveAiImageConfig } from './images.service'
+import {
+  AiImageError,
+  checkAiImageConfig,
+  clearAiImageCredential,
+  generateImageWithSavedConfig,
+  getAiImageConfig,
+  resetAiImageConfig,
+  saveAiImageConfig,
+} from './images.service'
 
 export const imagesRoute = new Hono()
   .use('*', requireAiAdmin())
@@ -33,6 +41,15 @@ export const imagesRoute = new Hono()
   })
   .get('/config', async (c) => c.json(createSuccessResponse(await getAiImageConfig())))
   .put('/config', async (c) => c.json(createSuccessResponse(await saveAiImageConfig(await c.req.json()))))
+  .delete('/config/credential', async (c) => {
+    const config = await clearAiImageCredential(await c.req.json())
+    return c.json(createSuccessResponse(config))
+  })
+  .delete('/config', async (c) => c.json(createSuccessResponse(await resetAiImageConfig(await c.req.json()))))
+  .post('/check', async (c) => {
+    const config = await checkAiImageConfig(await c.req.json(), c.req.raw.signal)
+    return c.json(createSuccessResponse(config))
+  })
   .post('/generate', async (c) => {
     const image = await generateImageWithSavedConfig(await c.req.json(), c.req.raw.signal)
     return c.body(image.bytes.slice(), 200, {

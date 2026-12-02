@@ -61,7 +61,7 @@ function toAdminUserSummary(currentUser?: {
 async function readAiImagePipeline(targetDb: AppDatabase) {
   const config = await getAiImageConfig(targetDb).catch(() => null)
   return {
-    configured: Boolean(config),
+    configured: Boolean(config?.hasCredential),
     modelId: config?.modelId ?? '',
     baseUrl: config?.baseUrl ?? '',
   }

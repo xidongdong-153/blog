@@ -29,3 +29,48 @@ export interface GetAvailableSummaryModelsInput {
   baseUrl?: string
   apiKey?: string
 }
+
+export interface AiTextModelAgentReference {
+  id: string
+  name: string
+}
+
+export interface AiTextModelDto extends AiSummaryConfigDto {
+  name: string
+  isDefault: boolean
+  references: {
+    explicitAgents: AiTextModelAgentReference[]
+    followingAgents: AiTextModelAgentReference[]
+  }
+}
+
+export interface AiTextModelListDto {
+  models: AiTextModelDto[]
+  defaultModelId: string | null
+  masterKeyAvailable: boolean
+}
+
+export interface SaveAiTextModelInput extends SaveAiSummaryConfigInput {
+  name: string
+}
+
+export interface UpdateAiTextModelInput extends SaveAiTextModelInput {
+  revision: number
+}
+
+export interface SetAiTextModelDefaultInput {
+  revision: number
+  expectedDefaultModelId: string | null
+}
+
+export interface DeleteAiTextModelInput extends SetAiTextModelDefaultInput {
+  explicitAgentIds: string[]
+  followingAgentIds?: string[]
+  replacementDefaultId?: string
+  confirmWithoutReplacement?: boolean
+}
+
+export interface GetAvailableTextModelsInput extends GetAvailableSummaryModelsInput {
+  id?: string
+  revision?: number
+}

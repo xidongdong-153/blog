@@ -1,16 +1,26 @@
 import type {
   AiSummaryConfigDto,
+  AiTextModelDto,
+  AiTextModelListDto,
+  DeleteAiTextModelInput,
   GetAvailableSummaryModelsInput,
+  GetAvailableTextModelsInput,
   SaveAiSummaryConfigInput,
+  SaveAiTextModelInput,
+  SetAiTextModelDefaultInput,
+  UpdateAiTextModelInput,
 } from './summary-config.types'
-import type { SummaryModelFactoryConfig } from '@/server/infra/ai/summary-model'
-import type { SummaryProtocol, UpstreamModelItem } from '@/server/infra/ai/types'
+import type { SummaryProtocol } from '@/server/infra/ai/types'
 import type { AppDatabase } from '@/server/infra/db/client'
-import { and, eq } from 'drizzle-orm'
+import type { AiSummaryConfigRecord } from '@/server/infra/db/schema/ai'
+import { randomUUID } from 'node:crypto'
+import { and, asc, eq, sql } from 'drizzle-orm'
+import { AI_AGENT_ID, AI_AGENT_NAME } from '@/lib/ai-article-agent'
 import {
   CredentialCryptoError,
   decryptCredential,
   encryptCredential,
+  getMasterKey,
   isMasterKeyConfigured,
 } from '@/server/infra/ai/credential-crypto'
 import {
@@ -21,11 +31,9 @@ import {
 } from '@/server/infra/ai/summary-model'
 import { isSupportedProtocol } from '@/server/infra/ai/types'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { aiSummaryConfig } from '@/server/infra/db/schema/ai'
+import { aiAgentConfigs, aiSummaryConfig } from '@/server/infra/db/schema/ai'
 
-export const AI_CONFIG_ID = 'default'
-
-export type AiConfigErrorCode =
+type AiConfigErrorCode =
   | 'CONFIG_NOT_FOUND'
   | 'INVALID_INPUT'
   | 'NO_CREDENTIAL'
@@ -33,16 +41,18 @@ export type AiConfigErrorCode =
   | 'CRYPTO_ERROR'
   | 'CHECK_FAILED'
   | 'UPSTREAM_ERROR'
+  | 'NOT_READY'
+  | 'REPLACEMENT_REQUIRED'
+  | 'CONFIRMATION_REQUIRED'
 
 export class AiSummaryConfigError extends Error {
-  readonly code: AiConfigErrorCode
-  readonly statusCode: number
-
-  constructor(code: AiConfigErrorCode, message: string, statusCode = 400) {
+  constructor(
+    readonly code: AiConfigErrorCode,
+    message: string,
+    readonly statusCode = 400,
+  ) {
     super(message)
     this.name = 'AiSummaryConfigError'
-    this.code = code
-    this.statusCode = statusCode
   }
 }
 
@@ -54,455 +64,500 @@ export interface ReadySummaryConfig {
   apiKey: string
 }
 
-/**
- * 检查当前环境变量中主密钥是否已配置
- */
-export function isAiMasterKeyAvailable(): boolean {
-  return isMasterKeyConfigured()
+type ReadDatabase = Pick<AppDatabase, 'select'>
+type ModelTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
+
+interface ConfigOptions {
+  database?: AppDatabase
+  masterKeyOverride?: string
+  fetch?: typeof globalThis.fetch
+  timeoutMs?: number
 }
 
-/**
- * 将数据库实体转为脱敏的安全 DTO，绝不泄露密文、IV、AuthTag 或明文 Key。
- */
-function toDto(
-  record?: typeof aiSummaryConfig.$inferSelect,
-  options?: { masterKeyOverride?: string },
-): AiSummaryConfigDto {
-  const masterKeyAvailable = options?.masterKeyOverride
-    ? options.masterKeyOverride.length === 64
-    : isMasterKeyConfigured()
-
-  if (!record) {
-    return {
-      id: AI_CONFIG_ID,
-      protocol: 'openai-completions',
-      baseUrl: '',
-      modelId: '',
-      hasCredential: false,
-      credentialMask: null,
-      status: 'needs_check',
-      revision: 0,
-      checkedAt: null,
-      updatedAt: 0,
-      masterKeyAvailable,
-    }
+export function isAiMasterKeyAvailable(overrideKey?: string): boolean {
+  if (overrideKey === undefined) return isMasterKeyConfigured()
+  try {
+    getMasterKey(overrideKey)
+    return true
+  } catch {
+    return false
   }
+}
 
+function getEncryptedCredential(record?: AiSummaryConfigRecord) {
+  if (!record?.credentialCiphertext || !record.credentialIv || !record.credentialAuthTag) return null
+  return { ciphertext: record.credentialCiphertext, iv: record.credentialIv, authTag: record.credentialAuthTag }
+}
+
+function readApiKey(record: AiSummaryConfigRecord | undefined, message: string, overrideKey?: string): string {
+  const stored = getEncryptedCredential(record)
+  if (!stored) throw new AiSummaryConfigError('NO_CREDENTIAL', message)
+  return decryptCredential(stored, overrideKey)
+}
+
+function hasSameOrigin(first: string, second: string) {
+  try {
+    return new URL(first).origin === new URL(second).origin
+  } catch {
+    return false
+  }
+}
+
+function toSummaryDto(record: AiSummaryConfigRecord, masterKeyAvailable: boolean): AiSummaryConfigDto {
   return {
     id: record.id,
     protocol: record.protocol as SummaryProtocol,
     baseUrl: record.baseUrl,
     modelId: record.modelId,
-    hasCredential: Boolean(record.credentialCiphertext && record.credentialIv && record.credentialAuthTag),
+    hasCredential: Boolean(getEncryptedCredential(record)),
     credentialMask: record.credentialMask,
-    status: record.status as 'needs_check' | 'ready',
+    status: record.status === 'ready' ? 'ready' : 'needs_check',
     revision: record.revision,
-    checkedAt: record.checkedAt ? record.checkedAt.getTime() : null,
+    checkedAt: record.checkedAt?.getTime() ?? null,
     updatedAt: record.updatedAt.getTime(),
     masterKeyAvailable,
   }
 }
 
-/**
- * 获取当前 AI 摘要模型配置及脱敏后的状态。
- */
-export async function getAiSummaryConfig(options?: {
-  database?: typeof defaultDb
-  masterKeyOverride?: string
-}): Promise<AiSummaryConfigDto | null> {
-  const database = options?.database ?? defaultDb
-  const records = await database.select().from(aiSummaryConfig).where(eq(aiSummaryConfig.id, AI_CONFIG_ID)).limit(1)
-
-  if (records.length === 0) {
-    return null
-  }
-
-  return toDto(records[0], options)
-}
-
-/**
- * 保存或更新 AI 摘要配置。
- */
-export async function saveAiSummaryConfig(
-  input: SaveAiSummaryConfigInput,
-  options?: {
-    database?: typeof defaultDb
-    masterKeyOverride?: string
-  },
-): Promise<AiSummaryConfigDto> {
-  const database = options?.database ?? defaultDb
-
-  if (!input.protocol || !isSupportedProtocol(input.protocol)) {
-    throw new AiSummaryConfigError('INVALID_INPUT', `不支持的协议类型: ${input.protocol}`, 400)
-  }
-
-  let validatedBaseUrl: string
-  try {
-    validatedBaseUrl = await validateAiBaseUrlAsync(input.baseUrl)
-  } catch (err) {
-    if (err instanceof SummaryModelError) {
-      throw new AiSummaryConfigError('INVALID_INPUT', err.message, err.statusCode)
-    }
-    throw err
-  }
-
-  const trimmedModelId = input.modelId.trim()
-  if (!trimmedModelId) {
-    throw new AiSummaryConfigError('INVALID_INPUT', '模型 ID 不能为空', 400)
-  }
-
-  const existingRecords = await database
+async function readModel(database: ReadDatabase, id: string | null) {
+  const [record] = await database
     .select()
     .from(aiSummaryConfig)
-    .where(eq(aiSummaryConfig.id, AI_CONFIG_ID))
+    .where(id === null ? eq(aiSummaryConfig.isDefault, true) : eq(aiSummaryConfig.id, id))
     .limit(1)
-  const existing = existingRecords[0]
+  return record
+}
 
-  let ciphertext: string | null = null
-  let iv: string | null = null
-  let authTag: string | null = null
-  let mask: string | null = null
+function listAgentBindings(database: ReadDatabase) {
+  return database
+    .select({ id: aiAgentConfigs.id, name: aiAgentConfigs.name, modelConfigId: aiAgentConfigs.modelConfigId })
+    .from(aiAgentConfigs)
+    .orderBy(asc(aiAgentConfigs.name), asc(aiAgentConfigs.id))
+}
 
-  if (input.apiKey && input.apiKey.trim().length > 0) {
-    try {
-      const encrypted = encryptCredential(input.apiKey.trim(), options?.masterKeyOverride)
-      ciphertext = encrypted.ciphertext
-      iv = encrypted.iv
-      authTag = encrypted.authTag
-      mask = encrypted.mask
-    } catch (err) {
-      if (err instanceof CredentialCryptoError) {
-        throw new AiSummaryConfigError('CRYPTO_ERROR', err.message, 500)
-      }
-      throw err
+type AgentBindings = Awaited<ReturnType<typeof listAgentBindings>>
+
+function withBuiltInAgent(bindings: AgentBindings): AgentBindings {
+  if (bindings.some(({ id }) => id === AI_AGENT_ID)) return bindings
+  return [{ id: AI_AGENT_ID, name: AI_AGENT_NAME, modelConfigId: null }, ...bindings]
+}
+
+function getAgentReferences(bindings: AgentBindings, modelConfigId: string | null) {
+  return bindings.filter((binding) => binding.modelConfigId === modelConfigId).map(({ id, name }) => ({ id, name }))
+}
+
+function toTextModelDto(
+  record: AiSummaryConfigRecord,
+  bindings: AgentBindings,
+  masterKeyAvailable: boolean,
+): AiTextModelDto {
+  return {
+    ...toSummaryDto(record, masterKeyAvailable),
+    name: record.name,
+    isDefault: record.isDefault,
+    references: {
+      explicitAgents: getAgentReferences(bindings, record.id),
+      followingAgents: record.isDefault ? getAgentReferences(bindings, null) : [],
+    },
+  }
+}
+
+async function describeModel(record: AiSummaryConfigRecord, options?: ConfigOptions) {
+  const bindings = withBuiltInAgent(await listAgentBindings(options?.database ?? defaultDb))
+  return toTextModelDto(record, bindings, isAiMasterKeyAvailable(options?.masterKeyOverride))
+}
+
+function listModelRecords(database: ReadDatabase) {
+  return database.select().from(aiSummaryConfig).orderBy(asc(aiSummaryConfig.createdAt), asc(aiSummaryConfig.id))
+}
+
+function toModelList(records: AiSummaryConfigRecord[], persistedBindings: AgentBindings): AiTextModelListDto {
+  const bindings = withBuiltInAgent(persistedBindings)
+  const masterKeyAvailable = isAiMasterKeyAvailable()
+  return {
+    models: records.map((record) => toTextModelDto(record, bindings, masterKeyAvailable)),
+    defaultModelId: records.find((record) => record.isDefault)?.id ?? null,
+    masterKeyAvailable,
+  }
+}
+
+export async function listAiTextModels(database: AppDatabase = defaultDb): Promise<AiTextModelListDto> {
+  const [records, bindings] = await database.batch([listModelRecords(database), listAgentBindings(database)])
+  return toModelList(records, bindings)
+}
+
+function configConflict(message = '模型配置已在其他页面更新，请重新载入后继续') {
+  return new AiSummaryConfigError('REVISION_CONFLICT', message, 409)
+}
+
+function requireModel(record: AiSummaryConfigRecord | undefined, revision?: number): AiSummaryConfigRecord {
+  if (!record) throw new AiSummaryConfigError('CONFIG_NOT_FOUND', '找不到此文本模型配置', 404)
+  if (revision !== undefined && record.revision !== revision) throw configConflict()
+  return record
+}
+
+function isReady(record?: AiSummaryConfigRecord) {
+  return Boolean(record?.status === 'ready' && getEncryptedCredential(record) && isSupportedProtocol(record.protocol))
+}
+
+async function runWriteTransaction<T>(database: AppDatabase, operation: (tx: ModelTransaction) => Promise<T>) {
+  try {
+    return await database.transaction(operation)
+  } catch (error) {
+    if (
+      error instanceof Error &&
+      /SQLITE_BUSY|SQLITE_LOCKED|TRANSACTION_ACTIVE/.test(`${error.message} ${String(error.cause)}`)
+    ) {
+      throw configConflict()
     }
-  } else if (existing) {
-    // 安全防护：若 Base URL 的 origin 发生变更且未提交新 API Key，清除旧凭据以防向新地址误发
-    let isOriginChanged = false
-    if (existing.baseUrl) {
-      try {
-        const newOrigin = new URL(validatedBaseUrl).origin.toLowerCase()
-        const oldOrigin = new URL(existing.baseUrl).origin.toLowerCase()
-        isOriginChanged = newOrigin !== oldOrigin
-      } catch {
-        isOriginChanged = false
-      }
-    }
+    throw error
+  }
+}
 
-    if (isOriginChanged) {
-      ciphertext = null
-      iv = null
-      authTag = null
-      mask = null
-    } else {
-      ciphertext = existing.credentialCiphertext
-      iv = existing.credentialIv
-      authTag = existing.credentialAuthTag
-      mask = existing.credentialMask
+async function normalizeModelFields(input: SaveAiSummaryConfigInput) {
+  if (!isSupportedProtocol(input.protocol)) throw new AiSummaryConfigError('INVALID_INPUT', '文本模型协议无效')
+  const modelId = input.modelId.trim()
+  if (!modelId) throw new AiSummaryConfigError('INVALID_INPUT', '模型 ID 不能为空')
+
+  try {
+    return { protocol: input.protocol, baseUrl: await validateAiBaseUrlAsync(input.baseUrl), modelId }
+  } catch (error) {
+    if (error instanceof SummaryModelError) {
+      throw new AiSummaryConfigError('INVALID_INPUT', error.message, error.statusCode)
+    }
+    throw error
+  }
+}
+
+const emptyCredential = {
+  credentialCiphertext: null,
+  credentialIv: null,
+  credentialAuthTag: null,
+  credentialMask: null,
+}
+
+function modelCredentialFields(
+  baseUrl: string,
+  apiKey?: string,
+  record?: AiSummaryConfigRecord,
+  options?: { masterKeyOverride?: string; legacy?: boolean },
+) {
+  const newKey = apiKey?.trim()
+  if (newKey) {
+    const encrypted = encryptCredential(newKey, options?.masterKeyOverride)
+    return {
+      credentialCiphertext: encrypted.ciphertext,
+      credentialIv: encrypted.iv,
+      credentialAuthTag: encrypted.authTag,
+      credentialMask: encrypted.mask,
     }
   }
 
-  const now = new Date()
+  const saved = getEncryptedCredential(record)
+  if (!record || !saved) return emptyCredential
+  if (!hasSameOrigin(record.baseUrl, baseUrl)) {
+    if (options?.legacy) return emptyCredential
+    throw new AiSummaryConfigError('NO_CREDENTIAL', '更换服务来源时，请填写新服务的 API Key')
+  }
+  return {
+    credentialCiphertext: saved.ciphertext,
+    credentialIv: saved.iv,
+    credentialAuthTag: saved.authTag,
+    credentialMask: record.credentialMask,
+  }
+}
 
-  if (existing) {
-    const nextRevision = existing.revision + 1
-    await database
-      .update(aiSummaryConfig)
-      .set({
-        protocol: input.protocol,
-        baseUrl: validatedBaseUrl,
-        modelId: trimmedModelId,
-        credentialCiphertext: ciphertext,
-        credentialIv: iv,
-        credentialAuthTag: authTag,
-        credentialMask: mask,
-        status: 'needs_check',
-        revision: nextRevision,
-        checkedAt: null,
+async function updateModelRecord(
+  database: Pick<AppDatabase, 'update'>,
+  record: AiSummaryConfigRecord,
+  values: Partial<AiSummaryConfigRecord>,
+) {
+  const [saved] = await database
+    .update(aiSummaryConfig)
+    .set({ ...values, revision: record.revision + 1, updatedAt: new Date() })
+    .where(and(eq(aiSummaryConfig.id, record.id), eq(aiSummaryConfig.revision, record.revision)))
+    .returning()
+  if (!saved) throw configConflict()
+  return saved
+}
+
+export async function createAiTextModel(input: SaveAiTextModelInput, options?: ConfigOptions) {
+  const database = options?.database ?? defaultDb
+  const fields = await normalizeModelFields(input)
+  const credential = modelCredentialFields(fields.baseUrl, input.apiKey, undefined, options)
+  const record = await runWriteTransaction(database, async (tx) => {
+    const [first] = await tx.select({ id: aiSummaryConfig.id }).from(aiSummaryConfig).limit(1)
+    const now = new Date()
+    const [saved] = await tx
+      .insert(aiSummaryConfig)
+      .values({
+        ...fields,
+        ...credential,
+        id: randomUUID(),
+        name: input.name.trim(),
+        isDefault: !first,
+        createdAt: now,
         updatedAt: now,
       })
-      .where(eq(aiSummaryConfig.id, AI_CONFIG_ID))
-  } else {
-    await database.insert(aiSummaryConfig).values({
-      id: AI_CONFIG_ID,
-      protocol: input.protocol,
-      baseUrl: validatedBaseUrl,
-      modelId: trimmedModelId,
-      credentialCiphertext: ciphertext,
-      credentialIv: iv,
-      credentialAuthTag: authTag,
-      credentialMask: mask,
-      status: 'needs_check',
-      revision: 1,
-      checkedAt: null,
-      createdAt: now,
-      updatedAt: now,
-    })
-  }
-
-  const updatedRecords = await database
-    .select()
-    .from(aiSummaryConfig)
-    .where(eq(aiSummaryConfig.id, AI_CONFIG_ID))
-    .limit(1)
-  return toDto(updatedRecords[0], options)
+      .returning()
+    return saved
+  })
+  return describeModel(record, options)
 }
 
-/**
- * 显式清除当前配置的 API Key 凭据。
- */
-export async function clearAiSummaryCredential(options?: { database?: typeof defaultDb }): Promise<AiSummaryConfigDto> {
+export async function updateAiTextModel(id: string, input: UpdateAiTextModelInput, options?: ConfigOptions) {
   const database = options?.database ?? defaultDb
-
-  const existingRecords = await database
-    .select()
-    .from(aiSummaryConfig)
-    .where(eq(aiSummaryConfig.id, AI_CONFIG_ID))
-    .limit(1)
-  const existing = existingRecords[0]
-
-  if (!existing) {
-    throw new AiSummaryConfigError('CONFIG_NOT_FOUND', '尚未创建 AI 摘要模型配置', 404)
-  }
-
-  const now = new Date()
-  const nextRevision = existing.revision + 1
-
-  await database
-    .update(aiSummaryConfig)
-    .set({
-      credentialCiphertext: null,
-      credentialIv: null,
-      credentialAuthTag: null,
-      credentialMask: null,
-      status: 'needs_check',
-      revision: nextRevision,
-      checkedAt: null,
-      updatedAt: now,
-    })
-    .where(eq(aiSummaryConfig.id, AI_CONFIG_ID))
-
-  const updatedRecords = await database
-    .select()
-    .from(aiSummaryConfig)
-    .where(eq(aiSummaryConfig.id, AI_CONFIG_ID))
-    .limit(1)
-  return toDto(updatedRecords[0])
+  const fields = await normalizeModelFields(input)
+  const current = requireModel(await readModel(database, id), input.revision)
+  const credential = modelCredentialFields(fields.baseUrl, input.apiKey, current, options)
+  const connectionChanged =
+    fields.baseUrl !== current.baseUrl ||
+    fields.protocol !== current.protocol ||
+    fields.modelId !== current.modelId ||
+    credential.credentialCiphertext !== current.credentialCiphertext
+  const record = await updateModelRecord(database, current, {
+    ...fields,
+    ...credential,
+    name: input.name.trim(),
+    ...(connectionChanged && { status: 'needs_check', checkedAt: null }),
+  })
+  return describeModel(record, options)
 }
 
-/**
- * 对当前保存的配置发起连接测试。
- */
-export async function checkAndEnableAiSummaryConfig(options?: {
-  database?: typeof defaultDb
-  masterKeyOverride?: string
-  fetch?: typeof globalThis.fetch
-  timeoutMs?: number
-}): Promise<AiSummaryConfigDto> {
+async function checkModel(id: string | null, revision: number | undefined, options?: ConfigOptions) {
   const database = options?.database ?? defaultDb
-
-  const existingRecords = await database
-    .select()
-    .from(aiSummaryConfig)
-    .where(eq(aiSummaryConfig.id, AI_CONFIG_ID))
-    .limit(1)
-  const existing = existingRecords[0]
-
-  if (!existing) {
-    throw new AiSummaryConfigError('CONFIG_NOT_FOUND', '尚未创建 AI 摘要模型配置', 404)
-  }
-
-  if (!existing.credentialCiphertext || !existing.credentialIv || !existing.credentialAuthTag) {
-    throw new AiSummaryConfigError('NO_CREDENTIAL', '未配置 API Key，无法执行连接测试', 400)
-  }
-
-  const targetRevision = existing.revision
-
-  // 解密凭据
-  let apiKey: string
+  const current = requireModel(await readModel(database, id), revision)
+  const apiKey = readApiKey(current, '请先保存 API Key，再测试文本模型', options?.masterKeyOverride)
   try {
-    apiKey = decryptCredential(
+    await testSummaryModelConnection(
       {
-        ciphertext: existing.credentialCiphertext,
-        iv: existing.credentialIv,
-        authTag: existing.credentialAuthTag,
+        protocol: current.protocol as SummaryProtocol,
+        baseURL: current.baseUrl,
+        modelId: current.modelId,
+        apiKey,
+        fetch: options?.fetch,
       },
-      options?.masterKeyOverride,
+      { timeoutMs: options?.timeoutMs ?? 20_000 },
     )
-  } catch (err) {
-    if (err instanceof CredentialCryptoError) {
-      throw new AiSummaryConfigError('CRYPTO_ERROR', err.message, 500)
+  } catch (error) {
+    if (error instanceof SummaryModelError) {
+      throw new AiSummaryConfigError('CHECK_FAILED', error.message, error.statusCode)
     }
-    throw err
+    throw error
   }
-
-  // 执行模型短请求连接测试
-  const factoryConfig: SummaryModelFactoryConfig = {
-    protocol: existing.protocol as SummaryProtocol,
-    baseURL: existing.baseUrl,
-    modelId: existing.modelId,
-    apiKey,
-    fetch: options?.fetch,
-  }
-
-  try {
-    await testSummaryModelConnection(factoryConfig, {
-      timeoutMs: options?.timeoutMs ?? 20_000,
-    })
-  } catch (err) {
-    if (err instanceof SummaryModelError) {
-      throw new AiSummaryConfigError('CHECK_FAILED', err.message, err.statusCode)
-    }
-    throw err
-  }
-
-  // 测试成功，带 revision 条件更新为 ready
-  const now = new Date()
-  const result = await database
-    .update(aiSummaryConfig)
-    .set({
-      status: 'ready',
-      checkedAt: now,
-      updatedAt: now,
-    })
-    .where(and(eq(aiSummaryConfig.id, AI_CONFIG_ID), eq(aiSummaryConfig.revision, targetRevision)))
-
-  // 检查并发 revision 是否匹配
-  if (result.rowsAffected === 0) {
-    throw new AiSummaryConfigError(
-      'REVISION_CONFLICT',
-      '配置在测试期间已被重新修改，当前测试结果作废，请重新测试最新配置',
-      409,
-    )
-  }
-
-  const updatedRecords = await database
-    .select()
-    .from(aiSummaryConfig)
-    .where(eq(aiSummaryConfig.id, AI_CONFIG_ID))
-    .limit(1)
-  return toDto(updatedRecords[0], options)
+  return updateModelRecord(database, current, { status: 'ready', checkedAt: new Date() })
 }
 
-/**
- * 获取可用的模型列表。
- */
-export async function getAvailableSummaryModels(
-  input?: GetAvailableSummaryModelsInput,
-  options?: {
-    database?: typeof defaultDb
-    masterKeyOverride?: string
-    fetch?: typeof globalThis.fetch
-    timeoutMs?: number
-  },
-): Promise<UpstreamModelItem[]> {
+export async function checkAiTextModel(id: string, revision: number, options?: ConfigOptions) {
+  return describeModel(await checkModel(id, revision, options), options)
+}
+
+async function clearCredential(id: string | null, revision: number | undefined, database: AppDatabase) {
+  const current = requireModel(await readModel(database, id), revision)
+  return updateModelRecord(database, current, { ...emptyCredential, status: 'needs_check', checkedAt: null })
+}
+
+export async function clearAiTextModelCredential(id: string, revision: number, options?: ConfigOptions) {
+  return describeModel(await clearCredential(id, revision, options?.database ?? defaultDb), options)
+}
+
+async function fetchModelList(
+  input: GetAvailableSummaryModelsInput,
+  saved?: AiSummaryConfigRecord,
+  options?: ConfigOptions,
+) {
+  const baseUrl = input.baseUrl?.trim() || saved?.baseUrl
+  if (!baseUrl) throw new AiSummaryConfigError('INVALID_INPUT', 'Base URL 不能为空')
+
+  const key = input.apiKey?.trim()
+  if (!key && saved && !hasSameOrigin(saved.baseUrl, baseUrl)) {
+    throw new AiSummaryConfigError('NO_CREDENTIAL', '更换服务来源时，请填写新服务的 API Key')
+  }
+  const apiKey = key || readApiKey(saved, '请填写 API Key 后拉取模型列表', options?.masterKeyOverride)
+  try {
+    return await fetchUpstreamModels({ baseUrl, apiKey, fetch: options?.fetch, timeoutMs: options?.timeoutMs })
+  } catch (error) {
+    if (error instanceof SummaryModelError) {
+      throw new AiSummaryConfigError('UPSTREAM_ERROR', error.message, error.statusCode)
+    }
+    throw error
+  }
+}
+
+export async function getAvailableTextModels(input: GetAvailableTextModelsInput, options?: ConfigOptions) {
   const database = options?.database ?? defaultDb
-
-  const existingRecords = await database
-    .select()
-    .from(aiSummaryConfig)
-    .where(eq(aiSummaryConfig.id, AI_CONFIG_ID))
-    .limit(1)
-  const existing = existingRecords[0]
-
-  const effectiveBaseUrl = input?.baseUrl?.trim() || existing?.baseUrl
-  if (!effectiveBaseUrl) {
-    throw new AiSummaryConfigError('INVALID_INPUT', 'Base URL 不能为空', 400)
-  }
-
-  let effectiveApiKey = input?.apiKey?.trim()
-  if (!effectiveApiKey) {
-    // 安全防护：若请求指定了与库中不同的新 Base URL origin，禁止解密旧凭据向新地址发送
-    if (input?.baseUrl?.trim() && existing?.baseUrl) {
-      try {
-        const inputOrigin = new URL(input.baseUrl.trim()).origin.toLowerCase()
-        const existingOrigin = new URL(existing.baseUrl).origin.toLowerCase()
-        if (inputOrigin !== existingOrigin) {
-          throw new AiSummaryConfigError(
-            'NO_CREDENTIAL',
-            '切换 Base URL 时必须提供对应的 API Key，禁止向新域名发送旧凭据',
-            400,
-          )
-        }
-      } catch (err) {
-        if (err instanceof AiSummaryConfigError) throw err
-        throw new AiSummaryConfigError('INVALID_INPUT', 'Base URL 格式无效', 400)
-      }
-    }
-
-    if (!existing?.credentialCiphertext || !existing?.credentialIv || !existing?.credentialAuthTag) {
-      throw new AiSummaryConfigError('NO_CREDENTIAL', '未配置 API Key，无法获取模型列表', 400)
-    }
-
-    try {
-      effectiveApiKey = decryptCredential(
-        {
-          ciphertext: existing.credentialCiphertext,
-          iv: existing.credentialIv,
-          authTag: existing.credentialAuthTag,
-        },
-        options?.masterKeyOverride,
-      )
-    } catch (err) {
-      if (err instanceof CredentialCryptoError) {
-        throw new AiSummaryConfigError('CRYPTO_ERROR', err.message, 500)
-      }
-      throw err
-    }
-  }
-
-  try {
-    return await fetchUpstreamModels({
-      baseUrl: effectiveBaseUrl,
-      apiKey: effectiveApiKey,
-      fetch: options?.fetch,
-      timeoutMs: options?.timeoutMs,
-    })
-  } catch (err) {
-    if (err instanceof SummaryModelError) {
-      throw new AiSummaryConfigError('UPSTREAM_ERROR', err.message, err.statusCode)
-    }
-    throw err
-  }
+  const saved = input.id === undefined ? undefined : requireModel(await readModel(database, input.id), input.revision)
+  return fetchModelList(input, saved, options)
 }
 
-/**
- * 读取当前 ready 且有效解密的模型摘要配置。
- * 若配置不存在、未准备就绪、凭据缺失或主密钥无法解密，则安全返回 null。
- */
-export async function getReadySummaryConfig(
+async function changeDefault(
+  tx: ModelTransaction,
+  current: AiSummaryConfigRecord | undefined,
+  next: AiSummaryConfigRecord,
+) {
+  if (current?.id === next.id) return
+  if (current) await updateModelRecord(tx, current, { isDefault: false })
+  await updateModelRecord(tx, next, { isDefault: true })
+}
+
+function requireExpectedDefault(defaultModel: AiSummaryConfigRecord | undefined, expectedId: string | null) {
+  if ((defaultModel?.id ?? null) !== expectedId) throw configConflict('全局默认模型已更改，请重新载入后继续')
+}
+
+export async function setAiTextModelDefault(
+  id: string,
+  input: SetAiTextModelDefaultInput,
   database: AppDatabase = defaultDb,
+) {
+  return runWriteTransaction(database, async (tx) => {
+    const current = await readModel(tx, null)
+    requireExpectedDefault(current, input.expectedDefaultModelId)
+    const next = requireModel(await readModel(tx, id), input.revision)
+    if (!isReady(next)) throw new AiSummaryConfigError('NOT_READY', '请先验证此模型，再设为全局默认')
+    await changeDefault(tx, current, next)
+    return toModelList(await listModelRecords(tx), await listAgentBindings(tx))
+  })
+}
+
+function requireExpectedAgents(actual: { id: string }[], expected: string[]) {
+  const ids = new Set(expected)
+  if (ids.size !== actual.length || actual.some(({ id }) => !ids.has(id))) {
+    throw configConflict('受影响的 Agent 已更改，请重新载入后确认删除')
+  }
+}
+
+function requireReplacement(
+  target: AiSummaryConfigRecord,
+  currentDefault: AiSummaryConfigRecord | undefined,
+  records: AiSummaryConfigRecord[],
+  explicitAgentCount: number,
+  input: DeleteAiTextModelInput,
+) {
+  if (!target.isDefault) {
+    if (explicitAgentCount === 0) return
+    if (currentDefault && isReady(currentDefault)) {
+      if (input.replacementDefaultId && input.replacementDefaultId !== currentDefault.id) {
+        throw configConflict('已有可用的全局默认模型，请重新确认要转为跟随默认的 Agent')
+      }
+      return
+    }
+  }
+
+  const candidates = records.filter((record) => record.id !== target.id && isReady(record))
+  if (candidates.length > 0) {
+    const replacement = candidates.find(({ id }) => id === input.replacementDefaultId)
+    if (!replacement) {
+      throw new AiSummaryConfigError('REPLACEMENT_REQUIRED', '请选择可用的默认模型后再删除', 409)
+    }
+    return replacement
+  }
+  if (input.replacementDefaultId || !input.confirmWithoutReplacement) {
+    throw new AiSummaryConfigError('CONFIRMATION_REQUIRED', '请确认受影响的功能与 Agent 将没有可用的默认模型', 409)
+  }
+}
+
+export async function deleteAiTextModel(id: string, input: DeleteAiTextModelInput, database: AppDatabase = defaultDb) {
+  return runWriteTransaction(database, async (tx) => {
+    const records = await listModelRecords(tx)
+    const currentDefault = records.find((record) => record.isDefault)
+    requireExpectedDefault(currentDefault, input.expectedDefaultModelId)
+    const target = requireModel(
+      records.find((record) => record.id === id),
+      input.revision,
+    )
+    const bindings = withBuiltInAgent(await listAgentBindings(tx))
+    const explicitAgents = getAgentReferences(bindings, id)
+    requireExpectedAgents(explicitAgents, input.explicitAgentIds)
+    const replacement = requireReplacement(target, currentDefault, records, explicitAgents.length, input)
+    if (target.isDefault || (replacement && replacement.id !== currentDefault?.id)) {
+      if (!input.followingAgentIds) throw configConflict('请重新载入受影响的 Agent 后确认删除')
+      requireExpectedAgents(getAgentReferences(bindings, null), input.followingAgentIds)
+    }
+
+    if (explicitAgents.length > 0) {
+      await tx
+        .update(aiAgentConfigs)
+        .set({
+          modelConfigId: null,
+          revision: sql`${aiAgentConfigs.revision} + 1`,
+          updatedAt: new Date().toISOString(),
+        })
+        .where(eq(aiAgentConfigs.modelConfigId, target.id))
+    }
+    await tx.delete(aiSummaryConfig).where(eq(aiSummaryConfig.id, target.id))
+    if (replacement) await changeDefault(tx, target.isDefault ? undefined : currentDefault, replacement)
+    return toModelList(await listModelRecords(tx), await listAgentBindings(tx))
+  })
+}
+
+/** The legacy summary API operates on the current global default. */
+export async function getAiSummaryConfig(options?: ConfigOptions): Promise<AiSummaryConfigDto | null> {
+  const record = await readModel(options?.database ?? defaultDb, null)
+  return record ? toSummaryDto(record, isAiMasterKeyAvailable(options?.masterKeyOverride)) : null
+}
+
+export async function saveAiSummaryConfig(
+  input: SaveAiSummaryConfigInput,
+  options?: ConfigOptions,
+): Promise<AiSummaryConfigDto> {
+  const database = options?.database ?? defaultDb
+  const fields = await normalizeModelFields(input)
+  const record = await runWriteTransaction(database, async (tx) => {
+    const current = await readModel(tx, null)
+    const credential = modelCredentialFields(fields.baseUrl, input.apiKey, current, { ...options, legacy: true })
+    const values = { ...fields, ...credential, status: 'needs_check', checkedAt: null }
+    if (current) return updateModelRecord(tx, current, values)
+
+    const now = new Date()
+    const [saved] = await tx
+      .insert(aiSummaryConfig)
+      .values({ ...values, id: randomUUID(), name: '默认模型', isDefault: true, createdAt: now, updatedAt: now })
+      .returning()
+    return saved
+  })
+  return toSummaryDto(record, isAiMasterKeyAvailable(options?.masterKeyOverride))
+}
+
+export async function clearAiSummaryCredential(options?: ConfigOptions): Promise<AiSummaryConfigDto> {
+  const record = await clearCredential(null, undefined, options?.database ?? defaultDb)
+  return toSummaryDto(record, isAiMasterKeyAvailable(options?.masterKeyOverride))
+}
+
+export async function checkAndEnableAiSummaryConfig(options?: ConfigOptions): Promise<AiSummaryConfigDto> {
+  const record = await checkModel(null, undefined, options)
+  return toSummaryDto(record, isAiMasterKeyAvailable(options?.masterKeyOverride))
+}
+
+export async function getAvailableSummaryModels(input: GetAvailableSummaryModelsInput = {}, options?: ConfigOptions) {
+  const saved = await readModel(options?.database ?? defaultDb, null)
+  return fetchModelList(input, saved, options)
+}
+
+export async function getReadyTextModelConfig(
+  modelConfigId: string | null,
+  database: ReadDatabase = defaultDb,
   options?: { masterKeyOverride?: string },
-): Promise<ReadySummaryConfig | null> {
-  const records = await database.select().from(aiSummaryConfig).where(eq(aiSummaryConfig.id, AI_CONFIG_ID)).limit(1)
-  const config = records[0]
-
-  if (!config || config.status !== 'ready') {
-    return null
-  }
-
-  if (!config.credentialCiphertext || !config.credentialIv || !config.credentialAuthTag) {
-    return null
-  }
+): Promise<(ReadySummaryConfig & { id: string; revision: number }) | null> {
+  const record = await readModel(database, modelConfigId)
+  if (record?.status !== 'ready' || !isSupportedProtocol(record.protocol)) return null
+  const credential = getEncryptedCredential(record)
+  if (!credential) return null
 
   try {
-    const apiKey = decryptCredential(
-      {
-        ciphertext: config.credentialCiphertext,
-        iv: config.credentialIv,
-        authTag: config.credentialAuthTag,
-      },
-      options?.masterKeyOverride,
-    )
-
     return {
-      revision: config.revision,
-      protocol: config.protocol as SummaryProtocol,
-      baseUrl: config.baseUrl,
-      modelId: config.modelId,
-      apiKey,
+      id: record.id,
+      revision: record.revision,
+      protocol: record.protocol,
+      baseUrl: record.baseUrl,
+      modelId: record.modelId,
+      apiKey: decryptCredential(credential, options?.masterKeyOverride),
     }
-  } catch {
-    return null
+  } catch (error) {
+    if (error instanceof CredentialCryptoError) return null
+    throw error
   }
+}
+
+export function getReadySummaryConfig(database: ReadDatabase = defaultDb, options?: { masterKeyOverride?: string }) {
+  return getReadyTextModelConfig(null, database, options)
 }

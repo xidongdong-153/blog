@@ -1,6 +1,6 @@
 import type { AiToolId } from '@/lib/ai-article-agent'
 import type { AgentDefinition } from '@/server/modules/ai/agents/agent-definition'
-import { AI_AGENT_ID, AI_TOOL_IDS } from '@/lib/ai-article-agent'
+import { AI_AGENT_ID, AI_AGENT_NAME, AI_TOOL_IDS } from '@/lib/ai-article-agent'
 import { createArticleSummaryTool } from './article-summary.tool'
 import { createGenerateImageTool } from './generate-image.tool'
 import { createPostDraftTool } from './post-draft.tool'
@@ -10,10 +10,12 @@ import { articleTools } from './tools.registry'
 export const articleAgentDefinition: AgentDefinition<AiToolId, typeof AI_AGENT_ID> = {
   defaults: {
     id: AI_AGENT_ID,
-    name: '文章 Agent',
+    name: AI_AGENT_NAME,
     description: '查找和编辑文章工作稿，生成摘要、封面与正文插图',
     avatar: '/images/agents/writer.svg',
-    modelConfigId: 'default',
+    isBuiltIn: true,
+    modelConfigId: null,
+    temperature: null,
     systemPrompt:
       '你是中文个人技术博客的文章 Agent。帮助站长查找文章、维护文章属性和正文、起草和润色、生成摘要与配图。保持事实准确，对未经确认的经历、数据和引用标明待核验。缺少文章标识或写作要求时先核实。',
     toolIds: [...AI_TOOL_IDS],

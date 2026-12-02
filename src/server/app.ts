@@ -1,5 +1,5 @@
 import { Hono } from 'hono'
-import { siteAiAgents } from './ai-agents'
+import { siteAiAgentRegistry } from './ai-agents'
 import { adminRoute } from './modules/admin/admin.route'
 import { createAgentsRoute } from './modules/ai/agents/agents.route'
 import { imagesRoute } from './modules/ai/images/images.route'
@@ -33,7 +33,7 @@ export function createApp() {
     .route('/ai/images/assets', assetsRoute)
     .route('/ai/images', imagesRoute)
     .route('/media/ai', publicAiAssetsRoute)
-    .route('/ai', createAgentsRoute(Object.values(siteAiAgents)))
+    .route('/ai', createAgentsRoute(siteAiAgentRegistry))
 }
 
 export const app = createApp()

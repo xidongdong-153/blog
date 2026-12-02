@@ -159,7 +159,7 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
   - `AdminCallout`（`callout.tsx`）：`1px` 全边框配柔和语义底色提示横幅（`info` / `warn` / `error` / `ok`），不使用厚左边框，用于页面级错误与状态反馈。
 - **弹框与浮层分流**：
   - 危险操作与二次确认（删除、清空、发布前检查、未保存离开、清除凭据等）使用 `admin/ui/alert-dialog.tsx`（`z-[80]`），说明操作对象与后果。
-  - 右侧工作抽屉（文章属性、文章 Agent 助手配置等）统一使用 `admin/ui/side-drawer.tsx`（`SideDrawer`）：经 `createPortal(..., document.body)` 挂载于 `z-[75]`（位于 `z-[80]` 的 Radix `Select` / `Popover` / `DropdownMenu` / `AlertDialog` / `Tooltip` 与 `z-[100]` 的命令面板之下），提供 `180ms` 显隐过渡、滚动锁与焦点捕获/归还；当抽屉内部打开嵌套 Radix 弹层或命令面板时，`Esc` 与 `Tab` 自动让位于内层浮层，保证逐层 `Esc` 关闭不误关整个抽屉。
+  - 右侧工作抽屉（如文章属性）统一使用 `admin/ui/side-drawer.tsx`（`SideDrawer`）：经 `createPortal(..., document.body)` 挂载于 `z-[75]`（位于 `z-[80]` 的 Radix `Select` / `Popover` / `DropdownMenu` / `AlertDialog` / `Tooltip` 与 `z-[100]` 的命令面板之下），提供 `180ms` 显隐过渡、滚动锁与焦点捕获/归还；当抽屉内部打开嵌套 Radix 弹层或命令面板时，`Esc` 与 `Tab` 自动让位于内层浮层，保证逐层 `Esc` 关闭不误关整个抽屉。
   - 通过 `createPortal(..., document.body)` 挂载的后台弹框与抽屉直接使用标准 Tailwind 与全站语义 token，不依赖局部样式 Provider。
 - **表单流程与文案**：
   - 字段按真实依赖顺序从上到下分组（例如先连接与凭据、再拉取与选择），禁用态在旁侧写明前置条件，不默默置灰。
@@ -172,12 +172,11 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
 
 在遵循上方「Admin 通用界面与表单约定」的基础上，`/admin/ai`（`_components/admin/ai/`）的特有约定如下：
 
-- 顶层提供 **文章 Agent**、**模型配置**（`?tab=models`）与 **图片生成**（`?tab=images`）三个 Tab，默认直达文章 Agent 对话。
-- `ai-agent-config-panel.tsx` 复用共享 `SideDrawer`（`width="lg"`）作为右侧助手配置抽屉，内含系统提示词（支持「恢复默认」与「放弃修改」）及原 Tool 能力开关与折叠的输入/输出说明。
-- **默认模型配置**（`ai-summary-settings-form.tsx`、`use-model-settings.ts`）：第 1 步「连接与凭据」提供常见服务商快捷预设、随协议联动的地址示例及更换域名不沿用旧 Key 提醒；第 2 步「选择模型」支持自由输入与可搜索弹窗挑选（保存保留已拉取列表）；主操作「保存并测试启用」按顺序调用 `PUT /summary-config` 与 `POST /summary-config/check`，右栏吸顶展示当前模型、接口协议、服务域名、凭据掩码、上次验证时间（`checkedAt`）与共用范围。
-- **对话与气泡排版**（`ai-conversation.tsx`、`ai-tool-message.tsx`）：1 对 1 私聊去掉每条消息上方的重复名字行，头像与气泡顶部对齐；统一合并空助手消息与加载占位，避免流式首字前或提前停止后出现双头像或空行。用户气泡采用松烟墨青渐变（深色模式转为低饱和青玄墨沁玻璃底与细青边），助手气泡与思考态对齐纸面质感并附带悬停复制按钮。快捷写作工具（查找文章 / 生成文章初稿 / 生成文章摘要 / 生成图片）以可取消的任务标签挂载在输入框上方，不覆盖已有输入。
-- 对话、输入、Agent 配置和模型表单状态由 `AiWorkspace` 持有，切换 Tabs 不丢状态；新建对话在存在消息时弹确认框，并说明已保存草稿不受影响。使用 AI SDK 官方 `useChat` 与 typed tool parts；仅成功且通过 schema 校验的完整初稿显示保存入口，普通 Enter 换行、Ctrl/Meta+Enter 发送、输入法组合期间不发送。
-- 窄屏需检查聊天滚动区内部内容的实际宽度，确保长中文、模型 ID 与工具结果在 viewport 内完整换行。AI 错误按稳定 code 选择恢复入口，不通过提示文案匹配；接口、存储与取消边界见[AI 模型与写作](ai.md)。
+- `AiWorkspace` 提供临时会话、Agent 管理和模型配置三个入口。管理页使用主从布局，在窄屏改用条目选择器与全宽表单，复用 `DirtyBar` 和 `AlertDialog` 处理未保存改动。模型与 Agent 的操作规则见 [AI 工作台](ai.md)。
+- `use-ai-session.ts` 持有临时会话与初稿状态。切换标签保留会话、初稿及表单改动，切换模型保留上下文。切换 Agent 或清空已有会话前显示确认。
+- 有未保存的配置或初稿时，普通链接和命令面板离开走工作台确认，跨文档导航与刷新走浏览器 `beforeunload` 提示。同文档浏览器后退在 Navigation API 提供可取消的遍历事件时也走工作台确认。点击确认后继续到原历史条目。
+- 对话使用 AI SDK `useChat` 和 typed tool parts。已完整生成且通过校验的初稿可保存为工作稿。输入区普通 Enter 换行，Ctrl/Meta+Enter 发送，输入法组合期间不发送。快捷任务根据当前 Agent 启用的工具显示。
+- 窄屏检查对话滚动区、模型 ID 和工具结果的实际换行。界面使用 HTTP 状态及稳定错误码提供相应恢复入口。
 
 ## Metadata
 

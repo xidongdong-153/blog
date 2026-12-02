@@ -1,14 +1,14 @@
 import type { ToolSet } from 'ai'
-import type { AgentDefinition, AgentToolDefinition } from './agent-definition'
+import type { AgentRegistry, AgentToolDefinition } from './agent-definition'
 import type { AiRunMetadata } from '@/lib/ai-agent'
 import type { AppDatabase } from '@/server/infra/db/client'
 import { randomUUID } from 'node:crypto'
 import { createAgentUIStreamResponse, stepCountIs, ToolLoopAgent } from 'ai'
-import { AI_MAX_TOOL_CALLS, AI_RUN_TIMEOUT_MS } from '@/lib/ai-agent'
+import { AI_MAX_OUTPUT_TOKENS, AI_MAX_TOOL_CALLS, AI_RUN_TIMEOUT_MS } from '@/lib/ai-agent'
 import { db as defaultDb } from '@/server/infra/db/client'
 import { agentErrorText, AiAgentServiceError, safeAgentError } from '@/server/modules/ai/shared/agents.errors'
-import { createDefaultTextModel, getReadySummaryConfig } from '@/server/modules/ai/text-model/text-model.service'
-import { getAiAgent } from './agent-config.service'
+import { createDefaultTextModel, getReadyTextModelConfig } from '@/server/modules/ai/text-model/text-model.service'
+import { resolveAiAgent } from './agent-config.service'
 import { parseAgentMessages } from './agent-messages'
 
 function guardTools(
@@ -43,38 +43,52 @@ function guardTools(
   return Object.fromEntries(guardedTools)
 }
 
-export async function chatWithAgent(
-  definition: AgentDefinition,
+export async function chatWithAgent<ToolId extends string>(
+  registry: AgentRegistry<ToolId>,
+  agentId: string,
   input: unknown,
-  options: { database?: AppDatabase; signal?: AbortSignal } = {},
+  options: { database?: AppDatabase; signal?: AbortSignal; modelConfigId?: string } = {},
 ): Promise<Response> {
-  const messages = parseAgentMessages(input, definition.tools)
   const database = options.database ?? defaultDb
   if (options.signal?.aborted) throw safeAgentError(options.signal.reason)
-  const [agentConfig, config] = await Promise.all([getAiAgent(definition, database), getReadySummaryConfig(database)])
-  const enabled = definition.tools.filter(({ id }) => agentConfig.toolIds.includes(id))
+  const {
+    agent: agentConfig,
+    capabilities,
+    config,
+  } = await database.transaction(async (tx) => {
+    const resolved = await resolveAiAgent(registry, agentId, tx)
+    const model = await getReadyTextModelConfig(options.modelConfigId ?? resolved.agent.modelConfigId, tx)
+    return { ...resolved, config: model }
+  })
+  const messages = parseAgentMessages(input, capabilities.tools)
+  const enabled = capabilities.tools.filter(({ id }) => agentConfig.toolIds.includes(id))
   const timeoutMs = Math.max(AI_RUN_TIMEOUT_MS, ...enabled.map(({ runTimeoutMs }) => runTimeoutMs ?? 0))
   const timeoutSignal = AbortSignal.timeout(timeoutMs)
   const signal = options.signal ? AbortSignal.any([options.signal, timeoutSignal]) : timeoutSignal
   try {
     signal.throwIfAborted()
-    if (!config) throw new AiAgentServiceError('AI_MODEL_NOT_READY', '请先在模型配置中保存并启用模型')
+    if (!config) throw new AiAgentServiceError('AI_MODEL_NOT_READY', '所选模型不可用，请检查模型配置与连通验证')
     const metadata: AiRunMetadata = {
       runId: randomUUID(),
+      agentId: agentConfig.id,
+      modelConfigId: config.id,
       modelId: config.modelId,
-      modelRevision: config.revision ?? 0,
+      modelRevision: config.revision,
       agentRevision: agentConfig.revision,
     }
     const tools = guardTools(
-      definition.createTools({ config, database, signal }),
-      definition.tools,
+      capabilities.createTools({ config, database, signal }),
+      capabilities.tools,
       agentConfig.toolIds,
       signal,
     )
     const agent = new ToolLoopAgent({
       id: agentConfig.id,
       model: createDefaultTextModel(config, { timeoutMs: AI_RUN_TIMEOUT_MS }),
-      instructions: definition.rules ? `${agentConfig.systemPrompt}\n${definition.rules}` : agentConfig.systemPrompt,
+      instructions: capabilities.rules
+        ? `${agentConfig.systemPrompt}\n${capabilities.rules}`
+        : agentConfig.systemPrompt,
+      temperature: agentConfig.temperature ?? undefined,
       tools,
       activeTools: agentConfig.toolIds,
       toolCallConcurrency: 1,
@@ -90,7 +104,7 @@ export async function chatWithAgent(
           .map(({ id }) => id)
         return { activeTools: agentConfig.toolIds.filter((id) => !exhausted.includes(id)) }
       },
-      maxOutputTokens: 4000,
+      maxOutputTokens: AI_MAX_OUTPUT_TOKENS,
       maxRetries: 0,
       providerOptions: { openai: { parallelToolCalls: false }, anthropic: { disableParallelToolUse: true } },
       telemetry: { isEnabled: false },

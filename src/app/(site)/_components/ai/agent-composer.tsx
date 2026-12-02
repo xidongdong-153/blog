@@ -4,7 +4,6 @@ import type { ReactNode, Ref } from 'react'
 import { ArrowUp, Square } from 'lucide-react'
 import { useId, useRef } from 'react'
 import { Button } from '../admin/ui/button'
-import { ShinyText } from '../admin/ui/shiny-text'
 import { Textarea } from '../admin/ui/textarea'
 
 interface AgentComposerProps {
@@ -13,36 +12,33 @@ interface AgentComposerProps {
   onSend: () => void
   onStop: () => void
   running: boolean
-  disabled?: boolean
   sendDisabled?: boolean
   maxLength?: number
   placeholder?: string
   inputRef?: Ref<HTMLTextAreaElement>
   notice?: ReactNode
-  children?: ReactNode
   actions?: ReactNode
 }
 
-/** 受控对话输入区，处理中文输入法、快捷发送和停止，不负责请求传输。 */
+/** 受控对话输入区，处理中文输入法、快捷发送和停止。 */
 export function AgentComposer({
   input,
   onInputChange,
   onSend,
   onStop,
   running,
-  disabled,
   sendDisabled,
   maxLength,
   placeholder,
   inputRef,
   notice,
-  children,
   actions,
 }: AgentComposerProps) {
   const id = useId()
   const limitId = `${id}-limit`
   const composing = useRef(false)
-  const canSend = !running && !disabled && !sendDisabled && Boolean(input.trim())
+  const canSend = !running && !sendDisabled && Boolean(input.trim())
+  const overLimit = maxLength !== undefined && input.length > maxLength
 
   return (
     <form
@@ -50,9 +46,13 @@ export function AgentComposer({
         event.preventDefault()
         if (canSend) onSend()
       }}
-      className="flex flex-col gap-3"
+      className="flex min-w-0 flex-col gap-2"
     >
-      {children}
+      {actions && (
+        <div role="group" className="flex min-w-0 flex-wrap items-center gap-x-1" aria-label="快捷任务">
+          {actions}
+        </div>
+      )}
       <label className="sr-only" htmlFor={id}>
         消息
       </label>
@@ -61,11 +61,11 @@ export function AgentComposer({
         id={id}
         value={input}
         maxLength={maxLength}
-        rows={3}
-        disabled={disabled}
-        className="min-h-24 resize-y bg-card [field-sizing:fixed]"
+        rows={2}
+        className="max-h-44 min-h-16 resize-none bg-card [field-sizing:content]"
         placeholder={placeholder}
         aria-describedby={limitId}
+        aria-invalid={overLimit || undefined}
         onChange={(event) => onInputChange(event.target.value)}
         onCompositionStart={() => {
           composing.current = true
@@ -85,29 +85,26 @@ export function AgentComposer({
           }
         }}
       />
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          {actions}
-          <div aria-live="polite" aria-atomic="true" className="min-w-0">
-            {running ? (
-              <ShinyText className="text-xs">正在回复，可随时停止</ShinyText>
-            ) : notice ? (
-              <span className="text-xs text-muted-foreground">{notice}</span>
-            ) : null}
-          </div>
+      <div className="flex min-w-0 flex-wrap items-center justify-between gap-1.5">
+        <div aria-live="polite" aria-atomic="true" className="min-w-0 text-xs text-muted-foreground">
+          {overLimit ? '当前任务的消息过长，请精简后再发送。' : notice}
         </div>
-        <div className="ml-auto flex flex-wrap items-center gap-3">
-          <span id={limitId} className="font-mono text-xs text-muted-foreground tabular-nums">
-            ⌘ / Ctrl + Enter 发送
-            {maxLength !== undefined && input.length > 0 ? ` · ${input.length} / ${maxLength}` : ''}
+        <div className="ml-auto flex min-w-0 flex-wrap items-center justify-end gap-x-3 gap-y-1">
+          <span id={limitId} className="text-xs text-muted-foreground">
+            <span className="hidden sm:inline">Enter 换行 · ⌘ / Ctrl + Enter 发送</span>
+            {maxLength !== undefined && input.length > 0 && (
+              <span className="font-mono tabular-nums sm:ml-2">
+                {input.length}/{maxLength}
+              </span>
+            )}
           </span>
           {running ? (
-            <Button variant="outline" size="sm" onClick={onStop}>
+            <Button type="button" variant="outline" size="sm" onClick={onStop} className="min-h-11">
               <Square aria-hidden="true" />
               停止生成
             </Button>
           ) : (
-            <Button type="submit" size="sm" disabled={!canSend}>
+            <Button type="submit" size="sm" disabled={!canSend} className="min-h-11">
               <ArrowUp aria-hidden="true" />
               发送
             </Button>

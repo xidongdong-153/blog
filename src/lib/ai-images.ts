@@ -20,12 +20,11 @@ export const aiImageConfigInputSchema = z
   })
   .strict()
 
-export const aiImageGenerationInputSchema = z
-  .object({
-    revision: z.int().positive(),
-    prompt: z.string().trim().min(1, '请输入生图提示词').max(MAX_AI_IMAGE_PROMPT_LENGTH, '提示词最多 4000 字符'),
-  })
-  .strict()
+export const aiImageRevisionInputSchema = z.object({ revision: z.int().positive() }).strict()
+
+export const aiImageGenerationInputSchema = aiImageRevisionInputSchema.extend({
+  prompt: z.string().trim().min(1, '请输入生图提示词').max(MAX_AI_IMAGE_PROMPT_LENGTH, '提示词最多 4000 字符'),
+})
 
 export const aiImageToolInputSchema = z
   .object({
@@ -55,6 +54,9 @@ export type AiImageToolInput = z.infer<typeof aiImageToolInputSchema>
 export interface AiImageConfigDto {
   baseUrl: string
   modelId: string
-  credentialMask: string
+  hasCredential: boolean
+  credentialMask: string | null
   revision: number
+  status: 'needs_check' | 'ready'
+  checkedAt: string | null
 }

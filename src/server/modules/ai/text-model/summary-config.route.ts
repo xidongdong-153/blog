@@ -1,161 +1,137 @@
 import type { Context } from 'hono'
 import type { ContentfulStatusCode } from 'hono/utils/http-status'
-import type { SummaryProtocol } from './summary-config.types'
 import { Hono } from 'hono'
-import { getSession, isSiteAdmin } from '@/server/modules/auth/auth.service'
+import { bodyLimit } from 'hono/body-limit'
+import { z } from 'zod'
+import { CredentialCryptoError } from '@/server/infra/ai/credential-crypto'
+import { SUPPORTED_SUMMARY_PROTOCOLS } from '@/server/infra/ai/types'
+import { requireAiAdmin } from '@/server/modules/ai/shared/admin-middleware'
 import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
 import {
   AiSummaryConfigError,
+  checkAiTextModel,
   checkAndEnableAiSummaryConfig,
   clearAiSummaryCredential,
+  clearAiTextModelCredential,
+  createAiTextModel,
+  deleteAiTextModel,
   getAiSummaryConfig,
   getAvailableSummaryModels,
+  getAvailableTextModels,
+  listAiTextModels,
   saveAiSummaryConfig,
+  setAiTextModelDefault,
+  updateAiTextModel,
 } from './summary-config.service'
 
+const idSchema = z.string().min(1).max(128)
+const baseUrlSchema = z.string().trim().max(2048, 'Base URL 过长')
+const apiKeySchema = z.string().trim().max(4096, 'API Key 过长').optional()
+const revisionSchema = z.object({ revision: z.int().positive('模型配置版本无效') }).strict()
+const summaryInputSchema = z.object({
+  protocol: z.enum(SUPPORTED_SUMMARY_PROTOCOLS, '请选择有效的文本模型协议'),
+  baseUrl: baseUrlSchema.min(1, '请填写 Base URL'),
+  modelId: z.string().trim().min(1, '请填写模型 ID').max(256, '模型 ID 过长'),
+  apiKey: apiKeySchema,
+})
+const modelInputSchema = summaryInputSchema
+  .extend({ name: z.string().trim().min(1, '请填写配置名称').max(80, '配置名称最多 80 字符') })
+  .strict()
+const editModelSchema = modelInputSchema.extend(revisionSchema.shape)
+const defaultModelSchema = revisionSchema.extend({ expectedDefaultModelId: idSchema.nullable() })
+const deleteModelSchema = defaultModelSchema.extend({
+  explicitAgentIds: z.array(idSchema),
+  followingAgentIds: z.array(idSchema).optional(),
+  replacementDefaultId: idSchema.optional(),
+  confirmWithoutReplacement: z.boolean().optional(),
+})
+const upstreamInputSchema = z.object({ baseUrl: baseUrlSchema.optional(), apiKey: apiKeySchema })
+const upstreamModelSchema = upstreamInputSchema
+  .extend({ id: idSchema.optional(), revision: revisionSchema.shape.revision.optional() })
+  .strict()
+
+function parseInput<T>(schema: z.ZodType<T>, input: unknown): T {
+  const parsed = schema.safeParse(input)
+  if (!parsed.success) {
+    throw new AiSummaryConfigError('INVALID_INPUT', parsed.error.issues[0]?.message ?? '模型配置请求无效')
+  }
+  return parsed.data
+}
+
+function handleAiRouteError(error: Error, c: Context) {
+  if (error instanceof AiSummaryConfigError) {
+    return c.json(
+      createFailureResponse(error.message, undefined, `AI_MODEL_${error.code}`),
+      error.statusCode as ContentfulStatusCode,
+    )
+  }
+  if (error instanceof CredentialCryptoError) {
+    return c.json(createFailureResponse(error.message, undefined, 'AI_MODEL_CRYPTO_ERROR'), 500)
+  }
+  if (error instanceof SyntaxError) {
+    return c.json(createFailureResponse('请求格式无效', undefined, 'AI_INVALID_REQUEST'), 400)
+  }
+  return c.json(createFailureResponse('模型配置操作失败，请稍后重试', undefined, 'AI_MODEL_INTERNAL_ERROR'), 500)
+}
+
+function createModelRoute() {
+  return new Hono()
+    .use('*', requireAiAdmin())
+    .use(
+      '*',
+      bodyLimit({
+        maxSize: 64 * 1024,
+        onError: (c) => c.json(createFailureResponse('模型配置请求体过大', undefined, 'AI_REQUEST_TOO_LARGE'), 413),
+      }),
+    )
+    .onError(handleAiRouteError)
+}
+
+const legacySummaryRoute = createModelRoute()
+  .get('/', async (c) => c.json(createSuccessResponse(await getAiSummaryConfig())))
+  .put('/', async (c) => {
+    const input = parseInput(summaryInputSchema, await c.req.json())
+    return c.json(createSuccessResponse(await saveAiSummaryConfig(input)))
+  })
+  .post('/check', async (c) => c.json(createSuccessResponse(await checkAndEnableAiSummaryConfig())))
+  .delete('/credential', async (c) => c.json(createSuccessResponse(await clearAiSummaryCredential())))
+  .post('/models', async (c) => {
+    const body = await c.req.json().catch(() => ({}))
+    const input = parseInput(upstreamInputSchema, body ?? {})
+    return c.json(createSuccessResponse(await getAvailableSummaryModels(input)))
+  })
+
+const textModelRoute = createModelRoute()
+  .get('/', async (c) => c.json(createSuccessResponse(await listAiTextModels())))
+  .post('/', async (c) => {
+    const input = parseInput(modelInputSchema, await c.req.json())
+    return c.json(createSuccessResponse(await createAiTextModel(input)), 201)
+  })
+  .post('/upstream-models', async (c) => {
+    const input = parseInput(upstreamModelSchema, await c.req.json())
+    return c.json(createSuccessResponse(await getAvailableTextModels(input)))
+  })
+  .put('/:id', async (c) => {
+    const input = parseInput(editModelSchema, await c.req.json())
+    return c.json(createSuccessResponse(await updateAiTextModel(c.req.param('id'), input)))
+  })
+  .post('/:id/check', async (c) => {
+    const { revision } = parseInput(revisionSchema, await c.req.json())
+    return c.json(createSuccessResponse(await checkAiTextModel(c.req.param('id'), revision)))
+  })
+  .delete('/:id/credential', async (c) => {
+    const { revision } = parseInput(revisionSchema, await c.req.json())
+    return c.json(createSuccessResponse(await clearAiTextModelCredential(c.req.param('id'), revision)))
+  })
+  .put('/:id/default', async (c) => {
+    const input = parseInput(defaultModelSchema, await c.req.json())
+    return c.json(createSuccessResponse(await setAiTextModelDefault(c.req.param('id'), input)))
+  })
+  .delete('/:id', async (c) => {
+    const input = parseInput(deleteModelSchema, await c.req.json())
+    return c.json(createSuccessResponse(await deleteAiTextModel(c.req.param('id'), input)))
+  })
+
 export const summaryConfigRoute = new Hono()
-
-/**
- * 统一异常处理，避免泄露内部调用堆栈或上游原始明文
- */
-function handleAiRouteError(c: Context, err: unknown) {
-  if (err instanceof AiSummaryConfigError) {
-    return c.json(createFailureResponse(err.message), err.statusCode as ContentfulStatusCode)
-  }
-
-  return c.json(createFailureResponse('AI 模块处理请求时发生未知错误'), 500)
-}
-
-/**
- * 校验请求是否为站长身份
- */
-async function requireAdminAuth(c: Context) {
-  const session = await getSession(c.req.raw.headers)
-  if (!session?.user?.id) {
-    return { ok: false as const, response: c.json(createFailureResponse('请先登录后再进行操作'), 401) }
-  }
-
-  if (!isSiteAdmin(session.user)) {
-    return { ok: false as const, response: c.json(createFailureResponse('无权进行此操作，仅站长可访问'), 403) }
-  }
-
-  return { ok: true as const, session }
-}
-
-/**
- * GET /api/ai/summary-config
- * 站长读取当前 AI 摘要配置与凭据掩码
- */
-summaryConfigRoute.get('/summary-config', async (c) => {
-  const auth = await requireAdminAuth(c)
-  if (!auth.ok) {
-    return auth.response
-  }
-
-  try {
-    const config = await getAiSummaryConfig()
-    return c.json(createSuccessResponse(config))
-  } catch (err) {
-    return handleAiRouteError(c, err)
-  }
-})
-
-/**
- * PUT /api/ai/summary-config
- * 站长保存 AI 摘要配置，更新凭据或保留原有凭据
- */
-summaryConfigRoute.put('/summary-config', async (c) => {
-  const auth = await requireAdminAuth(c)
-  if (!auth.ok) {
-    return auth.response
-  }
-
-  try {
-    const body = await c.req.json().catch(() => ({}))
-    const { protocol, baseUrl, modelId, apiKey } = body ?? {}
-
-    if (!protocol || typeof protocol !== 'string') {
-      return c.json(createFailureResponse('缺少协议 protocol 参数'), 400)
-    }
-
-    if (!baseUrl || typeof baseUrl !== 'string') {
-      return c.json(createFailureResponse('缺少 Base URL 参数'), 400)
-    }
-
-    if (!modelId || typeof modelId !== 'string') {
-      return c.json(createFailureResponse('缺少模型 ID 参数'), 400)
-    }
-
-    const saved = await saveAiSummaryConfig({
-      protocol: protocol as SummaryProtocol,
-      baseUrl,
-      modelId,
-      apiKey: typeof apiKey === 'string' ? apiKey : undefined,
-    })
-
-    return c.json(createSuccessResponse(saved))
-  } catch (err) {
-    return handleAiRouteError(c, err)
-  }
-})
-
-/**
- * POST /api/ai/summary-config/check
- * 测试当前配置连通性，成功后更新为 ready 状态
- */
-summaryConfigRoute.post('/summary-config/check', async (c) => {
-  const auth = await requireAdminAuth(c)
-  if (!auth.ok) {
-    return auth.response
-  }
-
-  try {
-    const enabled = await checkAndEnableAiSummaryConfig()
-    return c.json(createSuccessResponse(enabled))
-  } catch (err) {
-    return handleAiRouteError(c, err)
-  }
-})
-
-/**
- * DELETE /api/ai/summary-config/credential
- * 显式清除当前配置的 API Key 凭据
- */
-summaryConfigRoute.delete('/summary-config/credential', async (c) => {
-  const auth = await requireAdminAuth(c)
-  if (!auth.ok) {
-    return auth.response
-  }
-
-  try {
-    const cleared = await clearAiSummaryCredential()
-    return c.json(createSuccessResponse(cleared))
-  } catch (err) {
-    return handleAiRouteError(c, err)
-  }
-})
-
-/**
- * POST /api/ai/summary-config/models
- * 站长拉取当前 Base URL 下可用的模型列表
- */
-summaryConfigRoute.post('/summary-config/models', async (c) => {
-  const auth = await requireAdminAuth(c)
-  if (!auth.ok) {
-    return auth.response
-  }
-
-  try {
-    const body = await c.req.json().catch(() => ({}))
-    const { baseUrl, apiKey } = body ?? {}
-
-    const models = await getAvailableSummaryModels({
-      baseUrl: typeof baseUrl === 'string' && baseUrl.trim() ? baseUrl.trim() : undefined,
-      apiKey: typeof apiKey === 'string' && apiKey.trim() ? apiKey.trim() : undefined,
-    })
-
-    return c.json(createSuccessResponse(models))
-  } catch (err) {
-    return handleAiRouteError(c, err)
-  }
-})
+  .route('/summary-config', legacySummaryRoute)
+  .route('/text-models', textModelRoute)

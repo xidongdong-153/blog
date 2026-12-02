@@ -1,30 +1,29 @@
 import type { Metadata } from 'next'
 import { AiWorkspace } from '@/app/(site)/_components/admin/ai/ai-workspace'
-import { siteAiAgents } from '@/server/ai-agents'
-import { getAiAgent } from '@/server/modules/ai/agents/agent-config.service'
+import { siteAiAgentRegistry, siteAiAgents } from '@/server/ai-agents'
+import { listAiAgents } from '@/server/modules/ai/agents/agent-config.service'
 import { getAgentTools } from '@/server/modules/ai/agents/agent-definition'
 import { getAiImageConfig } from '@/server/modules/ai/images/images.service'
-import { getAiSummaryConfig, isAiMasterKeyAvailable } from '@/server/modules/ai/text-model/summary-config.service'
+import { listAiTextModels } from '@/server/modules/ai/text-model/summary-config.service'
 import { requireSiteAdmin } from '@/server/modules/auth/admin-page'
 
 export const metadata: Metadata = { title: 'AI' }
 
 export default async function AiPage() {
   await requireSiteAdmin()
-  const definition = siteAiAgents.article
-  const [agent, modelConfig, imageConfig] = await Promise.all([
-    getAiAgent(definition),
-    getAiSummaryConfig(),
+  const [agents, textModels, imageConfig] = await Promise.all([
+    listAiAgents(siteAiAgentRegistry),
+    listAiTextModels(),
     getAiImageConfig(),
   ])
   return (
     <AiWorkspace
-      initialAgents={[agent]}
-      initialModelConfig={modelConfig}
+      initialAgents={agents}
+      initialModels={textModels.models}
       initialImageConfig={imageConfig}
-      tools={getAgentTools(definition)}
-      defaultSystemPrompt={definition.defaults.systemPrompt}
-      masterKeyAvailable={isAiMasterKeyAvailable()}
+      tools={getAgentTools(siteAiAgentRegistry.custom)}
+      defaultSystemPrompt={siteAiAgents.article.defaults.systemPrompt}
+      masterKeyAvailable={textModels.masterKeyAvailable}
     />
   )
 }

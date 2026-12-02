@@ -1,329 +1,398 @@
 'use client'
 
-import type { UseChatHelpers } from '@ai-sdk/react'
-import type { DraftImagePlacement, DraftImages } from './ai-image-tool-message'
-import type { DraftSaveState } from './ai-tool-message'
-import type { AiToolId, ArticleAgentDto, ArticleAgentMessage, ArticleToolDto } from '@/lib/ai-article-agent'
-import type { AiImageAsset } from '@/lib/assets'
-import type { GeneratedPostDraft } from '@/lib/post-draft'
-import { ArrowRight, FileText, ImageIcon, Sparkles, X } from 'lucide-react'
+import type { useAiSession } from './use-ai-session'
+import type { AiToolId, ArticleToolDto, SiteAiAgentDto } from '@/lib/ai-article-agent'
+import type { AiTextModelDto } from '@/server/modules/ai/text-model/summary-config.types'
+import { ArrowRight } from 'lucide-react'
 import { useRef } from 'react'
-import { isAiModelError, MAX_AI_MESSAGE_LENGTH, MAX_AI_MESSAGES } from '@/lib/ai-agent'
-import { cn } from '@/lib/utils'
+import { isAiModelError, MAX_AI_MESSAGES } from '@/lib/ai-agent'
 import { AgentComposer } from '../../ai/agent-composer'
 import { AgentConversation } from '../../ai/agent-conversation'
 import { AiAvatar } from '../../ai/ai-avatar'
 import { Button } from '../ui/button'
 import { AdminCallout } from '../ui/callout'
+import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { getAiChatError } from './ai-chat-errors'
 import { AiImageToolMessage } from './ai-image-tool-message'
 import { AiPostToolMessage, isPostToolPart } from './ai-post-tool-message'
 import { AiToolMessage } from './ai-tool-message'
+import { isReadyTextModel } from './use-ai-session'
 
-const TASK_COPY = {
-  'post-list': {
-    icon: FileText,
-    label: '查找文章',
-    description: '按标题、地址或发布状态查找文章',
-    placeholder: '输入文章标题、slug 或搜索条件…',
-  },
-  'generate-image': {
-    icon: ImageIcon,
-    label: '生成图片',
-    description: '为文章配封面或插图，也可以单独创作一张图片',
-    placeholder: '描述画面、风格或要配图的段落…',
-  },
-  'post-draft': {
-    icon: FileText,
-    label: '生成文章初稿',
-    description: '从选题或大纲生成可审阅的初稿',
-    placeholder: '描述文章选题、核心观点或大纲要点…',
-  },
-  'article-summary': {
-    icon: Sparkles,
-    label: '生成文章摘要',
-    description: '输入文章标题、slug 或粘贴正文',
-    placeholder: '指定文章，或粘贴需要提炼摘要的正文…',
-  },
-} satisfies Partial<
-  Record<AiToolId, { icon: typeof FileText; label: string; description: string; placeholder: string }>
->
+const quickTaskCopy = {
+  'post-list': { label: '查找文章', placeholder: '输入文章标题、slug 或搜索条件…' },
+  'generate-image': { label: '生成图片', placeholder: '描述画面、风格或要配图的段落…' },
+  'post-draft': { label: '生成文章初稿', placeholder: '描述文章选题、核心观点或大纲要点…' },
+  'article-summary': { label: '生成文章摘要', placeholder: '指定文章，或粘贴需要提炼摘要的正文…' },
+} satisfies Partial<Record<AiToolId, { label: string; placeholder: string }>>
 
-export type AiQuickTaskId = keyof typeof TASK_COPY
+export type AiQuickTaskId = keyof typeof quickTaskCopy
 
 function isQuickTask(id: AiToolId): id is AiQuickTaskId {
-  return Object.hasOwn(TASK_COPY, id)
+  return Object.hasOwn(quickTaskCopy, id)
 }
 
-/** 将文章助手的快捷任务、配置提示和工具卡片接入通用对话界面。 */
+const exampleWithArticleSearch = '找出最近发布的 3 篇文章，列出标题和链接。'
+const generalExamples = ['帮我把下面的问题拆成可执行的步骤。\n\n', '请提炼以下内容的要点。\n\n']
+
+/** 临时会话内选择 Agent 和模型，并展示回复、工具产物与配置变更。 */
 export function AiConversation({
-  agent,
+  active,
+  session,
+  agents,
+  models,
   tools,
-  chat,
-  input,
-  selectedTask,
-  onSelectTask,
-  onInputChange,
-  onSend,
-  onStop,
-  onOpenModels,
-  onOpenImages,
-  draftImages,
-  onToggleImage,
-  modelReady,
-  configurationBusy,
-  notice,
-  saves,
-  onSave,
-  onSlugChange,
+  imageReady,
+  onSelectAgent,
+  onOpenAgent,
+  onOpenModel,
+  onClear,
 }: {
-  agent: ArticleAgentDto
+  active: boolean
+  session: ReturnType<typeof useAiSession>
+  agents: SiteAiAgentDto[]
+  models: AiTextModelDto[]
   tools: ArticleToolDto[]
-  chat: UseChatHelpers<ArticleAgentMessage>
-  input: string
-  selectedTask: AiQuickTaskId | null
-  onSelectTask: (task: AiQuickTaskId | null) => void
-  onInputChange: (value: string) => void
-  onSend: () => void
-  onStop: () => void
-  onOpenModels: () => void
-  onOpenImages: () => void
-  draftImages: Record<string, DraftImages>
-  onToggleImage: (key: string, image: AiImageAsset, placement: DraftImagePlacement) => void
-  modelReady: boolean
-  configurationBusy: boolean
-  notice: string
-  saves: Record<string, DraftSaveState>
-  onSave: (key: string, draft: GeneratedPostDraft, slug: string) => void
-  onSlugChange: (key: string, slug: string) => void
+  imageReady: boolean
+  onSelectAgent: (agent: SiteAiAgentDto, trigger?: HTMLElement | null) => void
+  onOpenAgent: (id?: string) => void
+  onOpenModel: (id?: string) => void
+  onClear: (trigger: HTMLElement) => void
 }) {
+  const { agent, agentId, agentModel, model, modelReady, modelOverride, running, chat, input } = session
   const { messages, status } = chat
-  const running = status === 'submitted' || status === 'streaming'
-  const messageInputRef = useRef<HTMLTextAreaElement>(null)
+  const agentSelect = useRef<HTMLButtonElement>(null)
+  const messageInput = useRef<HTMLTextAreaElement>(null)
   const error = chat.error ? getAiChatError(chat.error) : null
   const limitReached = messages.length >= MAX_AI_MESSAGES - 1
-  const quickTasks = agent.toolIds.filter(isQuickTask)
-  const task = selectedTask ? TASK_COPY[selectedTask] : null
-  const SelectedTaskIcon = task?.icon
-  const previousMessage = error ? messages.findLast((message) => message.role === 'user') : undefined
-  const previousParts = previousMessage?.parts ?? []
-  const previousInput = previousParts
-    .filter((part) => part.type === 'text')
-    .map((part) => part.text)
-    .join('\n')
+  const quickTasks = agent?.toolIds.filter(isQuickTask) ?? []
+  const selectedTask = session.task ? quickTaskCopy[session.task] : null
+  const agentName = agent?.name ?? (agentId ? 'Agent 已删除' : '选择 Agent')
+  const modelName =
+    modelOverride === null
+      ? agentModel
+        ? `跟随 Agent · ${agentModel.name}`
+        : '跟随 Agent'
+      : model
+        ? `${model.name} · 临时覆盖`
+        : '临时模型已删除'
+  const problem = !agent
+    ? { text: agentId ? '当前 Agent 已删除，请选择其他 Agent。' : '请先选择 Agent。', action: '前往 Agent 管理' }
+    : !model
+      ? {
+          text: modelOverride ? '会话选用的模型已删除，请切换模型。' : '尚未配置可用文本模型。',
+          action: '前往模型配置',
+        }
+      : !model.masterKeyAvailable
+        ? { text: '服务端未配置凭据加密主密钥。', action: '检查模型配置' }
+        : !model.hasCredential
+          ? { text: '当前模型尚未填写 API Key。', action: '前往模型配置' }
+          : model.status === 'needs_check'
+            ? { text: '当前模型待验证，通过连通性验证后可发送消息。', action: '前往验证' }
+            : null
+  const openCurrentModel = () => onOpenModel(model?.id)
+  const openProblem = () => (agent ? openCurrentModel() : onOpenAgent())
+  const examples = quickTasks.includes('post-list') ? [exampleWithArticleSearch, generalExamples[0]] : generalExamples
 
-  function handleSelectTask(toolId: AiQuickTaskId) {
-    const next = selectedTask === toolId ? null : toolId
-    onSelectTask(next)
-    if (next) requestAnimationFrame(() => messageInputRef.current?.focus())
+  function prefill(text: string) {
+    if (input.trim()) return
+    session.setInput(text)
+    session.setSelectedTask(null)
+    messageInput.current?.focus()
   }
 
-  const draftTargets = messages.flatMap((message) =>
-    message.parts.flatMap((part) => {
-      if (
-        part.type !== 'tool-post-draft' ||
-        part.state !== 'output-available' ||
-        part.preliminary ||
-        !part.output?.draft?.title
-      ) {
-        return []
-      }
-      const key = `${message.id}:${part.toolCallId}`
-      const saveStatus = saves[key]?.status
-      return saveStatus === 'saving' || saveStatus === 'saved' || saveStatus === 'unknown'
-        ? []
-        : [{ key, title: part.output.draft.title }]
-    }),
-  )
-
-  const emptyState = !modelReady ? (
-    <div className="flex min-h-64 flex-col items-center justify-center gap-4 py-8 text-center">
-      <div className="flex max-w-md flex-col items-center gap-2">
-        <h3 className="text-base font-semibold tracking-tight text-foreground">先配置默认模型</h3>
-        <p className="text-sm leading-relaxed text-muted-foreground">
-          模型启用后，可在这里查找和编辑文章、生成摘要或配图。
-        </p>
-      </div>
-      <Button size="sm" onClick={onOpenModels}>
-        前往模型配置
-        <ArrowRight aria-hidden="true" />
-      </Button>
-    </div>
-  ) : (
-    <div className="flex min-h-64 flex-col items-center justify-center gap-5 py-6">
-      <div className="flex flex-col items-center gap-2.5 text-center">
-        <AiAvatar src={agent.avatar} alt={agent.name} fallback="写" size="lg" />
-        <h3 className="text-base font-semibold tracking-tight text-foreground">你想处理哪篇文章？</h3>
-      </div>
-      {quickTasks.length > 0 && (
-        <div className="grid w-full max-w-xl grid-cols-1 gap-3 sm:grid-cols-2">
-          {quickTasks.map((id) => {
-            const copy = TASK_COPY[id]
-            const Icon = copy.icon
-            const selected = selectedTask === id
-            return (
-              <button
-                key={id}
-                type="button"
-                disabled={running}
-                aria-pressed={selected}
-                onClick={() => handleSelectTask(id)}
-                className={cn(
-                  'flex w-full cursor-pointer flex-col items-start gap-2 rounded-xl border p-4 text-left transition-colors focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none disabled:pointer-events-none disabled:opacity-50',
-                  selected
-                    ? 'border-primary/60 bg-primary/8'
-                    : 'border-hair bg-muted/30 hover:border-primary/40 hover:bg-muted/55',
-                )}
-              >
-                <div className="flex items-center gap-2">
-                  <Icon aria-hidden="true" className="size-4 shrink-0 text-primary" />
-                  <span className="text-sm font-medium text-foreground">{copy.label}</span>
-                </div>
-                <p className="text-xs leading-relaxed text-muted-foreground">{copy.description}</p>
-              </button>
-            )
-          })}
-        </div>
-      )}
-    </div>
-  )
-
   return (
-    <AgentConversation
-      messages={messages}
-      running={running}
-      label="与文章 Agent 的对话"
-      assistantAvatar={<AiAvatar src={agent.avatar} alt={agent.name} fallback="写" className="mt-0.5" />}
-      pendingLabels={{
-        connecting: '正在连接文章 Agent…',
-        streaming: status === 'submitted' ? '正在连接文章 Agent…' : '正在思考…',
-      }}
-      emptyState={emptyState}
-      renderPart={(part, { message, isLast }) => {
-        if (message.role !== 'assistant') return null
-        const active = status === 'streaming' && isLast
-        if (part.type === 'tool-generate-image') {
-          return (
-            <div className="w-full min-w-0">
-              <AiImageToolMessage
-                part={part}
-                active={active}
-                draftTargets={draftTargets}
-                draftImages={draftImages}
-                onToggle={onToggleImage}
-                onOpenImages={onOpenImages}
-              />
-            </div>
-          )
-        }
-        if (isPostToolPart(part)) return <AiPostToolMessage part={part} active={active} />
-        if (part.type === 'tool-article-summary' || part.type === 'tool-post-draft') {
-          const key = `${message.id}:${part.toolCallId}`
-          return (
-            <div className="w-full min-w-0">
-              <AiToolMessage
-                part={part}
-                tools={tools}
-                active={active}
-                images={draftImages[key]}
-                saveState={saves[key]}
-                onSlugChange={(slug) => onSlugChange(key, slug)}
-                onSave={(draft, slug) => onSave(key, draft, slug)}
-              />
-            </div>
-          )
-        }
-        return null
-      }}
-      notices={
-        <>
-          {!modelReady && messages.length > 0 && (
-            <AdminCallout tone="warn" className="mb-3">
-              <span>当前模型未就绪，暂时无法继续发送。</span>
-              <Button variant="link" size="sm" className="ml-1 h-auto px-1 py-0" onClick={onOpenModels}>
-                前往模型配置
-              </Button>
-            </AdminCallout>
-          )}
-          {error && (
-            <AdminCallout tone="error" className="mb-3">
-              <span>{error.message}</span>
-              {previousInput && (
-                <Button
-                  variant="link"
-                  size="sm"
-                  className="ml-1 h-auto px-1 py-0"
-                  disabled={Boolean(input.trim())}
-                  onClick={() => onInputChange(previousInput)}
-                >
-                  取回上条输入
-                </Button>
-              )}
-              {isAiModelError(error.code) && (
-                <Button variant="link" size="sm" className="ml-1 h-auto px-1 py-0" onClick={onOpenModels}>
-                  检查模型配置
-                </Button>
-              )}
-            </AdminCallout>
-          )}
-          {limitReached && (
-            <AdminCallout tone="warn" className="mb-3">
-              本次对话已达到消息上限，请点击右上角「新建对话」继续。
-            </AdminCallout>
-          )}
-        </>
-      }
-    >
-      <AgentComposer
-        input={input}
-        inputRef={messageInputRef}
-        onInputChange={onInputChange}
-        onSend={onSend}
-        onStop={onStop}
-        running={running}
-        disabled={!modelReady}
-        sendDisabled={configurationBusy || limitReached}
-        maxLength={MAX_AI_MESSAGE_LENGTH}
-        placeholder={
-          modelReady ? (task?.placeholder ?? '输入文章标题、要改的内容，或选择下方快捷任务…') : '请先完成默认模型配置'
-        }
-        notice={notice}
-        actions={quickTasks.map((id) => {
-          const active = selectedTask === id
-          const Icon = TASK_COPY[id].icon
-          return (
-            <Button
-              key={id}
-              variant={active ? 'secondary' : 'outline'}
-              size="sm"
-              disabled={running || !modelReady}
-              aria-pressed={active}
-              onClick={() => handleSelectTask(id)}
-              className="h-8 gap-1.5 px-2.5 text-xs"
-            >
-              <Icon aria-hidden="true" className="size-3.5" />
-              {TASK_COPY[id].label}
-            </Button>
-          )
-        })}
-      >
-        {task && (
-          <div className="flex flex-wrap items-center gap-2">
-            <span className="inline-flex items-center gap-1.5 rounded-full border border-primary/40 bg-primary/10 px-2.5 py-1 text-xs font-medium text-primary">
-              {SelectedTaskIcon && <SelectedTaskIcon aria-hidden="true" className="size-3.5" />}
-              当前任务：{task.label}
-              <button
-                type="button"
-                aria-label="取消当前任务"
-                onClick={() => onSelectTask(null)}
-                className="ml-0.5 cursor-pointer rounded-full p-0.5 hover:bg-primary/15 focus-visible:ring-2 focus-visible:ring-ring focus-visible:outline-none"
+    <div className="flex min-h-0 min-w-0 flex-1 flex-col">
+      <div className="grid min-w-0 grid-cols-2 items-center gap-x-2 gap-y-1.5 border-b border-hair pb-2.5 sm:flex">
+        <Select
+          value={agentId}
+          disabled={session.cannotReset || !agents.length}
+          onValueChange={(id) => {
+            const next = agents.find((item) => item.id === id)
+            if (next) onSelectAgent(next, agentSelect.current)
+          }}
+        >
+          <SelectTrigger
+            ref={agentSelect}
+            aria-label="会话 Agent"
+            title={agentName}
+            className="w-full min-w-0 sm:max-w-56 sm:flex-1"
+          >
+            <SelectValue placeholder="选择 Agent">{agentName}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            {agentId && !agent && (
+              <SelectItem value={agentId} disabled>
+                Agent 已删除
+              </SelectItem>
+            )}
+            {agents.map((item) => (
+              <SelectItem key={item.id} value={item.id} className="[overflow-wrap:anywhere]">
+                {item.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        <Select
+          value={modelOverride === null ? 'follow' : `model:${modelOverride}`}
+          disabled={running || !agent}
+          onValueChange={(value) => session.selectModel(value === 'follow' ? null : value.slice('model:'.length))}
+        >
+          <SelectTrigger
+            aria-label="会话模型"
+            title={model ? `${modelName} (${model.modelId})` : modelName}
+            className="w-full min-w-0 sm:max-w-72 sm:flex-[1.3]"
+          >
+            <SelectValue>{modelName}</SelectValue>
+          </SelectTrigger>
+          <SelectContent>
+            <SelectItem value="follow" className="[overflow-wrap:anywhere]">
+              {agentModel ? `跟随 Agent · ${agentModel.name}` : '跟随 Agent'}
+            </SelectItem>
+            {modelOverride && !isReadyTextModel(model) && (
+              <SelectItem value={`model:${modelOverride}`} disabled className="[overflow-wrap:anywhere]">
+                {model ? `${model.name} · 暂不可用` : '临时模型已删除'}
+              </SelectItem>
+            )}
+            {models.filter(isReadyTextModel).map((item) => (
+              <SelectItem
+                key={item.id}
+                value={`model:${item.id}`}
+                title={item.modelId}
+                className="[overflow-wrap:anywhere]"
               >
-                <X aria-hidden="true" className="size-3" />
-              </button>
-            </span>
-          </div>
+                {item.name}
+              </SelectItem>
+            ))}
+          </SelectContent>
+        </Select>
+        {agent && (
+          <Button
+            variant="ghost"
+            onClick={() => onOpenAgent(agent.id)}
+            className="min-h-11 shrink-0 justify-self-start px-2.5"
+          >
+            编辑 Agent
+          </Button>
         )}
-      </AgentComposer>
-    </AgentConversation>
+        <div className="col-start-2 flex shrink-0 items-center justify-end gap-1.5 sm:ml-auto sm:gap-2">
+          <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+            {messages.length > 0 && (
+              <span
+                className="font-mono tabular-nums"
+                aria-label={`${messages.length} 条消息，最多 ${MAX_AI_MESSAGES} 条`}
+              >
+                {messages.length}/{MAX_AI_MESSAGES}
+              </span>
+            )}
+            <span>刷新即清空</span>
+          </p>
+          <Button
+            variant="ghost"
+            disabled={!session.hasContent || session.cannotReset}
+            onClick={(event) => onClear(event.currentTarget)}
+            className="min-h-11 shrink-0 px-2.5 text-muted-foreground"
+          >
+            清空
+          </Button>
+        </div>
+      </div>
+
+      <AgentConversation
+        key={chat.id}
+        active={active}
+        messages={messages}
+        running={running}
+        label={`与${agent?.name ?? ' Agent '}的对话`}
+        assistantAvatar={
+          <AiAvatar
+            src={agent?.avatar}
+            alt={agent?.name ?? ''}
+            fallback={agent?.name.slice(0, 1) || 'AI'}
+            className="mt-0.5"
+          />
+        }
+        pendingLabels={{
+          connecting: '正在连接模型…',
+          streaming: status === 'submitted' ? '正在连接模型…' : '正在思考…',
+        }}
+        emptyState={
+          problem ? (
+            <div className="flex flex-1 flex-col items-center justify-center gap-3 py-8 text-center">
+              <p className="text-sm text-foreground">{problem.text}</p>
+              <Button onClick={openProblem} className="min-h-11">
+                {problem.action}
+                <ArrowRight aria-hidden="true" />
+              </Button>
+            </div>
+          ) : (
+            <div className="flex flex-1 flex-col items-center justify-center gap-4 py-8 text-center">
+              {agent?.description && (
+                <p className="max-w-prose text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                  {agent.description}
+                </p>
+              )}
+              {!input.trim() && (
+                <div className="flex max-w-md flex-col items-start divide-y divide-hair">
+                  {examples.map((example) => (
+                    <Button
+                      variant="ghost"
+                      key={example}
+                      onClick={() => prefill(example)}
+                      className="min-h-11 w-full justify-start px-2.5 text-left whitespace-normal text-muted-foreground"
+                    >
+                      {example.trim()}
+                      <ArrowRight aria-hidden="true" />
+                    </Button>
+                  ))}
+                </div>
+              )}
+            </div>
+          )
+        }
+        renderAfterMessage={(message) =>
+          session.markers
+            .filter((marker) => marker.afterMessageId === message.id)
+            .map((marker) => (
+              <div
+                key={marker.id}
+                className="flex min-w-0 flex-wrap items-center justify-center gap-x-2 gap-y-1 border-t border-hair pt-2 text-xs text-muted-foreground [overflow-wrap:anywhere]"
+              >
+                <span>{marker.label}</span>
+                {marker.canReset && (
+                  <Button
+                    variant="link"
+                    size="sm"
+                    disabled={session.cannotReset}
+                    onClick={(event) => onClear(event.currentTarget)}
+                    className="min-h-11 px-1"
+                  >
+                    清空重测
+                  </Button>
+                )}
+              </div>
+            ))
+        }
+        renderPart={(part, { message, isLast }) => {
+          if (message.role !== 'assistant') return null
+          const runningPart = status === 'streaming' && isLast
+          if (part.type === 'tool-generate-image') {
+            return (
+              <div className="w-full min-w-0">
+                <AiImageToolMessage
+                  part={part}
+                  active={runningPart}
+                  draftTargets={session.draftTargets}
+                  draftImages={session.draftImages}
+                  onToggle={session.toggleDraftImage}
+                  onOpenImages={() => onOpenModel('images')}
+                />
+              </div>
+            )
+          }
+          if (isPostToolPart(part)) return <AiPostToolMessage part={part} active={runningPart} />
+          if (part.type === 'tool-article-summary' || part.type === 'tool-post-draft') {
+            const key = `${message.id}:${part.toolCallId}`
+            return (
+              <div className="w-full min-w-0">
+                <AiToolMessage
+                  part={part}
+                  tools={tools}
+                  active={runningPart}
+                  images={session.draftImages[key]}
+                  saveState={session.saves[key]}
+                  onSlugChange={(slug) => session.changeDraftSlug(key, slug)}
+                  onSave={(draft, slug) => void session.saveDraft(key, draft, slug)}
+                />
+              </div>
+            )
+          }
+          return null
+        }}
+        notices={
+          <>
+            {problem && messages.length > 0 && (
+              <AdminCallout tone="warn" className="mb-2">
+                {problem.text}
+                <Button variant="link" size="sm" className="ml-1 px-1" onClick={openProblem}>
+                  {problem.action}
+                </Button>
+              </AdminCallout>
+            )}
+            {error && (
+              <AdminCallout tone="error" className="mb-2">
+                {error.message}
+                {session.lastInput && (
+                  <Button
+                    variant="link"
+                    size="sm"
+                    className="ml-1 px-1"
+                    disabled={Boolean(input.trim())}
+                    onClick={() => {
+                      session.restoreLastInput()
+                      messageInput.current?.focus()
+                    }}
+                  >
+                    取回上条输入
+                  </Button>
+                )}
+                {isAiModelError(error.code) && !problem && (
+                  <Button variant="link" size="sm" className="ml-1 px-1" onClick={openCurrentModel}>
+                    检查模型配置
+                  </Button>
+                )}
+              </AdminCallout>
+            )}
+            {limitReached && (
+              <AdminCallout tone="warn" className="mb-2">
+                本次会话已达到消息上限，清空后可继续。
+              </AdminCallout>
+            )}
+          </>
+        }
+      >
+        <AgentComposer
+          input={input}
+          inputRef={messageInput}
+          onInputChange={session.setInput}
+          onSend={() => void session.send()}
+          onStop={() => void chat.stop()}
+          running={running}
+          sendDisabled={!modelReady || limitReached || input.length > session.inputLimit}
+          maxLength={session.inputLimit}
+          placeholder={selectedTask?.placeholder ?? '输入消息…'}
+          notice={error ? undefined : session.notice}
+          actions={
+            modelReady && quickTasks.length > 0
+              ? quickTasks.map((id) => {
+                  const selected = session.task === id
+                  if (id === 'generate-image' && !imageReady) {
+                    return (
+                      <Button variant="link" key={id} onClick={() => onOpenModel('images')} className="min-h-11 px-2.5">
+                        配置生图模型
+                      </Button>
+                    )
+                  }
+                  return (
+                    <Button
+                      key={id}
+                      variant={selected ? 'secondary' : 'ghost'}
+                      size="sm"
+                      disabled={running}
+                      aria-pressed={selected}
+                      onClick={() => {
+                        session.setSelectedTask(selected ? null : id)
+                        messageInput.current?.focus()
+                      }}
+                      className="min-h-11 px-2.5 text-xs"
+                    >
+                      {quickTaskCopy[id].label}
+                    </Button>
+                  )
+                })
+              : undefined
+          }
+        />
+      </AgentConversation>
+    </div>
   )
 }
