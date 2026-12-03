@@ -2,10 +2,10 @@
 
 import type { ReactNode } from 'react'
 import type { BlogSourceFilter } from '@/lib/blog-meta'
-import type { BlogPost } from '@/lib/content'
+import type { SearchPost } from '@/lib/search'
 import { Search, X } from 'lucide-react'
 import { useMemo, useState } from 'react'
-import { buildSearchIndex, searchPosts } from '@/lib/search'
+import { createPostSearch } from '@/lib/search'
 import { PostCard } from './post-card'
 
 /**
@@ -20,7 +20,7 @@ export function BlogSearch({
   toolbar,
   sidebar,
 }: {
-  posts: BlogPost[]
+  posts: readonly SearchPost[]
   currentSource: BlogSourceFilter
   children: ReactNode
   sourceSwitch: ReactNode
@@ -28,8 +28,8 @@ export function BlogSearch({
   sidebar: ReactNode
 }) {
   const [query, setQuery] = useState('')
-  const documents = useMemo(() => buildSearchIndex(posts), [posts])
-  const hits = useMemo(() => searchPosts(query, documents), [query, documents])
+  const searchPosts = useMemo(() => createPostSearch(posts), [posts])
+  const hits = useMemo(() => searchPosts(query), [query, searchPosts])
   const isSearching = query.trim().length > 0
 
   return (

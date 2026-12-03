@@ -12,7 +12,13 @@ import { siteConfig } from '@/site.config'
 /**
  * 文章结尾版权与分类导览落款（无卡片外壳，纯发丝线排版）。
  */
-export function CopyrightCard({ post, site = siteConfig }: { post: BlogPost; site?: EffectiveSiteConfig }) {
+export function CopyrightCard({
+  post,
+  site = siteConfig,
+}: {
+  post: Pick<BlogPost, 'slug' | 'title' | 'category' | 'date' | 'updatedDate'>
+  site?: EffectiveSiteConfig
+}) {
   const [copied, setCopied] = useState(false)
   const permalink = `${site.url}/blog/${post.slug}`
   const categoryLabel = BLOG_CATEGORY_LABELS[post.category]

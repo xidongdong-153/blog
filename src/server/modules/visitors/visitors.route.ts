@@ -1,9 +1,7 @@
 import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
-import { getBlogPost } from '@/lib/content'
 import { VISITOR_COOKIE_MAX_AGE_SECONDS, VISITOR_COOKIE_NAME } from '@/lib/visitor'
-import { listPublishedSlugs } from '@/server/modules/posts/posts.service'
 import { visitorsService } from './visitors.service'
 import { VisitorsServiceError } from './visitors.types'
 
@@ -85,15 +83,12 @@ visitorsRoute.get('/stats', async (c) => {
   c.header('Cache-Control', 'no-store, max-age=0')
   const slug = c.req.query('slug')
 
-  if (slug) {
-    const post = await getBlogPost(slug)
-    if (!post) {
-      return c.json({ error: '文章不存在' }, 400)
-    }
+  if (slug && !(await visitorsService.hasPublishedArticle(slug))) {
+    return c.json({ error: '文章不存在' }, 400)
   }
 
   try {
-    visitorsService.clearUnpublishedArticles(new Set(await listPublishedSlugs()))
+    await visitorsService.clearUnpublishedArticles()
     const stats = await visitorsService.getStats(slug)
     return c.json(stats)
   } catch (err) {

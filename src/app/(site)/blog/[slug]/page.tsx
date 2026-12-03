@@ -135,7 +135,15 @@ export default async function BlogPostPage({ params }: BlogPostPageProps) {
 
           {/* 版权落款与签名 */}
           <div className="mt-14">
-            <CopyrightCard post={post} />
+            <CopyrightCard
+              post={{
+                slug: post.slug,
+                title: post.title,
+                category: post.category,
+                date: post.date,
+                updatedDate: post.updatedDate,
+              }}
+            />
           </div>
 
           {/* 评论 */}

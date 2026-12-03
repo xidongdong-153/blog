@@ -6,6 +6,8 @@
  * `content.ts` 统一 re-export 这里的导出，既有的 `@/lib/content` 导入路径保持有效。
  */
 
+import type { BlogPost } from './content'
+
 export type BlogCategory = 'tech' | 'tinkering' | 'thoughts'
 export type BlogSortOrder = 'newest' | 'oldest' | 'updated'
 export type BlogSourceFilter = 'all' | 'human'
@@ -73,4 +75,26 @@ export function calculateReadingTime(content: string): string {
   const { cjkChars, words } = getArticleWordCounts(content)
   const minutes = Math.max(1, Math.ceil(cjkChars / 350 + words / 160))
   return `预计阅读 ${minutes} 分钟`
+}
+
+export type PostCardData = Pick<
+  BlogPost,
+  'slug' | 'title' | 'description' | 'category' | 'date' | 'updatedDate' | 'tags' | 'aiGenerated' | 'draft'
+> & { readingTime: string }
+
+/** 提取卡片展示字段，并按 MDX 原文估算阅读时长。 */
+export function toPostCardData(post: BlogPost): PostCardData {
+  const { slug, title, description, category, date, updatedDate, tags, aiGenerated, draft, content } = post
+  return {
+    slug,
+    title,
+    description,
+    category,
+    date,
+    updatedDate,
+    tags,
+    aiGenerated,
+    draft,
+    readingTime: calculateReadingTime(content),
+  }
 }

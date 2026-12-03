@@ -74,8 +74,11 @@ function toManagedPost(row: PostRecord): ManagedPost {
 }
 
 export type PublishedPost = BlogPost & { commentKey: string }
+type PublishedPostRecord = Pick<PostRecord, 'id' | 'slug' | 'published'>
 
-export function toPublicPost(row: PostRecord): PublishedPost | undefined {
+const publishedPostSelection = { id: posts.id, slug: posts.slug, published: posts.published }
+
+export function toPublicPost(row: PublishedPostRecord): PublishedPost | undefined {
   if (!row.published) return undefined
   return { ...withoutLegacySeries(row.published), slug: row.slug, commentKey: row.id, draft: false }
 }
@@ -107,14 +110,17 @@ function mapWriteError(error: unknown): never {
   throw error
 }
 
-export async function listPublishedSlugs(database: AppDatabase = defaultDb): Promise<string[]> {
-  return (await database.select({ slug: posts.slug }).from(posts).where(isNotNull(posts.published))).map(
-    (row) => row.slug,
-  )
+export async function listPublishedSlugs(slugs: string[], database: AppDatabase = defaultDb): Promise<string[]> {
+  if (slugs.length === 0) return []
+  const rows = await database
+    .select({ slug: posts.slug })
+    .from(posts)
+    .where(and(inArray(posts.slug, slugs), isNotNull(posts.published)))
+  return rows.map((row) => row.slug)
 }
 
 export async function listPublishedPosts(database: AppDatabase = defaultDb): Promise<PublishedPost[]> {
-  const rows = await database.select().from(posts).where(isNotNull(posts.published))
+  const rows = await database.select(publishedPostSelection).from(posts).where(isNotNull(posts.published))
   return rows
     .flatMap((row) => {
       const post = toPublicPost(row)
@@ -123,16 +129,58 @@ export async function listPublishedPosts(database: AppDatabase = defaultDb): Pro
     .sort((a, b) => b.date.localeCompare(a.date))
 }
 
+export async function listPublishedPostMetadata(
+  database: AppDatabase = defaultDb,
+): Promise<Omit<PublishedPost, 'content'>[]> {
+  const rows = await database
+    .select({
+      id: posts.id,
+      slug: posts.slug,
+      metadata: sql`json_remove(${posts.published}, '$.content', '$.series')`.mapWith(
+        (value: string) => JSON.parse(value) as Omit<PostDocument, 'content'> | null,
+      ),
+    })
+    .from(posts)
+    .where(isNotNull(posts.published))
+  return rows
+    .flatMap(({ id, slug, metadata }) => (metadata ? [{ ...metadata, slug, commentKey: id, draft: false }] : []))
+    .sort((a, b) => b.date.localeCompare(a.date))
+}
+
 export async function findPublishedPost(
   slug: string,
   database: AppDatabase = defaultDb,
 ): Promise<BlogPost | undefined> {
   const [row] = await database
-    .select()
+    .select(publishedPostSelection)
     .from(posts)
     .where(and(eq(posts.slug, slug), isNotNull(posts.published)))
     .limit(1)
   return row ? toPublicPost(row) : undefined
+}
+
+export async function findPublishedPostId(
+  slug: string,
+  database: AppDatabase = defaultDb,
+): Promise<string | undefined> {
+  const [row] = await database
+    .select({ id: posts.id })
+    .from(posts)
+    .where(and(eq(posts.slug, slug), isNotNull(posts.published)))
+    .limit(1)
+  return row?.id
+}
+
+export async function findPublishedPostReference(
+  slug: string,
+  database: AppDatabase = defaultDb,
+): Promise<{ id: string; title: string } | undefined> {
+  const [row] = await database
+    .select({ id: posts.id, title: sql<string>`json_extract(${posts.published}, '$.title')` })
+    .from(posts)
+    .where(and(eq(posts.slug, slug), isNotNull(posts.published)))
+    .limit(1)
+  return row
 }
 
 export async function listManagedPosts(database: AppDatabase = defaultDb): Promise<ManagedPost[]> {

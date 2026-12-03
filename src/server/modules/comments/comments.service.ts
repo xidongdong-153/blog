@@ -25,12 +25,13 @@ import type {
 } from './comments.types'
 import crypto from 'node:crypto'
 import { and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm'
-import { getAllBlogPosts, getBlogPost, resolvePostCommentKey } from '@/lib/content'
+import { getAllBlogPostMetadata, resolvePostCommentKey } from '@/lib/content'
 import { db } from '@/server/infra/db/client'
 import { account, user } from '@/server/infra/db/schema/auth'
 import { comments } from '@/server/infra/db/schema/comments'
 import { sendCommentNotifyEmail } from '@/server/infra/email'
 import { isSiteAdmin } from '@/server/modules/auth/auth.service'
+import { findPublishedPostId, findPublishedPostReference } from '@/server/modules/posts/posts.service'
 import { ADMIN_COMMENT_BATCH_LIMIT, ADMIN_COMMENT_PAGE_SIZE } from './comments.types'
 
 export class CommentServiceError extends Error {
@@ -67,12 +68,12 @@ export async function getCommentsBySlug(
   sort: CommentSortOrder = 'default',
   currentUserEmail?: string | null,
 ): Promise<CommentsResult> {
-  const post = await getBlogPost(slug)
-  if (!post) {
+  const postId = await findPublishedPostId(slug)
+  if (postId === undefined) {
     throw new CommentServiceError(404, `文章不存在: ${slug}`)
   }
 
-  const targetKey = resolvePostCommentKey(post)
+  const targetKey = resolvePostCommentKey({ commentKey: postId, slug })
   const isOwner = isSiteAdmin(currentUserEmail)
 
   // 1. 获取该文章下的所有评论
@@ -237,12 +238,12 @@ export async function getCommentsBySlug(
  * 创建新评论或回复。
  */
 export async function createComment(params: CreateCommentInput): Promise<CreateCommentResult> {
-  const post = await getBlogPost(params.slug)
+  const post = await findPublishedPostReference(params.slug)
   if (!post) {
     throw new CommentServiceError(404, `文章不存在: ${params.slug}`)
   }
 
-  const targetKey = resolvePostCommentKey(post)
+  const targetKey = resolvePostCommentKey({ commentKey: post.id, slug: params.slug })
   const trimmed = params.content.trim()
 
   if (trimmed.length < 1 || trimmed.length > 1000) {
@@ -314,7 +315,7 @@ export async function createComment(params: CreateCommentInput): Promise<CreateC
   // 异步发送邮件提醒站长，失败不回滚评论创建
   void sendCommentNotifyEmail({
     articleTitle: post.title,
-    articleSlug: post.slug,
+    articleSlug: params.slug,
     authorName: params.userName,
     authorEmail: params.userEmail,
     content: trimmed,
@@ -442,7 +443,7 @@ export async function getCommentDeletePreviewByToken(token: string): Promise<Com
   }
 
   // 根据 targetKey 查找文章标题和 slug
-  const allPosts = await getAllBlogPosts()
+  const allPosts = await getAllBlogPostMetadata()
   const matchedPost = allPosts.find((p) => resolvePostCommentKey(p) === comment.targetKey)
 
   const snippet = comment.content.length > 80 ? `${comment.content.slice(0, 80)}...` : comment.content
@@ -534,7 +535,7 @@ const adminCommentSelection = {
 type PostLookup = Map<string, { title: string; slug: string }>
 
 async function loadPostLookup(): Promise<PostLookup> {
-  const posts = await getAllBlogPosts()
+  const posts = await getAllBlogPostMetadata()
   const lookup: PostLookup = new Map()
   for (const post of posts) {
     lookup.set(resolvePostCommentKey(post), { title: post.title, slug: post.slug })

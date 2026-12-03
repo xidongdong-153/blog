@@ -1,7 +1,7 @@
 import type { WritingEntry } from './_components/home/writing-timeline'
 import type { YearlyTimelineEntry } from './_components/home/yearly-timeline'
 import Link from 'next/link'
-import { getAllBlogPosts, getAllBlogTags, getAllNotes } from '@/lib/content'
+import { getAllBlogPostMetadata, getAllNotes, getBlogTags } from '@/lib/content'
 import { getEffectiveProfileConfig, getEffectiveSiteConfig } from '@/server/modules/settings/settings.service'
 import { Hero } from './_components/home/hero'
 import { Section } from './_components/home/section'
@@ -11,14 +11,13 @@ import { YearlyTimeline } from './_components/home/yearly-timeline'
 export const dynamic = 'force-dynamic'
 
 export default async function HomePage() {
-  const [allPosts, allTags, allNotes, profile, site] = await Promise.all([
-    getAllBlogPosts(),
-    getAllBlogTags(),
+  const [publishedPosts, allNotes, profile, site] = await Promise.all([
+    getAllBlogPostMetadata(),
     getAllNotes(),
     getEffectiveProfileConfig(),
     getEffectiveSiteConfig(),
   ])
-  const publishedPosts = allPosts.filter((post) => !post.draft)
+  const allTags = getBlogTags(publishedPosts)
   const publishedNotes = allNotes.filter((note) => !note.draft)
 
   const recentEntries: WritingEntry[] = [

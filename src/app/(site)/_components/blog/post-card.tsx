@@ -1,8 +1,7 @@
-import type { BlogSourceFilter } from '@/lib/blog-meta'
-import type { BlogPost } from '@/lib/content'
+import type { BlogSourceFilter, PostCardData } from '@/lib/blog-meta'
 import type { TextRange } from '@/lib/search'
 import Link from 'next/link'
-import { BLOG_CATEGORY_LABELS, buildBlogListUrl, calculateReadingTime } from '@/lib/blog-meta'
+import { BLOG_CATEGORY_LABELS, buildBlogListUrl } from '@/lib/blog-meta'
 import { formatDate } from '@/lib/date'
 import { splitByRanges } from '@/lib/search'
 import { ArticleViewerCount } from '../visitor/article-viewer-count'
@@ -16,7 +15,7 @@ export interface PostCardHit {
 }
 
 export interface PostCardProps {
-  post: BlogPost
+  post: PostCardData
   detailed?: boolean
   className?: string
   entranceIndex?: number
@@ -58,7 +57,7 @@ export function PostCard({
   currentSource = 'all',
   hit,
 }: PostCardProps) {
-  const readingTime = calculateReadingTime(post.content)
+  const { readingTime } = post
   const categoryLabel = BLOG_CATEGORY_LABELS[post.category] ?? '文章'
   const summaryText = hit?.snippet ?? post.description
 

@@ -19,8 +19,8 @@ paths:
 ## 博文存储与发布
 
 - `site_posts` 保存稳定 ID、唯一 slug、工作稿 `document`、当前公开快照 `published` 和版本号；两份快照各自包含完整正文、标签和其他元数据。
-- `getAllBlogPosts()`、`getBlogPost(slug)` 及标签查询均为异步函数，只返回已发布快照。草稿不存在公开详情、评论、访客统计、RSS 或 sitemap 入口。
-- 公开文章返回 `draft: false`；管理服务使用 `ManagedPost`，不能将工作稿混入公开列表。
+- `getAllBlogPosts()`、`getBlogPost(slug)` 分别读取公开文章列表和详情，查询列为 ID、slug 和已发布快照。`getAllBlogPostMetadata()` 从已发布快照提取不含正文的元数据，供首页、页头、归档、标签索引、RSS 和 sitemap 使用。查询入口见 [content.ts](../src/lib/content.ts)、[posts.service.ts](../src/server/modules/posts/posts.service.ts)。
+- 公开文章返回 `draft: false`。详情、评论、单篇访客统计、RSS 和 sitemap 均以公开快照判定文章可见性。管理服务使用 `ManagedPost` 读取工作稿。
 - 保存仅更新工作稿。发布检查指定版本的正文后，原子替换公开快照；版本冲突返回 409，原公开内容保持可用。
 - 撤回取消公开快照，保留工作稿和评论；永久删除在事务内清理文章、关联评论和摘要。
 - 文章首次发布后锁定 slug。评论的 `targetKey` 使用文章 ID，公开组件仍传 slug，由服务端解析稳定键。
@@ -85,7 +85,7 @@ MDX 允许 Markdown、预设 HTML 元素和现有 Callout、Collapse、Video；�
 
 `aiGenerated` 与主题标签、摘要开关独立。主要由 AI 起草的文章保留来源标记，纠错或排版辅助不改变人工来源。`/blog?source=human` 只显示非 AI 文章；顺序为已发布、来源、分类计数与筛选、排序、每页 8 篇分页。
 
-`getBlogListData(await getAllBlogPosts(), options)` 是列表数据的唯一排序与分页入口。搜索保持浏览器内评分，只接收公开快照；标签、归档、首页、RSS 和 sitemap 保留全部已发布来源。
+`getBlogListData(allPosts, options)` 是列表数据的唯一排序与分页入口，`allPosts` 来自 `getAllBlogPosts()`。列表页复用同一批公开快照统计侧栏标签。标签、归档、首页、RSS 和 sitemap 保留全部已发布来源。正文检索的数据与范围见[站内搜索](search.md#数据流)。
 
 ## 笔记
 

@@ -243,11 +243,8 @@ export function FriendApplyModal({ isOpen, onClose, triggerRef }: FriendApplyMod
             {/* 成功界面 */}
             {isSuccess ? (
               <div className="flex flex-col items-center justify-center gap-2.5 p-8 text-center sm:p-10">
-                <div className="font-mono text-xs text-primary">投递成功</div>
-                <h3 className="font-serif text-xl font-medium tracking-tight text-foreground">信息已发送</h3>
-                <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">
-                  你的申请已送达喜东东的邮箱，收到后我会尽快回信。
-                </p>
+                <h3 className="font-serif text-xl font-medium tracking-tight text-foreground">申请已受理</h3>
+                <p className="max-w-xs text-xs leading-relaxed text-muted-foreground">等待站长审核。</p>
               </div>
             ) : (
               <form

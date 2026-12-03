@@ -1,4 +1,4 @@
-import { getAllBlogPosts } from '@/lib/content'
+import { getAllBlogPostMetadata } from '@/lib/content'
 import { getEffectiveSiteConfig } from '@/server/modules/settings/settings.service'
 
 function escapeXml(unsafe: string): string {
@@ -23,7 +23,7 @@ function escapeXml(unsafe: string): string {
 export const dynamic = 'force-dynamic'
 
 export async function GET(): Promise<Response> {
-  const [site, allPosts] = await Promise.all([getEffectiveSiteConfig(), getAllBlogPosts()])
+  const [site, allPosts] = await Promise.all([getEffectiveSiteConfig(), getAllBlogPostMetadata()])
   const baseUrl = site.url
   const posts = allPosts
     .filter((post) => !post.draft)

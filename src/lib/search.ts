@@ -1,12 +1,5 @@
-import type { BlogPost } from './content'
+import type { PostCardData } from './blog-meta'
 import { BLOG_CATEGORY_LABELS } from './blog-meta'
-
-/**
- * 站内搜索的索引构建与检索逻辑。
- *
- * 这个模块不依赖 `node:fs`，浏览器端可以直接调用；所有函数都是纯函数，便于单测。
- * 索引在浏览器内构建，文章数据由 RSC 通过 props 下发，全程没有网络请求。
- */
 
 /** 文本上的一个区间，坐标是左闭右开的字符下标，用于渲染高亮 */
 export interface TextRange {
@@ -14,16 +7,23 @@ export interface TextRange {
   end: number
 }
 
-/** 一篇参与搜索的文章：原文对象 + 剥离非文字内容后的正文 */
-export interface SearchDocument {
-  post: BlogPost
-  /** 正文纯文字，代码块、公式、JSX 等已被剥离 */
+/** RSC 下发的文章卡片数据和可检索正文 */
+export interface SearchPost {
+  post: PostCardData
   text: string
+}
+
+interface SearchDocument extends SearchPost {
+  titleLower: string
+  descriptionLower: string
+  categoryLower: string
+  tagsLower: string
+  textLower: string
 }
 
 /** 一次检索的结果，命中信息供渲染层高亮 */
 export interface SearchHit {
-  post: BlogPost
+  post: PostCardData
   score: number
   /** 标题上的命中区间，坐标相对原始 title 字符串 */
   titleRanges: TextRange[]
@@ -158,9 +158,16 @@ export function stripNonText(mdx: string): string {
   return text.replace(/\s+/g, ' ').trim()
 }
 
-/** 为每篇文章建立索引条目，纯函数，可在浏览器端调用 */
-export function buildSearchIndex(posts: BlogPost[]): SearchDocument[] {
-  return posts.map((post) => ({ post, text: stripNonText(post.content) }))
+function buildSearchIndex(posts: readonly SearchPost[]): SearchDocument[] {
+  return posts.map(({ post, text }) => ({
+    post,
+    text,
+    titleLower: lowerAligned(post.title),
+    descriptionLower: lowerAligned(post.description),
+    categoryLower: lowerAligned(BLOG_CATEGORY_LABELS[post.category] ?? ''),
+    tagsLower: lowerAligned(post.tags.join(' ')),
+    textLower: lowerAligned(text),
+  }))
 }
 
 /**
@@ -196,17 +203,7 @@ function buildSnippet(
 
 /** 对单篇文章做匹配与打分，任一关键词完全没命中就返回 null */
 function matchDocument(document: SearchDocument, keywords: string[]): SearchHit | null {
-  const { post, text } = document
-  const title = post.title
-  const description = post.description
-  const categoryLabel = BLOG_CATEGORY_LABELS[post.category] ?? ''
-  const tags = post.tags.join(' ')
-
-  const titleLower = lowerAligned(title)
-  const descriptionLower = lowerAligned(description)
-  const categoryLower = lowerAligned(categoryLabel)
-  const tagsLower = lowerAligned(tags)
-  const textLower = lowerAligned(text)
+  const { post, text, titleLower, descriptionLower, categoryLower, tagsLower, textLower } = document
 
   let score = 0
   const titleRanges: TextRange[] = []
@@ -267,24 +264,30 @@ function matchDocument(document: SearchDocument, keywords: string[]): SearchHit 
 /**
  * 检索文章并按相关度排序。
  *
+ * 首次有效查询时构建索引，后续查询复用同一索引。
  * 查询按空白切成关键词，全部关键词都命中才计入结果（可分散在不同字段）。
  * 单字符查询直接返回空结果，避免中文虚词刷出一堆弱相关条目。
  * 结果按得分倒序，同分按发布日期倒序。
  */
-export function searchPosts(query: string, documents: SearchDocument[]): SearchHit[] {
-  const trimmed = query.trim()
-  if (trimmed.length < 2) return []
+export function createPostSearch(posts: readonly SearchPost[]): (query: string) => SearchHit[] {
+  let documents: SearchDocument[] | undefined
 
-  const keywords = trimmed.toLowerCase().split(/\s+/).filter(Boolean)
-  if (keywords.length === 0) return []
+  return (query) => {
+    const trimmed = query.trim()
+    if (trimmed.length < 2) return []
 
-  const hits: SearchHit[] = []
-  for (const document of documents) {
-    const hit = matchDocument(document, keywords)
-    if (hit) hits.push(hit)
+    const keywords = trimmed.toLowerCase().split(/\s+/).filter(Boolean)
+    if (keywords.length === 0) return []
+
+    documents ??= buildSearchIndex(posts)
+    const hits: SearchHit[] = []
+    for (const document of documents) {
+      const hit = matchDocument(document, keywords)
+      if (hit) hits.push(hit)
+    }
+
+    return hits.sort((a, b) => b.score - a.score || b.post.date.localeCompare(a.post.date))
   }
-
-  return hits.sort((a, b) => b.score - a.score || b.post.date.localeCompare(a.post.date))
 }
 
 /**

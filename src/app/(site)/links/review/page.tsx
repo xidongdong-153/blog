@@ -6,6 +6,8 @@ import { getFriendReviewDetail, LinksServiceError } from '@/server/modules/links
 
 export const metadata: Metadata = {
   title: '友链申请审批',
+  robots: { index: false, follow: false },
+  referrer: 'no-referrer',
 }
 
 interface ReviewPageProps {
@@ -49,15 +51,13 @@ export default async function FriendReviewPage({ searchParams }: ReviewPageProps
             <div className="font-mono text-xs tracking-wider text-muted-foreground">// 链接已失效</div>
             <h1 className="font-serif text-2xl font-medium text-foreground">审批链接已过期</h1>
           </div>
-          <p className="text-sm text-muted-foreground">
-            该申请审批链接已超过 7 天有效期。若需上线请在控制台或数据库直接处理。
-          </p>
+          <p className="text-sm text-muted-foreground">该审批链接已超过 7 天有效期。待审申请可在友链管理中处理。</p>
           <div>
             <Link
-              href="/links"
+              href="/admin/links?status=pending"
               className="inline-flex items-center gap-1 rounded-md border border-border/70 px-4 py-2 font-mono text-xs text-muted-foreground hover:bg-muted/40 hover:text-foreground"
             >
-              前往友链页
+              查看待审友链
             </Link>
           </div>
         </div>
@@ -70,33 +70,13 @@ export default async function FriendReviewPage({ searchParams }: ReviewPageProps
           <div className="font-mono text-xs tracking-wider text-muted-foreground">// 申请不存在或已处理</div>
           <h1 className="font-serif text-2xl font-medium text-foreground">审批链接无效</h1>
         </div>
-        <p className="text-sm text-muted-foreground">该友链申请已被处理、已拒绝，或者该链接已过期失效。</p>
+        <p className="text-sm text-muted-foreground">待审申请可在友链管理中处理。</p>
         <div>
           <Link
-            href="/links"
+            href="/admin/links?status=pending"
             className="inline-flex items-center gap-1 rounded-md border border-border/70 px-4 py-2 font-mono text-xs text-muted-foreground hover:bg-muted/40 hover:text-foreground"
           >
-            前往友链页
-          </Link>
-        </div>
-      </div>
-    )
-  }
-
-  if (record.status !== 'pending') {
-    return (
-      <div className="mx-auto flex w-full max-w-2xl flex-col gap-6 py-8">
-        <div className="flex flex-col gap-2 border-b border-border/40 pb-4">
-          <div className="font-mono text-xs tracking-wider text-muted-foreground">// 申请已完成</div>
-          <h1 className="font-serif text-2xl font-medium text-foreground">该申请已处于「{record.status}」状态</h1>
-        </div>
-        <p className="text-sm text-muted-foreground">该友链此前已完成审核，无需重复处理。</p>
-        <div>
-          <Link
-            href="/links"
-            className="inline-flex items-center gap-1 rounded-md border border-border/70 px-4 py-2 font-mono text-xs text-muted-foreground hover:bg-muted/40 hover:text-foreground"
-          >
-            前往友链页
+            查看待审友链
           </Link>
         </div>
       </div>

@@ -1,8 +1,9 @@
 import type { Metadata } from 'next'
 import type { BlogSourceFilter } from '@/lib/blog-meta'
 import type { BlogCategory, BlogSortOrder } from '@/lib/content'
-import { buildBlogListUrl } from '@/lib/blog-meta'
-import { getAllBlogPosts, getAllBlogTags, getBlogListData } from '@/lib/content'
+import { buildBlogListUrl, toPostCardData } from '@/lib/blog-meta'
+import { getAllBlogPosts, getBlogListData, getBlogTags } from '@/lib/content'
+import { stripNonText } from '@/lib/search'
 import { BlogSearch } from '../_components/blog/blog-search'
 import { BlogSidebar } from '../_components/blog/blog-sidebar'
 import { BlogSourceSwitch } from '../_components/blog/blog-source-switch'
@@ -39,13 +40,17 @@ export default async function BlogPage({ searchParams }: BlogPageProps) {
   const activeSort: BlogSortOrder = rawSort === 'oldest' || rawSort === 'updated' ? rawSort : 'newest'
   const activeSource: BlogSourceFilter = resolvedSearchParams.source === 'human' ? 'human' : 'all'
 
-  const { sourcePosts, categoryCounts, posts, totalPages } = getBlogListData(await getAllBlogPosts(), {
+  const allPosts = await getAllBlogPosts()
+  const { sourcePosts, categoryCounts, posts, totalPages } = getBlogListData(allPosts, {
     source: activeSource,
     category: activeCategory,
     sort: activeSort,
     page: currentPage,
   })
-  const tags = await getAllBlogTags()
+  const searchPosts = sourcePosts.map((post) => ({ post: toPostCardData(post), text: stripNonText(post.content) }))
+  // 分页文章都来自 sourcePosts，复用上面已经生成的卡片数据与阅读时长。
+  const cardsBySlug = new Map(searchPosts.map(({ post }) => [post.slug, post]))
+  const tags = getBlogTags(allPosts)
 
   function getPageUrl(pageNum: number): string {
     return buildBlogListUrl({ source: activeSource, category: activeCategory, sort: activeSort, page: pageNum })
@@ -74,7 +79,7 @@ export default async function BlogPage({ searchParams }: BlogPageProps) {
       </div>
 
       <BlogSearch
-        posts={sourcePosts}
+        posts={searchPosts}
         currentSource={activeSource}
         sourceSwitch={
           <BlogSourceSwitch currentSource={activeSource} currentCategory={activeCategory} currentSort={activeSort} />
@@ -100,7 +105,7 @@ export default async function BlogPage({ searchParams }: BlogPageProps) {
               {posts.map((post, index) => (
                 <PostCard
                   key={post.slug}
-                  post={post}
+                  post={cardsBySlug.get(post.slug)!}
                   entranceIndex={index}
                   showUpdatedDate={activeSort === 'updated'}
                   currentSource={activeSource}

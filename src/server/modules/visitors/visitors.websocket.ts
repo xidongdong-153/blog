@@ -4,7 +4,6 @@ import type { VisitorsService } from './visitors.service'
 import type { VisitorClientMessage, VisitorErrorCode, VisitorServerMessage } from '@/lib/visitor'
 import { randomUUID } from 'node:crypto'
 import { WebSocket, WebSocketServer } from 'ws'
-import { getBlogPost } from '@/lib/content'
 import {
   isValidVisitorUuid,
   VISITOR_COOKIE_NAME,
@@ -12,7 +11,6 @@ import {
   VISITOR_SESSION_CLEANUP_INTERVAL_MS,
   VISITOR_SOCKET_PATH,
 } from '@/lib/visitor'
-import { listPublishedSlugs } from '@/server/modules/posts/posts.service'
 import { visitorsService as defaultVisitorsService } from './visitors.service'
 
 interface ExtendedWebSocket extends WebSocket {
@@ -208,8 +206,7 @@ export class VisitorWebSocketHub {
                 this.sendError(ws, 'invalid_article')
                 return
               }
-              const post = await getBlogPost(articleSlug)
-              if (!post) {
+              if (!(await this.visitorsService.hasPublishedArticle(articleSlug))) {
                 this.sendError(ws, 'invalid_article')
                 articleSlug = null
               }
@@ -282,8 +279,10 @@ export class VisitorWebSocketHub {
 
   /** 向所有已连接的客户端广播当前最新公开快照 */
   async broadcastSnapshot(): Promise<void> {
+    if (this.wss.clients.size === 0) return
+
     try {
-      this.visitorsService.clearUnpublishedArticles(new Set(await listPublishedSlugs()))
+      await this.visitorsService.clearUnpublishedArticles()
       const snapshot = await this.visitorsService.getPublicSnapshot()
       const payload = JSON.stringify(snapshot)
 

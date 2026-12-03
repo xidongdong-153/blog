@@ -1,6 +1,6 @@
 import type { HeaderPostItem } from './_components/site/command-search-modal'
 import type { HeaderCategoryStat } from './_components/site/site-header'
-import { getAllBlogPosts, getBlogCategoriesWithCount } from '@/lib/content'
+import { getAllBlogPostMetadata, getBlogCategoriesWithCount } from '@/lib/content'
 import { getEffectiveProfileConfig, getEffectiveSiteConfig } from '@/server/modules/settings/settings.service'
 import { AmbientBackdrop } from './_components/site/ambient-backdrop'
 import { PaperCanvas } from './_components/site/paper-canvas'
@@ -12,29 +12,21 @@ import { VisitorPresenceProvider } from './_components/visitor/visitor-presence-
 
 /** 站点路由组布局：所有公开页面共享页头、页脚、岩石细纹画布与访客实时在线连接。 */
 export default async function SiteLayout({ children }: { children: React.ReactNode }) {
-  let headerPosts: HeaderPostItem[] = []
-  let headerCategories: HeaderCategoryStat[] = []
-
-  const [site, profile] = await Promise.all([getEffectiveSiteConfig(), getEffectiveProfileConfig()])
-
-  try {
-    const [posts, categories] = await Promise.all([getAllBlogPosts(), getBlogCategoriesWithCount()])
-    headerPosts = posts
-      .filter((post) => !post.draft)
-      .map((post) => ({
-        slug: post.slug,
-        title: post.title,
-        description: post.description,
-        category: post.category,
-        date: post.date,
-        tags: post.tags,
-        aiGenerated: post.aiGenerated,
-      }))
-    headerCategories = categories
-  } catch {
-    headerPosts = []
-    headerCategories = []
-  }
+  const [site, profile, posts] = await Promise.all([
+    getEffectiveSiteConfig(),
+    getEffectiveProfileConfig(),
+    getAllBlogPostMetadata().catch(() => undefined),
+  ])
+  const headerPosts: HeaderPostItem[] = (posts ?? []).map((post) => ({
+    slug: post.slug,
+    title: post.title,
+    description: post.description,
+    category: post.category,
+    date: post.date,
+    tags: post.tags,
+    aiGenerated: post.aiGenerated,
+  }))
+  const headerCategories: HeaderCategoryStat[] = posts ? getBlogCategoriesWithCount(posts) : []
 
   return (
     <VisitorPresenceProvider>

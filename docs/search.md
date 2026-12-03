@@ -34,12 +34,12 @@ paths:
 
 ## 数据流
 
-RSC 页面先读取已发布快照、再按 URL 来源筛选，把完整结果交给 `BlogSearch`（client 组件），索引与匹配全在浏览器内存里完成：
+`/blog` 从已发布快照按 URL 筛选来源。RSC 将当前来源的文章转成卡片数据和可检索正文 `{ post, text }`，再交给 `BlogSearch`。分页列表复用卡片数据，阅读时长仍按发布正文计算。
 
 ```tsx
 // src/app/(site)/blog/page.tsx
 <BlogSearch
-  posts={sourcePosts}
+  posts={searchPosts}
   currentSource={activeSource}
   sourceSwitch={
     <BlogSourceSwitch currentSource={activeSource} currentCategory={activeCategory} currentSort={activeSort} />
@@ -58,16 +58,17 @@ RSC 页面先读取已发布快照、再按 URL 来源筛选，把完整结果�
 </BlogSearch>
 ```
 
-不建搜索 API route，不引入搜索库。索引在 `useMemo` 里按 `posts` 引用建一次，输入变化只重跑匹配；未输入时渲染 `children`（服务端渲染的原列表）。
+浏览器收到的正文已由服务端剥离语法。首次查询去掉首尾空白后达到 2 个字符时才建立索引，同一文章集合复用索引，输入变化只重跑匹配。清空输入后恢复服务端列表（`children`）。
 
 ```mermaid
 %%{init: {"theme": "dark"}}%%
 flowchart TD
   A["已发布文章"] --> B["URL 来源筛选"]
-  B --> C["客户端搜索索引"]
+  B --> C["卡片数据与可检索正文"]
   B --> D["分类、排序、分页"]
-  E["保留的搜索词"] --> C
-  C --> F["带来源标记的搜索结果"]
+  C --> G["建立或复用浏览器索引"]
+  E["有效搜索词"] --> G
+  G --> F["带来源标记的搜索结果"]
 ```
 
 ## 剥离口径
@@ -84,7 +85,7 @@ flowchart TD
 | 图片语法          | 整块丢弃                 |
 | 链接              | 保留可见文字             |
 
-行内代码保留文字，因为技术名词常写在反引号里；围栏代码块整块丢弃，因为里面的标识符不是文章主题词。剥离后统一压空白，结果存进 `SearchDocument.text`。
+行内代码保留文字，因为技术名词常写在反引号里。围栏代码块整块丢弃，因为其中的标识符通常不参与正文匹配。剥离后统一压空白，结果存入 `SearchPost.text`。
 
 ## 匹配、打分与排序
 

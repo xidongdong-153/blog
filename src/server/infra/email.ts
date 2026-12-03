@@ -1,5 +1,7 @@
 import { siteConfig } from '@/site.config'
 
+const FRIEND_LINK_EMAIL_TIMEOUT_MS = 5_000
+
 /**
  * 友链申请提交数据载荷
  */
@@ -274,33 +276,17 @@ export function renderFriendApplyText(payload: FriendApplyPayload): string {
   return lines.filter(Boolean).join('\n')
 }
 
-/**
- * 发送友链申请通知邮件
- * 优先调用 Resend REST API，若未配置凭证则优雅降级在控制台输出
- */
+/** 发送待审核友链通知。缺少邮件配置时交由站长在后台处理。 */
 export async function sendFriendApplyEmail(payload: FriendApplyPayload): Promise<EmailSendResult> {
   const apiKey = process.env.RESEND_API_KEY?.trim()
   const notifyEmail = process.env.FRIEND_APPLY_NOTIFY_EMAIL?.trim()
-  const html = renderFriendApplyEmail(payload)
-  const text = renderFriendApplyText(payload)
-
-  // 未配置 API Key 时，打印到控制台，供本地开发或无凭证环境调试
-  if (!apiKey || !notifyEmail) {
-    if (process.env.NODE_ENV === 'production') {
-      console.warn('[FriendApply Email Mock] 生产环境未配置邮件发送服务，申请已模拟记录（用户隐私数据已脱敏）')
-    } else {
-      console.info('[FriendApply Email Mock] 未检测到 RESEND_API_KEY 或 FRIEND_APPLY_NOTIFY_EMAIL，模拟发送：')
-      console.info(`[FriendApply Email Mock] 申请站点: ${payload.siteName} (${payload.siteUrl})`)
-      console.info(`[FriendApply Email Mock] 申请人: ${payload.nickname} <${payload.email}>`)
-      console.info(`[FriendApply Email Mock] 简介: ${payload.description}`)
-    }
-    return { success: true, mocked: true }
-  }
+  if (!apiKey || !notifyEmail) return { success: true, mocked: true }
 
   try {
     const fromAddress = process.env.RESEND_FROM_EMAIL?.trim() || '喜东东小站 <onboarding@resend.dev>'
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
+      signal: AbortSignal.timeout(FRIEND_LINK_EMAIL_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
@@ -310,22 +296,16 @@ export async function sendFriendApplyEmail(payload: FriendApplyPayload): Promise
         to: [notifyEmail],
         reply_to: payload.email.trim(),
         subject: `[友链交换] 来自「${payload.siteName}」的申请`,
-        html,
-        text,
+        html: renderFriendApplyEmail(payload),
+        text: renderFriendApplyText(payload),
       }),
     })
+    await response.body?.cancel().catch(() => undefined)
 
-    if (!response.ok) {
-      const errorText = await response.text()
-      console.error('[FriendApply Email] Resend API 请求失败:', response.status, errorText)
-      return { success: false, error: `邮件服务响应异常 (${response.status})` }
-    }
-
-    return { success: true }
+    return response.ok ? { success: true } : { success: false, error: `邮件服务响应异常 (${response.status})` }
   } catch (err) {
-    const errorMsg = err instanceof Error ? err.message : '未知网络错误'
-    console.error('[FriendApply Email] 投递失败:', errorMsg)
-    return { success: false, error: errorMsg }
+    const timedOut = err instanceof Error && err.name === 'TimeoutError'
+    return { success: false, error: timedOut ? '邮件服务请求超时' : '邮件服务请求失败' }
   }
 }
 
@@ -492,6 +472,7 @@ export async function sendFriendReviewResultEmail(payload: FriendReviewResultPay
     const fromAddress = process.env.RESEND_FROM_EMAIL?.trim() || '喜东东小站 <onboarding@resend.dev>'
     const response = await fetch('https://api.resend.com/emails', {
       method: 'POST',
+      signal: AbortSignal.timeout(FRIEND_LINK_EMAIL_TIMEOUT_MS),
       headers: {
         Authorization: `Bearer ${apiKey}`,
         'Content-Type': 'application/json',
@@ -507,18 +488,19 @@ export async function sendFriendReviewResultEmail(payload: FriendReviewResultPay
         text,
       }),
     })
+    await response.body?.cancel().catch(() => undefined)
 
     if (!response.ok) {
-      const errorText = await response.text()
-      console.error('[FriendReview Email] Resend API 请求失败:', response.status, errorText)
+      console.error('[FriendReview Email] Resend API 请求失败:', response.status)
       return { success: false, error: `邮件服务响应异常 (${response.status})` }
     }
 
     return { success: true }
   } catch (err) {
-    const errorMsg = err instanceof Error ? err.message : '未知网络错误'
-    console.error('[FriendReview Email] 投递失败:', errorMsg)
-    return { success: false, error: errorMsg }
+    const timedOut = err instanceof Error && err.name === 'TimeoutError'
+    const message = timedOut ? '邮件服务请求超时' : '邮件服务请求失败'
+    console.error('[FriendReview Email]', message)
+    return { success: false, error: message }
   }
 }
 

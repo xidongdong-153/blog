@@ -1,16 +1,16 @@
 import type { MetadataRoute } from 'next'
-import { getAllBlogPosts, getAllBlogTags, getAllNotes } from '@/lib/content'
+import { getAllBlogPostMetadata, getAllNotes, getBlogTags } from '@/lib/content'
 import { getEffectiveSiteConfig } from '@/server/modules/settings/settings.service'
 
 export const dynamic = 'force-dynamic'
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const [effectiveSite, allPosts, allNotes, allTags] = await Promise.all([
+  const [effectiveSite, allPosts, allNotes] = await Promise.all([
     getEffectiveSiteConfig(),
-    getAllBlogPosts(),
+    getAllBlogPostMetadata(),
     getAllNotes(),
-    getAllBlogTags(),
   ])
+  const allTags = getBlogTags(allPosts)
   const baseUrl = effectiveSite.url
 
   const staticRoutes: MetadataRoute.Sitemap = [

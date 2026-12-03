@@ -18,12 +18,6 @@ export interface ApplyFriendLinkInput {
   hasAddedUs?: boolean
 }
 
-export interface ApplyFriendLinkResult {
-  success: boolean
-  message: string
-  reviewToken?: string
-}
-
 export interface FriendReviewRecordDto {
   id: number
   siteName: string
@@ -33,7 +27,7 @@ export interface FriendReviewRecordDto {
   nickname: string
   email: string
   hasAddedUs: boolean
-  status: string
+  status: 'pending'
   createdAt: Date
 }
 

@@ -124,11 +124,9 @@ export function FriendApplyForm({ onSuccess }: FriendApplyFormProps) {
     return (
       <div className="flex flex-col gap-6 border-y border-hair py-8">
         <div className="flex flex-col gap-2">
-          <div className="font-mono text-xs text-primary">投递成功</div>
-          <h2 className="font-serif text-2xl font-medium tracking-tight text-foreground">申请信息已送达</h2>
+          <h2 className="font-serif text-2xl font-medium tracking-tight text-foreground">申请已受理</h2>
           <p className="text-sm leading-relaxed text-muted-foreground">
-            你的友链申请已发送至喜东东的邮箱。收到后我会核对并尽快添加，回复邮件会发送到你的邮箱：
-            <span className="font-mono text-foreground"> {email}</span>。
+            等待站长审核。你填写的联系邮箱是 <span className="font-mono text-foreground">{email.trim()}</span>。
           </p>
         </div>
 

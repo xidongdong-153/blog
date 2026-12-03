@@ -2,6 +2,7 @@ import type { Context } from 'hono'
 import type { ApplyFriendLinkInput } from './links.types'
 import { Hono } from 'hono'
 import { revalidatePath } from 'next/cache'
+import { after } from 'next/server'
 import { isRateLimited } from './links.rate-limit'
 import { applyFriendLink, getFriendReviewDetail, LinksServiceError, reviewFriendLink } from './links.service'
 
@@ -33,7 +34,7 @@ linksRoute.post('/apply', async (c) => {
   }
 
   try {
-    const result = await applyFriendLink({
+    const { notifyOwner } = await applyFriendLink({
       nickname: body.nickname as string,
       siteName: body.siteName as string,
       siteUrl: body.siteUrl as string,
@@ -43,13 +44,19 @@ linksRoute.post('/apply', async (c) => {
       hasAddedUs: body.hasAddedUs,
     })
 
-    return c.json(result)
+    after(notifyOwner)
+    return c.json({ success: true, message: '申请已受理' })
   } catch (err) {
     return handleLinksError(c, err)
   }
 })
 
-// 查询待审核友链申请详情（供确认落地页展示）
+linksRoute.use('/review', async (c, next) => {
+  c.header('Cache-Control', 'private, no-store')
+  await next()
+})
+
+// 查询待审核友链申请详情（供确认落地页展示）。
 linksRoute.get('/review', async (c) => {
   const token = c.req.query('token')
   if (!token || typeof token !== 'string') {

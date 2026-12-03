@@ -96,7 +96,7 @@ export function LinkFormDrawer({ open, mode, link, onOpenChange, onSaved }: Link
       avatarUrl: form.avatarUrl.trim() || null,
       ownerName: form.ownerName.trim(),
       email: form.email.trim(),
-      status: form.status,
+      status: mode === 'edit' && link?.status === form.status ? undefined : form.status,
       sortOrder,
       hasAddedUs: form.hasAddedUs,
       isBroken: form.isBroken,

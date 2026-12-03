@@ -49,7 +49,7 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
 
 ## Props
 
-- 简单组件用内联类型：`export function PostCard({ post }: { post: BlogPost })`。
+- 简单组件用内联类型，例如 `PostCard` 的 `post` 属性使用 `PostCardData`（`src/lib/blog-meta.ts`）。
 - 页面组件的 params 等结构用 interface（如 `BlogPostPageProps`，见 `src/app/(site)/blog/[slug]/page.tsx`）。
 - props 类型从数据层 import（`BlogPost`、`Note` 来自 `src/lib/content.ts`，`Profile` 来自 `src/profile.config.ts`），不在组件里重复定义数据形状。
 
@@ -245,8 +245,7 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
   - 文案遵循亲切客观的技术交流口吻，提交按钮采用「发送 ↗」。
 - **API 与邮件投递契约**：
   - 后端接口：`POST /api/links/apply`，校验 `nickname`、`siteName`、`siteUrl`、`email`、`description` 等必填字段与合法 URL / 邮箱格式，并附带基于 IP 的简易滑动窗口频控（10 分钟最多 3 次）。
-  - 邮件服务：在 `src/server/infra/email.ts` 中通过原生 `fetch` 投递 Resend API（环境变量 `RESEND_API_KEY`、`FRIEND_APPLY_NOTIFY_EMAIL`），零外部 npm 邮件包依赖。
-  - 本地环境容错：未配置凭证时自动回退为控制台格式化打印（Mock 模式），返回模拟成功，不影响本地预览；模拟响应不代表实际投递成功。
+  - 申请受理、邮件通知和后台审核见 [API 与服务调用](api.md#友链申请与审批)。
 
 ## 界面文案规范
 

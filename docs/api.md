@@ -105,9 +105,19 @@ export function createFailureResponse(error: string, requestId?: string, code?: 
 
 `meta.timestamp` 是毫秒时间戳。前端保留 HTTP 状态与稳定错误码，不靠提示文案匹配恢复入口。
 
-`GET /api/presence` 直接返回 `PublicPresence`，活动订阅使用 SSE。友链返回 success/message 或 success/error，认证由 Better Auth 原生 Handler 处理，AI 对话使用 SDK 原生 UI message SSE，图片生成成功时返回图片字节。
+`GET /api/presence` 直接返回 `PublicPresence`，活动订阅使用 SSE。认证由 Better Auth 原生 Handler 处理，AI 对话使用 SDK 原生 UI message SSE，图片生成成功时返回图片字节。
 
 route 捕获 Service 的领域错误并映射状态码；文章版本冲突、评论、友链与 AI 的错误范围以各 route 和公共 Schema 为准。不把数据库异常或上游敏感响应原样透传给浏览器。AI 的稳定错误码见[AI 文档](ai.md)。
+
+## 友链申请与审批
+
+`POST /api/links/apply` 保存待审申请后返回 HTTP 200 和 `{ success: true, message: '申请已受理' }`。输入校验或写入失败时返回对应的 HTTP 状态和 `{ success: false, error }`。站长通知在回包后发送。邮件未配置或投递失败时，服务日志记录申请 ID 与原因，站长可在 `/admin/links` 继续处理。
+
+通知邮件中的审批链接有效期为 7 天。申请通过或拒绝时，链接同时失效。历史邮件审批链接已失效，历史待审申请仍可在 `/admin/links` 处理。[友链路由](../src/server/modules/links/links.route.ts) · [友链服务](../src/server/modules/links/links.service.ts)
+
+## 访客统计
+
+同一 Blog 进程中的 HTTP 路由与 WebSocket 共用访客会话和累计访客数。广播与 `GET /api/visitors/stats` 批量核查有效会话中不同 slug 的公开状态，移除已撤回文章的在读人数。没有文章阅读会话时跳过文章查询，站点在线人数照常统计。单篇统计与 WebSocket 阅读登记通过 slug 核对已发布文章 ID。[访客服务](../src/server/modules/visitors/visitors.service.ts)
 
 ## Service 调用
 
@@ -118,7 +128,7 @@ RSC、Server Actions 和离线脚本直接 import Service，例如 links 页面�
 ## 外部服务
 
 - 博客通过 `PUT /api/presence/report` 接受采集器鉴权上报。`GET /api/presence` 返回当前公开快照，`GET /api/presence/events` 提供页面使用的 SSE 订阅。读取模式、事件和过期规则见[活动接口](presence.md)。
-- 邮件适配在 [email.ts](../src/server/infra/email.ts)，通过 Resend HTTP API 发送友链审批和评论通知。未配置凭据或目标邮箱时日志 Mock 不代表真实投递成功；不能用本地模拟响应证明收件人收到邮件。
+- 友链和评论通知通过 Resend HTTP API 发送。友链邮件请求超时为 5 秒。申请通知使用 `RESEND_API_KEY` 和 `FRIEND_APPLY_NOTIFY_EMAIL`。[邮件适配](../src/server/infra/email.ts)
 - 模型协议、Base URL 安全校验、重定向、凭据和错误分类由[AI 文档](ai.md)维护。Service 用安全错误码与消息隔离上游异常。
 
 外部调用设置明确超时或取消信号，凭据来自环境变量或加密存储；日志不打印原始 Key、正文、提示词或上游响应。

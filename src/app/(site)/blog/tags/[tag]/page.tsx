@@ -1,6 +1,7 @@
 import type { Metadata } from 'next'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
+import { toPostCardData } from '@/lib/blog-meta'
 import { getAllBlogPosts } from '@/lib/content'
 import { PostCard } from '../../../_components/blog/post-card'
 
@@ -46,7 +47,7 @@ export default async function TagPage({ params }: TagPageProps) {
 
       <ul className="flex flex-col">
         {posts.map((post, idx) => (
-          <PostCard key={post.slug} post={post} entranceIndex={idx} />
+          <PostCard key={post.slug} post={toPostCardData(post)} entranceIndex={idx} />
         ))}
       </ul>
     </div>

@@ -12,10 +12,20 @@ import { count } from 'drizzle-orm'
 import { isValidVisitorUuid, VISITOR_SESSION_TTL_MS } from '@/lib/visitor'
 import { db as defaultDb } from '@/server/infra/db/client'
 import { visitorRecords } from '@/server/infra/db/schema/visitors'
+import { findPublishedPostId, listPublishedSlugs } from '@/server/modules/posts/posts.service'
 import { VisitorsServiceError } from './visitors.types'
 
 const defaultClock: Clock = {
   now: () => Date.now(),
+}
+
+interface VisitorsRuntime {
+  sessions: Map<string, ViewerSession>
+  visitorCounter: Promise<{ total: number }> | null
+}
+
+function createVisitorsRuntime(): VisitorsRuntime {
+  return { sessions: new Map(), visitorCounter: null }
 }
 
 /**
@@ -26,13 +36,30 @@ export class VisitorsService {
   private db: AppDatabase
   private clock: Clock
   private uuidGenerator: () => string
-  private sessions = new Map<string, ViewerSession>()
-  private cachedUniqueVisitorCount: number | null = null
+  private readonly runtime: VisitorsRuntime
+  private readonly sessions: Map<string, ViewerSession>
 
-  constructor(deps?: VisitorsServiceDeps) {
+  constructor(deps?: VisitorsServiceDeps, runtime = createVisitorsRuntime()) {
     this.db = deps?.db ?? defaultDb
     this.clock = deps?.clock ?? defaultClock
     this.uuidGenerator = deps?.uuidGenerator ?? randomUUID
+    this.runtime = runtime
+    this.sessions = runtime.sessions
+  }
+
+  private loadVisitorCounter(): Promise<{ total: number }> {
+    if (this.runtime.visitorCounter) return this.runtime.visitorCounter
+
+    const counter = this.db
+      .select({ total: count() })
+      .from(visitorRecords)
+      .then(([row]) => ({ total: row?.total ?? 0 }))
+      .catch((err: unknown) => {
+        if (this.runtime.visitorCounter === counter) this.runtime.visitorCounter = null
+        throw err
+      })
+    this.runtime.visitorCounter = counter
+    return counter
   }
 
   /**
@@ -56,22 +83,17 @@ export class VisitorsService {
     }
 
     try {
+      const counter = await this.loadVisitorCounter()
       if (isNew) {
-        await this.db
+        const [inserted] = await this.db
           .insert(visitorRecords)
           .values({
             visitorId,
             firstSeenAt: new Date(this.clock.now()),
           })
           .onConflictDoNothing()
-      }
-
-      if (this.cachedUniqueVisitorCount === null) {
-        const result = await this.db.select({ total: count() }).from(visitorRecords)
-        const totalCount = result[0]?.total ?? 0
-        this.cachedUniqueVisitorCount = totalCount
-      } else if (isNew) {
-        this.cachedUniqueVisitorCount += 1
+          .returning({ visitorId: visitorRecords.visitorId })
+        if (inserted) counter.total += 1
       }
 
       return {
@@ -79,7 +101,7 @@ export class VisitorsService {
         isNew,
         response: {
           status: 'ready',
-          uniqueVisitorCount: this.cachedUniqueVisitorCount ?? 0,
+          uniqueVisitorCount: counter.total,
         },
       }
     } catch (err) {
@@ -209,18 +231,12 @@ export class VisitorsService {
       }
     }
 
-    let uniqueVisitorCount = this.cachedUniqueVisitorCount
+    let uniqueVisitorCount: number | null = null
     let status: 'ready' | 'degraded' = 'ready'
-
-    if (uniqueVisitorCount === null) {
-      try {
-        const result = await this.db.select({ total: count() }).from(visitorRecords)
-        uniqueVisitorCount = result[0]?.total ?? 0
-        this.cachedUniqueVisitorCount = uniqueVisitorCount
-      } catch {
-        status = 'degraded'
-        uniqueVisitorCount = null
-      }
+    try {
+      uniqueVisitorCount = (await this.loadVisitorCounter()).total
+    } catch {
+      status = 'degraded'
     }
 
     return {
@@ -232,8 +248,26 @@ export class VisitorsService {
     }
   }
 
-  clearUnpublishedArticles(publishedSlugs: Set<string>): void {
+  async hasPublishedArticle(slug: string): Promise<boolean> {
+    return (await findPublishedPostId(slug, this.db)) !== undefined
+  }
+
+  async clearUnpublishedArticles(): Promise<void> {
+    this.cleanupExpiredSessions()
+
+    const sessionsToCheck: ViewerSession[] = []
+    const slugsToCheck = new Set<string>()
     for (const session of this.sessions.values()) {
+      if (session.articleSlug) {
+        sessionsToCheck.push(session)
+        slugsToCheck.add(session.articleSlug)
+      }
+    }
+    if (slugsToCheck.size === 0) return
+
+    const publishedSlugs = new Set(await listPublishedSlugs([...slugsToCheck], this.db))
+    // 重新登记会替换会话对象，本次只清理查询前记录的会话。
+    for (const session of sessionsToCheck) {
       if (session.articleSlug && !publishedSlugs.has(session.articleSlug)) session.articleSlug = null
     }
   }
@@ -262,8 +296,11 @@ export class VisitorsService {
   /** 测试辅助：清空所有内存会话与缓存计数 */
   reset(): void {
     this.sessions.clear()
-    this.cachedUniqueVisitorCount = null
+    this.runtime.visitorCounter = null
   }
 }
 
-export const visitorsService = new VisitorsService()
+// 自定义服务器的 WebSocket 与 Next 路由分开打包，仍在同一进程内共享访客状态。
+const scope = globalThis as typeof globalThis & { blogVisitorsRuntime?: VisitorsRuntime }
+const runtime = (scope.blogVisitorsRuntime ??= createVisitorsRuntime())
+export const visitorsService = new VisitorsService(undefined, runtime)

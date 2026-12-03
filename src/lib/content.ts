@@ -3,7 +3,7 @@ import type { NoteStatus } from './notes'
 import GithubSlugger from 'github-slugger'
 import { cache } from 'react'
 import { findPublicNote, listPublicNotes } from '@/server/modules/notes/notes.service'
-import { findPublishedPost, listPublishedPosts } from '@/server/modules/posts/posts.service'
+import { findPublishedPost, listPublishedPostMetadata, listPublishedPosts } from '@/server/modules/posts/posts.service'
 import { BLOG_CATEGORIES, BLOG_CATEGORY_LABELS, filterBlogPostsBySource } from './blog-meta'
 import { NOTE_STATUS_LABELS } from './notes'
 
@@ -59,17 +59,23 @@ export interface Note {
 }
 
 const readPublishedPosts = cache(() => listPublishedPosts())
+const readPublishedPostMetadata = cache(() => listPublishedPostMetadata())
 const readPublishedPost = cache((slug: string) => findPublishedPost(slug))
 const readPublicNotes = cache(() => listPublicNotes())
 const readPublicNote = cache((slug: string) => findPublicNote(slug))
 
-/** 从数据库读取已发布快照，按文章日期倒序。 */
+/** 从数据库读取已发布快照及正文，按文章日期倒序。 */
 export async function getAllBlogPosts(): Promise<BlogPost[]> {
   return readPublishedPosts()
 }
 
+/** 读取不含正文的已发布快照，按文章日期倒序。 */
+export async function getAllBlogPostMetadata(): Promise<Omit<BlogPost, 'content'>[]> {
+  return readPublishedPostMetadata()
+}
+
 /** 获取文章实际的评论关联标识（有 commentKey 则取 commentKey，否则取 slug）。 */
-export function resolvePostCommentKey(post: BlogPost): string {
+export function resolvePostCommentKey(post: Pick<BlogPost, 'commentKey' | 'slug'>): string {
   return post.commentKey || post.slug
 }
 
@@ -88,8 +94,14 @@ export async function getNote(slug: string): Promise<Note | undefined> {
 
 /** 全部标签和出现次数，按数量倒序。 */
 export async function getAllBlogTags(): Promise<Array<{ tag: string; count: number }>> {
+  return getBlogTags(await getAllBlogPostMetadata())
+}
+
+export function getBlogTags(
+  posts: ReadonlyArray<Pick<BlogPost, 'draft' | 'tags'>>,
+): Array<{ tag: string; count: number }> {
   const counter = new Map<string, number>()
-  for (const post of await getAllBlogPosts()) {
+  for (const post of posts) {
     if (post.draft) continue
     for (const tag of post.tags) {
       counter.set(tag, (counter.get(tag) ?? 0) + 1)
@@ -101,11 +113,11 @@ export async function getAllBlogTags(): Promise<Array<{ tag: string; count: numb
 }
 
 /** 各分类已发布文章数量统计，按固定预设顺序返回。 */
-export async function getBlogCategoriesWithCount(): Promise<
-  Array<{ category: BlogCategory; label: string; count: number }>
-> {
+export function getBlogCategoriesWithCount(
+  posts: ReadonlyArray<Pick<BlogPost, 'draft' | 'category'>>,
+): Array<{ category: BlogCategory; label: string; count: number }> {
   const counter = new Map<BlogCategory, number>()
-  for (const post of await getAllBlogPosts()) {
+  for (const post of posts) {
     if (post.draft) continue
     counter.set(post.category, (counter.get(post.category) ?? 0) + 1)
   }

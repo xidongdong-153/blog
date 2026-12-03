@@ -9,7 +9,6 @@ import type {
   AdminReviewFriendLinkInput,
   AdminReviewFriendLinkResult,
   ApplyFriendLinkInput,
-  ApplyFriendLinkResult,
   FriendLinkBatchCheckInput,
   FriendLinkBatchCheckResult,
   FriendLinkCheckResult,
@@ -20,16 +19,16 @@ import type {
 } from './links.types'
 import type { FriendLinkRecord } from '@/server/infra/db/schema'
 import crypto from 'node:crypto'
-import { and, asc, desc, eq, inArray, or, sql } from 'drizzle-orm'
+import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm'
 import { db } from '@/server/infra/db/client'
 import { friendLinks } from '@/server/infra/db/schema'
 import { sendFriendApplyEmail, sendFriendReviewResultEmail } from '@/server/infra/email'
 import { checkFriendLinkHealth, checkFriendLinksBatch } from './links-health'
 
 export class LinksServiceError extends Error {
-  statusCode: 400 | 401 | 403 | 404 | 410 | 429 | 500
+  statusCode: 400 | 401 | 403 | 404 | 409 | 410 | 429 | 500
 
-  constructor(statusCode: 400 | 401 | 403 | 404 | 410 | 429 | 500, message: string) {
+  constructor(statusCode: LinksServiceError['statusCode'], message: string) {
     super(message)
     this.name = 'LinksServiceError'
     this.statusCode = statusCode
@@ -49,18 +48,13 @@ function isValidEmail(emailStr: string): boolean {
   return /^[^\s@]+@[^\s@][^\s.@]*\.[^\s@]+$/.test(emailStr)
 }
 
-/**
- * 计算审批令牌的 SHA-256 哈希值，用于数据库安全持久化。
- */
-export function hashReviewToken(token: string): string {
-  return crypto.createHash('sha256').update(token.trim()).digest('hex')
+/** 只匹配新版摘要，历史审批链接失效，待审申请仍可从后台处理。 */
+function hashReviewToken(token: string): string {
+  return `v2:${crypto.createHash('sha256').update(token.trim()).digest('hex')}`
 }
 
-/**
- * 访客提交友链申请：校验字段、生成 7 天审核令牌、插入 pending 记录并发送通知邮件。
- * 若邮件发送失败，抛出错误，但保留已写入的申请记录。
- */
-export async function applyFriendLink(input: ApplyFriendLinkInput): Promise<ApplyFriendLinkResult> {
+/** 保存待审申请，并提供回包后发送通知的操作。 */
+export async function applyFriendLink(input: ApplyFriendLinkInput) {
   const nickname = typeof input.nickname === 'string' ? input.nickname.trim() : ''
   const siteName = typeof input.siteName === 'string' ? input.siteName.trim() : ''
   const siteUrl = typeof input.siteUrl === 'string' ? input.siteUrl.trim() : ''
@@ -94,51 +88,55 @@ export async function applyFriendLink(input: ApplyFriendLinkInput): Promise<Appl
   }
 
   const reviewToken = crypto.randomUUID()
-  const hashedReviewToken = hashReviewToken(reviewToken)
-  const tokenExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000)
   const now = new Date()
+  const tokenExpiresAt = new Date(now.getTime() + 7 * 24 * 60 * 60 * 1000)
+  let applicationId: number
 
   try {
-    await db.insert(friendLinks).values({
-      name: siteName,
-      url: siteUrl,
-      description,
-      avatarUrl: avatarUrl || null,
-      ownerName: nickname,
-      email,
-      hasAddedUs: hasAddedUs ? 1 : 0,
-      status: 'pending',
-      reviewToken: hashedReviewToken,
-      tokenExpiresAt,
-      sortOrder: 0,
-      isBroken: 0,
-      createdAt: now,
-      updatedAt: now,
-    })
-  } catch (err) {
-    console.error('[LinksService] 数据库写入失败:', err)
+    const [inserted] = await db
+      .insert(friendLinks)
+      .values({
+        name: siteName,
+        url: siteUrl,
+        description,
+        avatarUrl: avatarUrl || null,
+        ownerName: nickname,
+        email,
+        hasAddedUs: hasAddedUs ? 1 : 0,
+        status: 'pending',
+        reviewToken: hashReviewToken(reviewToken),
+        tokenExpiresAt,
+        sortOrder: 0,
+        isBroken: 0,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning({ id: friendLinks.id })
+    applicationId = inserted.id
+  } catch (error) {
+    console.error('[LinksService] 友链申请写入失败', error instanceof Error ? error.name : 'UnknownError')
     throw new LinksServiceError(500, '系统数据写入失败，请稍后重试')
   }
 
-  const result = await sendFriendApplyEmail({
-    nickname,
-    siteName,
-    siteUrl,
-    email,
-    avatarUrl: avatarUrl || undefined,
-    description,
-    hasAddedUs,
-    reviewToken,
-  })
-
-  if (!result.success) {
-    throw new LinksServiceError(500, result.error || '邮件投递失败，请稍后再试')
-  }
-
   return {
-    success: true,
-    message: result.mocked ? '申请已模拟记录（开发模式）' : '申请已送达',
-    reviewToken,
+    async notifyOwner() {
+      const result = await sendFriendApplyEmail({
+        nickname,
+        siteName,
+        siteUrl,
+        email,
+        avatarUrl: avatarUrl || undefined,
+        description,
+        hasAddedUs,
+        reviewToken,
+      })
+      if (result.mocked || !result.success) {
+        console.warn('[LinksService] 待审友链通知未发送', {
+          id: applicationId,
+          reason: result.mocked ? '未配置邮件发送服务' : result.error,
+        })
+      }
+    },
   }
 }
 
@@ -154,19 +152,19 @@ export async function getFriendReviewDetail(token: string): Promise<FriendReview
   let record
   try {
     record = await db.query.friendLinks.findFirst({
-      where: eq(friendLinks.reviewToken, hashedToken),
+      where: and(eq(friendLinks.reviewToken, hashedToken), eq(friendLinks.status, 'pending')),
     })
-  } catch (err) {
-    console.error('[LinksService] 查询待审申请异常:', err)
+  } catch (error) {
+    console.error('[LinksService] 查询待审申请失败', error instanceof Error ? error.name : 'UnknownError')
     throw new LinksServiceError(500, '查询申请信息失败')
   }
 
   if (!record) {
-    throw new LinksServiceError(404, '该审批链接不存在或已被处理')
+    throw new LinksServiceError(404, '该审批链接已失效或申请已被处理')
   }
 
-  if (record.tokenExpiresAt && record.tokenExpiresAt.getTime() < Date.now()) {
-    throw new LinksServiceError(410, '该审批链接已过期，请手动处理')
+  if (!record.tokenExpiresAt || record.tokenExpiresAt.getTime() <= Date.now()) {
+    throw new LinksServiceError(410, '该审批链接已过期，请在后台处理')
   }
 
   return {
@@ -178,15 +176,12 @@ export async function getFriendReviewDetail(token: string): Promise<FriendReview
     nickname: record.ownerName,
     email: record.email,
     hasAddedUs: Boolean(record.hasAddedUs),
-    status: record.status,
+    status: 'pending',
     createdAt: record.createdAt,
   }
 }
 
-/**
- * 站长提交审核操作（通过 / 拒绝）。
- * 注意：缓存刷新由调用方路由负责，业务服务仅负责状态更新。
- */
+/** 完成邮件审批，只有成功更新状态后才发送结果通知。 */
 export async function reviewFriendLink(token: string, action: string): Promise<ReviewFriendLinkResult> {
   const trimmedToken = typeof token === 'string' ? token.trim() : ''
   if (!trimmedToken) {
@@ -197,81 +192,48 @@ export async function reviewFriendLink(token: string, action: string): Promise<R
     throw new LinksServiceError(400, '未知的审批操作')
   }
 
-  const hashedToken = hashReviewToken(trimmedToken)
-  let record
-  try {
-    record = await db.query.friendLinks.findFirst({
-      where: eq(friendLinks.reviewToken, hashedToken),
-    })
-  } catch (err) {
-    console.error('[LinksService] 审批查询异常:', err)
-    throw new LinksServiceError(500, '执行审批失败，请重试')
-  }
-
-  if (!record) {
-    throw new LinksServiceError(404, '该申请已处理或令牌已失效')
-  }
-
-  if (record.status !== 'pending') {
-    throw new LinksServiceError(400, `该申请处于「${record.status}」状态，不能重复审批`)
-  }
-
-  if (record.tokenExpiresAt && record.tokenExpiresAt.getTime() < Date.now()) {
-    throw new LinksServiceError(410, '该审批链接已过期')
-  }
-
   const now = new Date()
-  const notifyResult = (status: 'approved' | 'rejected') => {
-    // 结果邮件异步发送，失败只记录日志，不回滚审核状态。
-    void sendFriendReviewResultEmail({
-      email: record.email,
-      nickname: record.ownerName,
-      siteName: record.name,
-      siteUrl: record.url,
-      status,
-    }).catch((err) => console.error('[LinksService] 审核结果邮件发送异常:', err))
+  const status = action === 'approve' ? 'approved' : 'rejected'
+  let updated: FriendLinkRecord | undefined
+  try {
+    ;[updated] = await db
+      .update(friendLinks)
+      .set({ status, reviewToken: null, tokenExpiresAt: null, updatedAt: now })
+      .where(
+        and(
+          eq(friendLinks.reviewToken, hashReviewToken(trimmedToken)),
+          eq(friendLinks.status, 'pending'),
+          gt(friendLinks.tokenExpiresAt, sql`cast(unixepoch('subsecond') * 1000 as integer)`),
+        ),
+      )
+      .returning()
+  } catch (error) {
+    console.error('[LinksService] 审批更新失败', error instanceof Error ? error.name : 'UnknownError')
+    throw new LinksServiceError(500, '执行审批失败，请重试')
   }
 
-  try {
-    if (action === 'approve') {
-      await db
-        .update(friendLinks)
-        .set({
-          status: 'approved',
-          reviewToken: null,
-          tokenExpiresAt: null,
-          updatedAt: now,
-        })
-        .where(eq(friendLinks.id, record.id))
+  if (!updated) {
+    await getFriendReviewDetail(trimmedToken)
+    throw new LinksServiceError(409, '申请状态已变化，请刷新后再试')
+  }
 
-      notifyResult('approved')
-      return {
-        success: true,
-        message: `已成功通过「${record.name}」的友链申请，该站点已在前台展示`,
-        action: 'approve',
-      }
-    }
+  void sendFriendReviewResultEmail({
+    email: updated.email,
+    nickname: updated.ownerName,
+    siteName: updated.name,
+    siteUrl: updated.url,
+    status,
+  }).catch((error) => {
+    console.error('[LinksService] 审核结果邮件发送异常', error instanceof Error ? error.name : 'UnknownError')
+  })
 
-    // action === 'reject'
-    await db
-      .update(friendLinks)
-      .set({
-        status: 'rejected',
-        reviewToken: null,
-        tokenExpiresAt: null,
-        updatedAt: now,
-      })
-      .where(eq(friendLinks.id, record.id))
-
-    notifyResult('rejected')
-    return {
-      success: true,
-      message: `已将「${record.name}」的友链申请标记为婉拒`,
-      action: 'reject',
-    }
-  } catch (err) {
-    console.error('[LinksService] 审批更新失败:', err)
-    throw new LinksServiceError(500, '执行审批失败，请重试')
+  return {
+    success: true,
+    message:
+      action === 'approve'
+        ? `已成功通过「${updated.name}」的友链申请，该站点已在前台展示`
+        : `已将「${updated.name}」的友链申请标记为婉拒`,
+    action,
   }
 }
 
@@ -516,15 +478,22 @@ async function requireFriendLink(id: number): Promise<FriendLinkRecord> {
 }
 
 export async function updateAdminFriendLink(id: number, patch: AdminFriendLinkPatch): Promise<AdminFriendLinkDto> {
-  await requireFriendLink(id)
+  const current = await requireFriendLink(id)
   const fields = normalizeAdminFields(patch, true)
   if (Object.keys(fields).length === 0) throw new LinksServiceError(400, '没有需要更新的字段')
+  if (current.status === 'pending' && fields.status === 'pending') {
+    delete fields.reviewToken
+    delete fields.tokenExpiresAt
+  }
+
+  const matchStatus = fields.status === undefined ? undefined : eq(friendLinks.status, current.status)
   try {
     const [updated] = await db
       .update(friendLinks)
       .set({ ...fields, updatedAt: new Date() })
-      .where(eq(friendLinks.id, id))
+      .where(and(eq(friendLinks.id, id), matchStatus))
       .returning()
+    if (!updated) throw new LinksServiceError(409, '友链状态已变化，请刷新后再试')
     return toAdminDto(updated)
   } catch (err) {
     return adminDbError('更新友链失败', err)
@@ -551,29 +520,33 @@ export async function reviewAdminFriendLink(
     throw new LinksServiceError(400, `该友链已是「${status === 'approved' ? '已通过' : '已婉拒'}」状态`)
   }
 
+  let updated: FriendLinkRecord | undefined
   try {
-    await db
+    ;[updated] = await db
       .update(friendLinks)
       .set({ status, reviewToken: null, tokenExpiresAt: null, updatedAt: new Date() })
-      .where(eq(friendLinks.id, id))
+      .where(and(eq(friendLinks.id, id), eq(friendLinks.status, record.status)))
+      .returning()
   } catch (err) {
     return adminDbError('审核友链失败', err)
   }
 
+  if (!updated) throw new LinksServiceError(409, '审核状态已变化，请刷新后再试')
+
   let emailStatus: FriendReviewEmailStatus = 'skipped'
-  if ((input.notifyEmail ?? true) && record.email.trim()) {
+  if ((input.notifyEmail ?? true) && updated.email.trim()) {
     try {
       const result = await sendFriendReviewResultEmail({
-        email: record.email,
-        nickname: record.ownerName || '朋友',
-        siteName: record.name,
-        siteUrl: record.url,
+        email: updated.email,
+        nickname: updated.ownerName || '朋友',
+        siteName: updated.name,
+        siteUrl: updated.url,
         status,
         reason: status === 'rejected' ? input.reason : undefined,
       })
       emailStatus = !result.success ? 'failed' : result.mocked ? 'mocked' : 'sent'
-    } catch (err) {
-      console.error('[LinksService] 审核结果邮件发送异常:', err)
+    } catch (error) {
+      console.error('[LinksService] 审核结果邮件发送异常', error instanceof Error ? error.name : 'UnknownError')
       emailStatus = 'failed'
     }
   }
@@ -581,7 +554,7 @@ export async function reviewAdminFriendLink(
   return {
     id,
     status,
-    message: status === 'approved' ? `已通过「${record.name}」，前台已展示` : `已婉拒「${record.name}」`,
+    message: status === 'approved' ? `已通过「${updated.name}」，前台已展示` : `已婉拒「${updated.name}」`,
     emailStatus,
   }
 }
