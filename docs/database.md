@@ -34,6 +34,9 @@ paths:
 | 文件                | 现有存储                                                                                                              |
 | ------------------- | --------------------------------------------------------------------------------------------------------------------- |
 | schema/posts.ts     | `site_posts` 保存文章稳定 ID、slug、工作稿、公开快照、revision 和 ISO 时间。`site_article_summaries` 保存公开摘要缓存 |
+| schema/notes.ts     | `site_notes`：笔记稳定 ID、slug、标题、状态、标签、草稿开关、Markdown 正文与 ISO 时间                                 |
+| schema/projects.ts  | `site_projects`：项目名称、描述、标签、外链/源码、状态、排序权重、显隐开关与 ISO 时间                                 |
+| schema/settings.ts  | `site_settings`：键值 JSON 运行时覆盖配置（`site` / `profile` / `presence`）与 ISO 更新时间                           |
 | schema/auth.ts      | Better Auth 的 user、session、account、verification                                                                   |
 | schema/mcp-auth.ts  | OAuth 客户端、同意记录、资源、签名密钥与令牌。撤销授权时更新授权代次。                                                |
 | schema/mcp-posts.ts | 文章写入请求的参数摘要和逐篇回执。每个请求号归属于一个站长和客户端。                                                  |
@@ -41,8 +44,8 @@ paths:
 | schema/links.ts     | site_friend_links：友链、待审状态与一次性审核令牌                                                                     |
 | schema/ai.ts        | 文本模型与全局默认、生图模型、Agent 配置、MCP 连接与 Skills，见 [AI 工作台](ai.md#工具与技能)                         |
 | schema/assets.ts    | site_ai_image_assets：素材类型、图片描述、可见性与删除状态                                                            |
-| schema/visitors.ts  | 访客与文章访问数据；实际表名以该文件为准                                                                              |
-| schema/system.ts    | system_health_checks：健康检查历史预留表                                                                              |
+| schema/visitors.ts  | `site_visitor_records`：匿名访客首次访问时间戳及趋势查询索引                                                          |
+| schema/system.ts    | `system_health_checks`：数据库健康检查历史记录（状态、耗时、可选诊断消息与时间索引）                                  |
 | schema/presence.ts  | site_presence_latest：单台 Mac 的最新活动、启动代次、序号与过期时间                                                   |
 
 现有带域前缀的表使用 snake_case，导出名用 camelCase，列名用 snake_case；Better Auth 等既有命名例外保留。新数据时间存 ISO 字符串，已有毫秒时间戳列不随文档迁移改动。表定义存在不证明已有数据或业务正在写入。

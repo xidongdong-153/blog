@@ -1,14 +1,19 @@
+import type { EffectiveSiteConfig } from '@/lib/settings'
 import Link from 'next/link'
 import { siteConfig } from '@/site.config'
 import { VisitorStats } from '../visitor/visitor-stats'
 import { FxToggle } from './fx-toggle'
 import { ThemeToggle } from './theme-toggle'
 
+interface SiteFooterProps {
+  site?: EffectiveSiteConfig
+}
+
 /**
  * 站点页脚（无卡片外壳的发丝线排印区）。
  * 直接落于宣纸背景之上，顶部分隔以 1px 发丝线，放页头导航之外的入口、实时在线与版式控制。
  */
-export function SiteFooter() {
+export function SiteFooter({ site = siteConfig }: SiteFooterProps = {}) {
   const year = new Date().getFullYear()
 
   return (
@@ -18,7 +23,7 @@ export function SiteFooter() {
         <div className="flex flex-col justify-between gap-4 md:flex-row md:items-center">
           <div className="flex flex-wrap items-baseline gap-x-3 gap-y-1">
             <Link href="/" className="ink-link font-serif text-xl font-medium tracking-wide text-foreground">
-              {siteConfig.title}
+              {site.title}
             </Link>
           </div>
 
@@ -68,24 +73,27 @@ export function SiteFooter() {
                   站点地图
                 </a>
               </li>
-              {siteConfig.social.map((item) => (
-                <li key={item.href}>
-                  <a
-                    href={item.href}
-                    target="_blank"
-                    rel="noreferrer"
-                    className="group/ink inline-flex items-center gap-1 py-0.5 transition-colors hover:text-primary"
-                  >
-                    <span className="ink-line">{item.name}</span>
-                    <span
-                      aria-hidden="true"
-                      className="ink-glide group-hover/ink:translate-x-0.5 group-hover/ink:-translate-y-0.5"
+              {site.social.map((item) => {
+                const isHttp = /^https?:\/\//i.test(item.href)
+                return (
+                  <li key={`${item.name}-${item.href}`}>
+                    <a
+                      href={item.href}
+                      target={isHttp ? '_blank' : undefined}
+                      rel={isHttp ? 'noreferrer' : undefined}
+                      className="group/ink inline-flex items-center gap-1 py-0.5 transition-colors hover:text-primary"
                     >
-                      ↗
-                    </span>
-                  </a>
-                </li>
-              ))}
+                      <span className="ink-line">{item.name}</span>
+                      <span
+                        aria-hidden="true"
+                        className="ink-glide group-hover/ink:translate-x-0.5 group-hover/ink:-translate-y-0.5"
+                      >
+                        ↗
+                      </span>
+                    </a>
+                  </li>
+                )
+              })}
             </ul>
           </div>
 
@@ -106,7 +114,7 @@ export function SiteFooter() {
 
         {/* 底部版本铭牌 */}
         <div className="mt-8 border-t border-hair pt-5 font-mono text-[11px] tracking-wider text-muted-foreground">
-          © {year} {siteConfig.author}
+          © {year} {site.author}
         </div>
       </div>
     </footer>

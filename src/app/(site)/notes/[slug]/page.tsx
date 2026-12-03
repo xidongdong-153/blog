@@ -2,23 +2,19 @@ import type { Metadata } from 'next'
 import type { Note } from '@/lib/content'
 import Link from 'next/link'
 import { notFound } from 'next/navigation'
-import { formatDate, getAllNotes, getNote, NOTE_STATUS_LABELS } from '@/lib/content'
+import { formatDate, getNote, NOTE_STATUS_LABELS } from '@/lib/content'
 import { MdxContent } from '../../_components/blog/mdx-content'
 
 interface NotePageProps {
   params: Promise<{ slug: string }>
 }
 
-export function generateStaticParams() {
-  return getAllNotes().map((note) => ({ slug: note.slug }))
-}
-
-export const dynamicParams = false
+export const dynamic = 'force-dynamic'
 
 export async function generateMetadata({ params }: NotePageProps): Promise<Metadata> {
   const { slug } = await params
-  const note = getNote(slug)
-  if (!note) return {}
+  const note = await getNote(slug)
+  if (!note || note.draft) return {}
   return {
     title: note.title,
     description: note.description,
@@ -34,8 +30,8 @@ const STATUS_TEXT_COLORS: Record<Note['status'], string> = {
 
 export default async function NotePage({ params }: NotePageProps) {
   const { slug } = await params
-  const note = getNote(slug)
-  if (!note) {
+  const note = await getNote(slug)
+  if (!note || note.draft) {
     notFound()
   }
 

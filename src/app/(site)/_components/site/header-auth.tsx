@@ -1,5 +1,7 @@
 'use client'
 
+import type { EffectiveSiteConfig } from '@/lib/settings'
+import type { Profile } from '@/profile.config'
 import { LayoutDashboard, LogOut, UserRound } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -9,11 +11,16 @@ import { AuthModal } from './auth-modal'
 import { PaperSurface } from './paper-surface'
 import { useOverlayMotion } from './use-overlay-motion'
 
+interface HeaderAuthProps {
+  site?: EffectiveSiteConfig
+  profile?: Profile
+}
+
 /**
  * 顶栏右侧轻量认证入口与用户菜单。
  * 融入页头右侧操作区，支持已登录用户快速跳转后台或退出，触发器尺寸随 `--header-p` 连续微缩。
  */
-export function HeaderAuth() {
+export function HeaderAuth({ site, profile }: HeaderAuthProps = {}) {
   const pathname = usePathname()
   const { data: session, isPending: sessionPending } = useSession()
   const [modalOpen, setModalOpen] = useState(false)
@@ -130,7 +137,13 @@ export function HeaderAuth() {
           </span>
         </button>
 
-        <AuthModal isOpen={modalOpen} onClose={() => setModalOpen(false)} triggerRef={authButtonRef} />
+        <AuthModal
+          isOpen={modalOpen}
+          onClose={() => setModalOpen(false)}
+          triggerRef={authButtonRef}
+          site={site}
+          profile={profile}
+        />
       </div>
     )
   }

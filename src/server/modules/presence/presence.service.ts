@@ -1,10 +1,15 @@
 import type { PublicPresence } from '@/lib/presence'
 import { createOfflinePresence, parsePublicPresence, toPublicPresence } from '@/lib/presence'
+import { isPresencePublicEnabled } from './presence.settings'
 import { readPresenceSnapshot } from './presence.snapshot'
 
 const DEFAULT_SOURCE_URL = 'http://127.0.0.1:4401/api/presence'
 const DATA_TIMEOUT_MS = 1_500
 const HEALTH_TIMEOUT_MS = 800
+
+export function getPresenceReadMode(): string {
+  return process.env.PRESENCE_READ_MODE?.trim() || 'pull'
+}
 
 function getSourceUrl(): string {
   const value = process.env.PRESENCE_SOURCE_URL?.trim() || DEFAULT_SOURCE_URL
@@ -17,13 +22,17 @@ function getSourceUrl(): string {
 
 /**
  * 获取公开活动数据。
- * 超时 1500ms，上游不可用或数据不合法时优雅降级返回离线对象，不抛出异常。
+ * 超时 1500ms，上游不可用、数据不合法或后台关闭对外展示时优雅降级返回离线对象，不抛出异常。
  */
 export async function getPublicPresenceData(options?: {
   fetch?: typeof globalThis.fetch
   timeoutMs?: number
 }): Promise<PublicPresence> {
-  const mode = process.env.PRESENCE_READ_MODE?.trim() || 'pull'
+  if (!(await isPresencePublicEnabled())) {
+    return createOfflinePresence()
+  }
+
+  const mode = getPresenceReadMode()
   if (mode === 'push') return toPublicPresence(await readPresenceSnapshot().catch(() => null), Date.now())
   if (mode !== 'pull') return createOfflinePresence()
   const controller = new AbortController()

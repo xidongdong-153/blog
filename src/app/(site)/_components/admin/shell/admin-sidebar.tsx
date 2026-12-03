@@ -6,14 +6,19 @@ import {
   Activity,
   ArrowUpRight,
   Bot,
+  Briefcase,
   FileText,
   FolderOpen,
   KeyRound,
   LayoutDashboard,
   Link2,
   MessageSquare,
+  NotebookPen,
   PanelLeftClose,
   PanelLeftOpen,
+  Settings,
+  Sparkles,
+  Users,
   X,
 } from 'lucide-react'
 import Link from 'next/link'
@@ -103,6 +108,25 @@ export function AdminSidebar({
           badgeTitle: `共 ${badges.totalPostsCount} 篇 · 草稿 ${badges.draftPostsCount} · 未发布改动 ${badges.unpublishedChangesCount}`,
         },
         {
+          href: '/admin/notes',
+          label: '笔记',
+          icon: NotebookPen,
+          badge:
+            badges.draftNotesCount > 0
+              ? badges.draftNotesCount
+              : badges.totalNotesCount > 0
+                ? badges.totalNotesCount
+                : undefined,
+          badgeTitle: `共 ${badges.totalNotesCount} 条 · 草稿 ${badges.draftNotesCount}`,
+        },
+        {
+          href: '/admin/projects',
+          label: '项目',
+          icon: Briefcase,
+          badge: badges.totalProjectsCount > 0 ? badges.totalProjectsCount : undefined,
+          badgeTitle: `共 ${badges.totalProjectsCount} 个项目`,
+        },
+        {
           href: '/admin/assets',
           label: '素材库',
           icon: FolderOpen,
@@ -124,6 +148,13 @@ export function AdminSidebar({
           badge: badges.pendingFriendsCount > 0 ? badges.pendingFriendsCount : undefined,
           badgeTitle: `待审友链 ${badges.pendingFriendsCount}`,
         },
+        {
+          href: '/admin/users',
+          label: '用户',
+          icon: Users,
+          badge: badges.totalUsersCount > 0 ? badges.totalUsersCount : undefined,
+          badgeTitle: `注册用户 ${badges.totalUsersCount}`,
+        },
       ],
     },
     {
@@ -135,11 +166,23 @@ export function AdminSidebar({
           icon: Bot,
         },
         {
+          href: '/admin/summaries',
+          label: '摘要缓存',
+          icon: Sparkles,
+          badge: badges.pendingSummariesCount > 0 ? badges.pendingSummariesCount : undefined,
+          badgeTitle: `待同步摘要 ${badges.pendingSummariesCount}`,
+        },
+        {
           href: '/admin/mcp',
           label: 'MCP 授权',
           icon: KeyRound,
           badge: badges.mcpClientsCount > 0 ? badges.mcpClientsCount : undefined,
           badgeTitle: `已授权客户端 ${badges.mcpClientsCount}`,
+        },
+        {
+          href: '/admin/settings',
+          label: '站点设置',
+          icon: Settings,
         },
       ],
     },

@@ -1,6 +1,8 @@
 'use client'
 
 import type { PublicActivityItem, PublicPresence } from '@/lib/presence'
+import type { EffectiveSiteConfig } from '@/lib/settings'
+import type { Profile } from '@/profile.config'
 import { Terminal } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'
@@ -71,13 +73,20 @@ interface PresenceStatusProps {
   compact?: boolean
   /** 缩略态下展示的等宽路径（如 `/blog`、`/blog/slug`） */
   routePath?: string
+  site?: EffectiveSiteConfig
+  profile?: Profile
 }
 
 /**
  * 顶栏实时工位遥测头像组件（Squircle 纸感底托）。
  * 有活动时环绕柔和琥珀微光，悬停或聚焦展开极简工位面板；支持无框书眉缩略态。
  */
-export function PresenceStatus({ compact = false, routePath = '/' }: PresenceStatusProps) {
+export function PresenceStatus({
+  compact = false,
+  routePath = '/',
+  site = siteConfig,
+  profile = profileConfig,
+}: PresenceStatusProps) {
   const [presence, setPresence] = useState<PublicPresence | null>(null)
   const [expanded, setExpanded] = useState(false)
   const [idleMessage, setIdleMessage] = useState<string>(IDLE_MESSAGES[0])
@@ -185,6 +194,10 @@ export function PresenceStatus({ compact = false, routePath = '/' }: PresenceSta
         : '工位待机'
 
   const displayPath = routePath || '/'
+  const avatar = profile.avatar
+  const unoptimizedAvatar = Boolean(
+    avatar && (avatar.startsWith('http://') || avatar.startsWith('https://') || avatar.startsWith('/api/')),
+  )
 
   return (
     <div
@@ -203,7 +216,7 @@ export function PresenceStatus({ compact = false, routePath = '/' }: PresenceSta
       <Link
         ref={triggerRef}
         href="/"
-        aria-label={`${siteConfig.title}首页，实时工位：${summaryText}`}
+        aria-label={`${site.title}首页，实时工位：${summaryText}`}
         className="ink-glide hit-expand group relative flex h-8 min-w-0 items-center gap-2.5 rounded-lg active:scale-95 focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-ring"
       >
         <div className="relative flex size-[26px] shrink-0 items-center justify-center">
@@ -212,18 +225,19 @@ export function PresenceStatus({ compact = false, routePath = '/' }: PresenceSta
               active ? 'ring-primary/70' : 'ring-border/80 group-hover:ring-primary/45'
             }`}
           >
-            {profileConfig.avatar ? (
+            {avatar ? (
               <Image
-                src={profileConfig.avatar}
-                alt={siteConfig.author}
+                src={avatar}
+                alt={site.author}
                 width={26}
                 height={26}
                 priority
+                unoptimized={unoptimizedAvatar}
                 className="ink-glide size-full object-cover group-hover:scale-105"
               />
             ) : (
               <div className="flex size-full select-none items-center justify-center bg-muted/60 font-serif text-xs font-semibold leading-none text-foreground">
-                {siteConfig.author.trim().slice(0, 1)}
+                {site.author.trim().slice(0, 1)}
               </div>
             )}
           </div>
@@ -234,7 +248,7 @@ export function PresenceStatus({ compact = false, routePath = '/' }: PresenceSta
             aria-hidden={compact}
             className="header-brand-title col-start-1 row-start-1 truncate font-serif text-base font-medium leading-none tracking-[0.02em] text-foreground transition-colors group-hover:text-primary"
           >
-            {siteConfig.title}
+            {site.title}
           </span>
           <span
             aria-hidden={!compact}

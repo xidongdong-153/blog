@@ -1,26 +1,37 @@
 import type { Metadata } from 'next'
+import { getEffectiveSiteConfig } from '@/server/modules/settings/settings.service'
 import { siteConfig } from '@/site.config'
 import { cormorantGaramond, newsreader, satoshi } from './fonts'
 import './globals.css'
 
-export const metadata: Metadata = {
-  metadataBase: new URL(siteConfig.url),
-  title: {
-    default: siteConfig.title,
-    template: `%s - ${siteConfig.title}`,
-  },
-  description: siteConfig.description,
-  alternates: {
-    canonical: './',
-    types: {
-      'application/rss+xml': '/rss.xml',
+export async function generateMetadata(): Promise<Metadata> {
+  const site = await getEffectiveSiteConfig()
+  let metadataBase: URL
+  try {
+    metadataBase = new URL(site.url)
+  } catch {
+    metadataBase = new URL(siteConfig.url)
+  }
+
+  return {
+    metadataBase,
+    title: {
+      default: site.title,
+      template: `%s - ${site.title}`,
     },
-  },
-  icons: {
-    icon: '/favicon.ico',
-    shortcut: '/favicon.ico',
-    apple: '/favicon.ico',
-  },
+    description: site.description,
+    alternates: {
+      canonical: './',
+      types: {
+        'application/rss+xml': '/rss.xml',
+      },
+    },
+    icons: {
+      icon: '/favicon.ico',
+      shortcut: '/favicon.ico',
+      apple: '/favicon.ico',
+    },
+  }
 }
 
 /**

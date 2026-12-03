@@ -3,6 +3,8 @@
 import type { HeaderPostItem } from './command-search-modal'
 import type { HeaderCategoryStat } from './header-blog-card'
 import type { BlogCategory } from '@/lib/blog-meta'
+import type { EffectiveSiteConfig } from '@/lib/settings'
+import type { Profile } from '@/profile.config'
 import { Menu, Search } from 'lucide-react'
 import Link from 'next/link'
 import { usePathname } from 'next/navigation'
@@ -21,6 +23,8 @@ export type { HeaderCategoryStat }
 interface SiteHeaderProps {
   posts?: HeaderPostItem[]
   categories?: HeaderCategoryStat[]
+  site?: EffectiveSiteConfig
+  profile?: Profile
 }
 
 function computeTargetProgress(scrollY: number): number {
@@ -37,7 +41,7 @@ function computeTargetProgress(scrollY: number): number {
  * 3. 文章预览：悬停「文章」弹出双栏分类浮层，支持快速按分类浏览与检索跳转。
  * 4. 集成全站 ⌘K 命令搜索面板与账号入口。
  */
-export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
+export function SiteHeader({ posts = [], categories = [], site = siteConfig, profile }: SiteHeaderProps) {
   const pathname = usePathname()
   const isAdminRoute = pathname.startsWith('/admin')
 
@@ -107,9 +111,9 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
   )
 
   const activeHref = useMemo(() => {
-    const matched = siteConfig.nav.find((item) => isActive(item.href))
+    const matched = site.nav.find((item) => isActive(item.href))
     return matched?.href ?? null
-  }, [isActive])
+  }, [isActive, site.nav])
 
   const activeHrefRef = useRef<string | null>(activeHref)
   activeHrefRef.current = activeHref
@@ -525,13 +529,13 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
           )}
 
           <div className="site-header-inner mx-auto flex h-full items-center justify-between gap-3 sm:gap-6">
-            <PresenceStatus compact={isCompact} routePath={pathname} />
+            <PresenceStatus compact={isCompact} routePath={pathname} site={site} profile={profile} />
 
             <div className="flex shrink-0 items-center">
               {/* 桌面端主导航 + 滑动手绘书法曲线 */}
               <nav ref={navRef} aria-label="主导航" className="relative hidden text-sm sm:block">
                 <ul className="flex list-none items-center font-medium">
-                  {siteConfig.nav.map((item) => {
+                  {site.nav.map((item) => {
                     const active = isActive(item.href)
                     const isBlogLink = item.href === '/blog'
 
@@ -668,7 +672,7 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
                   </span>
                 </button>
 
-                <HeaderAuth />
+                <HeaderAuth site={site} profile={profile} />
 
                 <button
                   ref={menuButtonRef}
@@ -705,7 +709,7 @@ export function SiteHeader({ posts = [], categories = [] }: SiteHeaderProps) {
               <PaperSurface className="bg-popover" />
               <div ref={menuMotion.contentRef} className="max-h-[calc(100dvh-6rem)] overflow-y-auto p-2">
                 <nav aria-label="移动端主导航" className="flex flex-col gap-0.5 text-sm">
-                  {siteConfig.nav.map((item) => (
+                  {site.nav.map((item) => (
                     <Link
                       key={item.href}
                       href={item.href}

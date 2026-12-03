@@ -4,6 +4,7 @@ import type { AdminShellData } from '@/server/modules/admin/admin.types'
 import {
   Activity,
   Bot,
+  Briefcase,
   CornerDownLeft,
   ExternalLink,
   FilePlus2,
@@ -14,9 +15,13 @@ import {
   Link2,
   MessageSquare,
   Moon,
+  NotebookPen,
   Search,
+  Settings,
+  Sparkles,
   Sun,
   Upload,
+  Users,
   X,
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
@@ -48,11 +53,16 @@ const PAGE_ROUTES = [
   { id: 'page-overview', label: '总览', href: '/admin', hint: '/admin', icon: LayoutDashboard },
   { id: 'page-monitor', label: '实时监控', href: '/admin/monitor', hint: '/admin/monitor', icon: Activity },
   { id: 'page-posts', label: '文章管理', href: '/admin/posts', hint: '/admin/posts', icon: FileText },
+  { id: 'page-notes', label: '笔记管理', href: '/admin/notes', hint: '/admin/notes', icon: NotebookPen },
+  { id: 'page-projects', label: '项目管理', href: '/admin/projects', hint: '/admin/projects', icon: Briefcase },
   { id: 'page-assets', label: '素材库', href: '/admin/assets', hint: '/admin/assets', icon: FolderOpen },
   { id: 'page-comments', label: '评论管理', href: '/admin/comments', hint: '/admin/comments', icon: MessageSquare },
   { id: 'page-links', label: '友链管理', href: '/admin/links', hint: '/admin/links', icon: Link2 },
+  { id: 'page-users', label: '用户与会话', href: '/admin/users', hint: '/admin/users', icon: Users },
   { id: 'page-ai', label: 'AI 工作台', href: '/admin/ai', hint: '/admin/ai', icon: Bot },
+  { id: 'page-summaries', label: '摘要缓存', href: '/admin/summaries', hint: '/admin/summaries', icon: Sparkles },
   { id: 'page-mcp', label: 'MCP 授权', href: '/admin/mcp', hint: '/admin/mcp', icon: KeyRound },
+  { id: 'page-settings', label: '站点设置', href: '/admin/settings', hint: '/admin/settings', icon: Settings },
   { id: 'page-import', label: '导入文章', href: '/admin/posts/import', hint: '/admin/posts/import', icon: Upload },
 ] as const
 
@@ -135,6 +145,22 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
           hint: '写新稿件',
           keywords: '新建文章 create post new 写文章',
           onSelect: () => navigateTo('/admin/posts/new'),
+        },
+        {
+          id: 'action-new-note',
+          group: 'actions',
+          label: '新建笔记',
+          hint: '记一条笔记',
+          keywords: '新建笔记 create note new 写笔记 备忘',
+          onSelect: () => navigateTo('/admin/notes/new'),
+        },
+        {
+          id: 'action-new-project',
+          group: 'actions',
+          label: '新增项目',
+          hint: '添加项目展示',
+          keywords: '新增项目 create project new 项目',
+          onSelect: () => navigateTo('/admin/projects?action=new'),
         },
         {
           id: 'action-new-link',
@@ -244,6 +270,8 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
 
   const renderGroupIcon = (item: PaletteItem) => {
     if (item.id === 'action-new-post') return <FilePlus2 className="size-4 text-primary" aria-hidden="true" />
+    if (item.id === 'action-new-note') return <NotebookPen className="size-4 text-primary" aria-hidden="true" />
+    if (item.id === 'action-new-project') return <Briefcase className="size-4 text-primary" aria-hidden="true" />
     if (item.id === 'action-new-link') return <Link2 className="size-4 text-primary" aria-hidden="true" />
     if (item.id === 'action-toggle-theme') {
       return (

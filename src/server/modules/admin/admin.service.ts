@@ -16,19 +16,24 @@ import type { BlogPost } from '@/lib/content'
 import type { ManagedPost } from '@/lib/posts'
 import type { AppDatabase } from '@/server/infra/db/client'
 import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
-import { getAllNotes, resolvePostCommentKey } from '@/lib/content'
+import { resolvePostCommentKey } from '@/lib/content'
 import { databaseConfig, db as defaultDb } from '@/server/infra/db/client'
-import { comments, friendLinks, user } from '@/server/infra/db/schema'
+import { articleSummaries, comments, friendLinks, notes, projects, user } from '@/server/infra/db/schema'
 import { mcpGrant, oauthClient, oauthConsent } from '@/server/infra/db/schema/mcp-auth'
 import { posts } from '@/server/infra/db/schema/posts'
 import { getAiImageConfig } from '@/server/modules/ai/images/images.service'
 import { getAiSummaryConfig, isAiMasterKeyAvailable } from '@/server/modules/ai/text-model/summary-config.service'
 import { listMcpAuthorizations } from '@/server/modules/auth/mcp-auth-ui'
 import { isSiteAdmin } from '@/server/modules/auth/site-admin'
+import { computeArticleContentHash } from '@/server/modules/posts/posts-summary-cache'
 import { listManagedPosts } from '@/server/modules/posts/posts.service'
 import { checkPresenceHealth } from '@/server/modules/presence/presence.service'
+import { recordHealthCheck } from '@/server/modules/system/system-history.service'
 import { checkDatabase, checkEmailStatus, getSystemProcessHealth } from '@/server/modules/system/system.service'
 import { visitorsService } from '@/server/modules/visitors/visitors.service'
+
+const TELEMETRY_RECORD_INTERVAL_MS = 5 * 60_000
+let lastTelemetryHealthRecordedAt = 0
 
 /**
  * 格式化时间为 ISO 字符串
@@ -185,6 +190,19 @@ async function buildTelemetrySnapshot(options?: {
   const processHealth = getSystemProcessHealth()
   const emailResult = checkEmailStatus()
   const activeArticles = await resolveActiveArticles(targetDb, visitorStats.articleViewerCounts, options?.managedPosts)
+
+  if (useDefaultDb && Date.now() - lastTelemetryHealthRecordedAt >= TELEMETRY_RECORD_INTERVAL_MS) {
+    lastTelemetryHealthRecordedAt = Date.now()
+    void recordHealthCheck(
+      {
+        service: dbResult.provider,
+        status: dbResult.status === 'connected' ? 'connected' : 'error',
+        latencyMs: Math.max(0, dbResult.latencyMs),
+        message: dbResult.status === 'connected' ? null : dbResult.message,
+      },
+      targetDb,
+    ).catch(() => {})
+  }
 
   return {
     process: {
@@ -355,8 +373,12 @@ async function fetchCommentsOverview(
 /**
  * 统计全站 MDX 内容与资产
  */
-function fetchContentOverview(postsList: BlogPost[]): AdminContentStats {
-  const notes = getAllNotes()
+async function fetchContentOverview(targetDb: AppDatabase, postsList: BlogPost[]): Promise<AdminContentStats> {
+  const [notesCountRes] = await targetDb
+    .select({ val: count() })
+    .from(notes)
+    .catch(() => [{ val: 0 }])
+  const totalNotes = Number(notesCountRes?.val ?? 0)
   const publishedPosts = postsList.filter((p) => !p.draft).length
   const draftPosts = postsList.filter((p) => Boolean(p.draft)).length
 
@@ -370,7 +392,7 @@ function fetchContentOverview(postsList: BlogPost[]): AdminContentStats {
     totalPosts: postsList.length,
     publishedPosts,
     draftPosts,
-    totalNotes: notes.length,
+    totalNotes,
     categoryDistribution,
   }
 }
@@ -391,13 +413,13 @@ export async function getAdminDashboardData(
     draft: !post.published,
   }))
 
-  const [telemetry, linksOverview, commentsOverview] = await Promise.all([
+  const [telemetry, linksOverview, commentsOverview, contentStats] = await Promise.all([
     buildTelemetrySnapshot({ customDb: targetDb, managedPosts }),
     fetchFriendLinksOverview(targetDb),
     fetchCommentsOverview(targetDb, allPosts),
+    fetchContentOverview(targetDb, allPosts),
   ])
 
-  const contentStats = fetchContentOverview(allPosts)
   const adminUser = toAdminUserSummary(currentUser)
 
   const system: AdminSystemStatus = {
@@ -460,7 +482,18 @@ export async function getAdminShellData(
   currentUser?: { name?: string | null; email?: string | null; image?: string | null },
   reqHeaders?: Headers,
 ): Promise<AdminShellData> {
-  const [pendingRes, postRows, mcpClientsCount, dbResult, visitorStats, aiConfigResult] = await Promise.all([
+  const [
+    pendingRes,
+    postRows,
+    noteRows,
+    projectsCountRes,
+    usersCountRes,
+    summaryRows,
+    mcpClientsCount,
+    dbResult,
+    visitorStats,
+    aiConfigResult,
+  ] = await Promise.all([
     defaultDb
       .select({ val: count() })
       .from(friendLinks)
@@ -472,6 +505,9 @@ export async function getAdminShellData(
         slug: posts.slug,
         title: sql<string>`coalesce(json_extract(${posts.document}, '$.title'), '')`,
         published: sql<boolean>`${posts.published} is not null`.mapWith(Boolean),
+        publishedContent: sql<string | null>`json_extract(${posts.published}, '$.content')`,
+        publishedDisableAiSummary:
+          sql<boolean>`coalesce(json_extract(${posts.published}, '$.disableAiSummary'), 0)`.mapWith(Boolean),
         hasUnpublishedChanges: sql<boolean>`case
           when ${posts.published} is null then 1
           when ${posts.document} is ${posts.published} then 0
@@ -480,6 +516,22 @@ export async function getAdminShellData(
       })
       .from(posts)
       .orderBy(desc(posts.updatedAt), desc(posts.id))
+      .catch(() => []),
+    defaultDb
+      .select({ draft: notes.draft })
+      .from(notes)
+      .catch(() => []),
+    defaultDb
+      .select({ val: count() })
+      .from(projects)
+      .catch(() => [{ val: 0 }]),
+    defaultDb
+      .select({ val: count() })
+      .from(user)
+      .catch(() => [{ val: 0 }]),
+    defaultDb
+      .select({ slug: articleSummaries.slug, contentHash: articleSummaries.contentHash })
+      .from(articleSummaries)
       .catch(() => []),
     countAuthorizedMcpClients(defaultDb, reqHeaders, true),
     checkDatabase({ customDb: defaultDb }).catch(() => ({
@@ -502,6 +554,21 @@ export async function getAdminShellData(
   const totalPostsCount = postRows.length
   const draftPostsCount = postRows.filter((post) => !post.published).length
   const unpublishedChangesCount = postRows.filter((post) => post.published && post.hasUnpublishedChanges).length
+  const totalNotesCount = noteRows.length
+  const draftNotesCount = noteRows.filter((note) => note.draft).length
+  const totalProjectsCount = Number(projectsCountRes[0]?.val ?? 0)
+  const totalUsersCount = Number(usersCountRes[0]?.val ?? 0)
+
+  const summaryHashBySlug = new Map(summaryRows.map((row) => [row.slug, row.contentHash]))
+  let pendingSummariesCount = 0
+  for (const post of postRows) {
+    if (!post.published || post.publishedDisableAiSummary) continue
+    const cachedHash = summaryHashBySlug.get(post.slug)
+    const currentHash = computeArticleContentHash(post.publishedContent ?? '')
+    if (!cachedHash || cachedHash !== currentHash) {
+      pendingSummariesCount += 1
+    }
+  }
 
   let overall: 'ok' | 'warn' | 'error' = 'ok'
   if (dbResult.status !== 'connected') {
@@ -522,6 +589,11 @@ export async function getAdminShellData(
       draftPostsCount,
       unpublishedChangesCount,
       totalPostsCount,
+      totalNotesCount,
+      draftNotesCount,
+      totalProjectsCount,
+      totalUsersCount,
+      pendingSummariesCount,
       mcpClientsCount,
     },
     initialHealth: {

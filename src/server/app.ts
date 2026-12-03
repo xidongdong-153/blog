@@ -13,9 +13,15 @@ import { commentsRoute } from './modules/comments/comments.route'
 import { adminLinksRoute } from './modules/links/links.admin.route'
 import { linksRoute } from './modules/links/links.route'
 import { mcpRoute } from './modules/mcp/mcp.route'
+import { adminMonitorRoute } from './modules/monitor/monitor.admin.route'
+import { adminNotesRoute } from './modules/notes/notes.admin.route'
+import { adminSummariesRoute } from './modules/posts/posts-summaries.admin.route'
 import { postsRoute } from './modules/posts/posts.route'
 import { presenceRoute } from './modules/presence/presence.route'
+import { adminProjectsRoute } from './modules/projects/projects.admin.route'
+import { adminSettingsRoute } from './modules/settings/settings.admin.route'
 import { systemRoute } from './modules/system/system.route'
+import { adminUsersRoute } from './modules/users/users.admin.route'
 import { visitorsRoute } from './modules/visitors/visitors.route'
 
 export function createApp() {
@@ -23,6 +29,12 @@ export function createApp() {
     .basePath('/api')
     .route('/system', systemRoute)
     .route('/admin/posts', postsRoute)
+    .route('/admin/notes', adminNotesRoute)
+    .route('/admin/projects', adminProjectsRoute)
+    .route('/admin/settings', adminSettingsRoute)
+    .route('/admin/users', adminUsersRoute)
+    .route('/admin/summaries', adminSummariesRoute)
+    .route('/admin/monitor', adminMonitorRoute)
     .route('/admin/links', adminLinksRoute)
     .route('/admin/comments', adminCommentsRoute)
     .route('/admin', adminRoute)

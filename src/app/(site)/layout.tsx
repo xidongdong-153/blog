@@ -1,6 +1,7 @@
 import type { HeaderPostItem } from './_components/site/command-search-modal'
 import type { HeaderCategoryStat } from './_components/site/site-header'
 import { getAllBlogPosts, getBlogCategoriesWithCount } from '@/lib/content'
+import { getEffectiveProfileConfig, getEffectiveSiteConfig } from '@/server/modules/settings/settings.service'
 import { AmbientBackdrop } from './_components/site/ambient-backdrop'
 import { PaperCanvas } from './_components/site/paper-canvas'
 import { PostPreviewChrome } from './_components/site/post-preview-chrome'
@@ -13,6 +14,8 @@ import { VisitorPresenceProvider } from './_components/visitor/visitor-presence-
 export default async function SiteLayout({ children }: { children: React.ReactNode }) {
   let headerPosts: HeaderPostItem[] = []
   let headerCategories: HeaderCategoryStat[] = []
+
+  const [site, profile] = await Promise.all([getEffectiveSiteConfig(), getEffectiveProfileConfig()])
 
   try {
     const [posts, categories] = await Promise.all([getAllBlogPosts(), getBlogCategoriesWithCount()])
@@ -40,11 +43,11 @@ export default async function SiteLayout({ children }: { children: React.ReactNo
         <PaperCanvas />
         <RockImpactCanvas />
         <PostPreviewChrome>
-          <SiteHeader posts={headerPosts} categories={headerCategories} />
+          <SiteHeader posts={headerPosts} categories={headerCategories} site={site} profile={profile} />
         </PostPreviewChrome>
         <main className="relative z-10 mx-auto w-full flex-1 px-6 py-8 sm:py-10">{children}</main>
         <PostPreviewChrome>
-          <SiteFooter />
+          <SiteFooter site={site} />
         </PostPreviewChrome>
       </div>
     </VisitorPresenceProvider>

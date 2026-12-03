@@ -1,11 +1,17 @@
 import type { MetadataRoute } from 'next'
 import { getAllBlogPosts, getAllBlogTags, getAllNotes } from '@/lib/content'
-import { siteConfig } from '@/site.config'
+import { getEffectiveSiteConfig } from '@/server/modules/settings/settings.service'
 
 export const dynamic = 'force-dynamic'
 
 export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
-  const baseUrl = siteConfig.url
+  const [effectiveSite, allPosts, allNotes, allTags] = await Promise.all([
+    getEffectiveSiteConfig(),
+    getAllBlogPosts(),
+    getAllNotes(),
+    getAllBlogTags(),
+  ])
+  const baseUrl = effectiveSite.url
 
   const staticRoutes: MetadataRoute.Sitemap = [
     { url: `${baseUrl}`, lastModified: new Date(), changeFrequency: 'daily', priority: 1.0 },
@@ -19,7 +25,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
     { url: `${baseUrl}/contact`, lastModified: new Date(), changeFrequency: 'monthly', priority: 0.4 },
   ]
 
-  const blogRoutes: MetadataRoute.Sitemap = (await getAllBlogPosts())
+  const blogRoutes: MetadataRoute.Sitemap = allPosts
     .filter((post) => !post.draft)
     .map((post) => ({
       url: `${baseUrl}/blog/${post.slug}`,
@@ -28,7 +34,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.8,
     }))
 
-  const noteRoutes: MetadataRoute.Sitemap = getAllNotes()
+  const noteRoutes: MetadataRoute.Sitemap = allNotes
     .filter((note) => !note.draft)
     .map((note) => ({
       url: `${baseUrl}/notes/${note.slug}`,
@@ -37,7 +43,7 @@ export default async function sitemap(): Promise<MetadataRoute.Sitemap> {
       priority: 0.6,
     }))
 
-  const tagRoutes: MetadataRoute.Sitemap = (await getAllBlogTags()).map(({ tag }) => ({
+  const tagRoutes: MetadataRoute.Sitemap = allTags.map(({ tag }) => ({
     url: `${baseUrl}/blog/tags/${encodeURIComponent(tag)}`,
     lastModified: new Date(),
     changeFrequency: 'weekly',

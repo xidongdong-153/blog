@@ -12,7 +12,7 @@ paths:
 
 # 架构与目录
 
-Next.js 16 + React 19 + TypeScript strict + Tailwind CSS 4，App Router 单应用。HTTP API 使用 Hono；数据存入 libSQL/Turso，由 Drizzle 管理。文章保存数据库 MDX 原文和公开快照，笔记保留本地 Markdown。
+Next.js 16 + React 19 + TypeScript strict + Tailwind CSS 4，App Router 单应用。HTTP API 使用 Hono；数据存入 libSQL/Turso，由 Drizzle 管理。文章、笔记、项目与运行时站点/个人资料配置覆盖均由数据库持久化管理，代码默认配置作为未配置字段的回退兜底。
 
 ## 运行与数据边界
 
@@ -32,26 +32,26 @@ flowchart TD
 - `pnpm dev` 默认监听 `127.0.0.1:4410`，`NODE_ENV=production pnpm start` 默认监听 `127.0.0.1:4400`。两者共用启动入口，均可通过 `HOST` 和 `PORT` 覆盖。[server.ts](../server.ts)
 - 普通 HTTP 交给 Next.js；`/api/*` 由 catch-all Route Handler 转发到 [Hono 应用](../src/server/app.ts)。`/api/visitors/socket` 的 WebSocket upgrade 由 `server.ts` 直接分流，不经过 Hono HTTP 路由。
 - RSC、Server Actions 和离线脚本在进程内读 Service，不向自己的 `/api` 发 HTTP。浏览器动态交互走 API，搜索由 RSC 下发公开数据后在内存完成。具体调用约定见 [API](api.md)。
-- [src/lib/content.ts](../src/lib/content.ts) 是公开内容读取入口；文章异步读 posts Service 的已发布快照，React cache 仅做单次 RSC 请求去重。笔记同步读 `content/notes/`。
+- [src/lib/content.ts](../src/lib/content.ts) 是公开内容读取入口；文章与笔记均异步读数据库公开数据，React cache 仅做单次 RSC 请求去重。
 - `tools/mac-presence/` 在 Mac 的图形登录会话运行，向 Blog 写入当前活动。Blog 按配置读取数据库快照或旧服务。访客连接由 visitors 模块管理。
 
 ## 顶层路径
 
-| 路径                                 | 职责                                                                                                                 |
-| ------------------------------------ | -------------------------------------------------------------------------------------------------------------------- |
-| `src/app/(site)/`                    | 公开页面；路由组不增加 URL 前缀                                                                                      |
-| `src/app/(admin)/`                   | 后台管理页面与独立工作台壳层（脱离公开页头、页脚与背景画布）                                                         |
-| `src/app/(site)/_components/<功能>/` | 页面组件，按 site、home、blog、notes、comment、links、visitor、admin（含 shell/overview/posts/ai/assets/mcp/ui）分组 |
-| `src/server/modules/<域>/`           | posts、auth、comments、links、ai、presence、visitors、admin、system 业务模块                                         |
-| `src/server/infra/`                  | 数据库、模型客户端、凭据加密、邮件等跨模块基础设施                                                                   |
-| `src/server/shared/`                 | 跨模块无状态工具，统一响应封装等                                                                                     |
-| `src/lib/`                           | 内容读取、浏览器可用 Schema、日期、搜索与协议等入口                                                                  |
-| `src/site.config.ts`                 | 站点标题、导航、社交链接与正式域名                                                                                   |
-| `src/profile.config.ts`              | 个人简介、技术栈、经历与教育                                                                                         |
-| `content/notes/<slug>.md`            | 本地笔记；目录不存在时读取空列表                                                                                     |
-| `content/drafts/`                    | 可选本地草稿，被 Git 忽略，不是公开内容源                                                                            |
-| `scripts/`                           | 数据库连通性检查、摘要同步等已有维护入口                                                                             |
-| `docs/`                              | 本项目的主题文档与索引                                                                                               |
+| 路径                                 | 职责                                                                                                                                 |
+| ------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------ |
+| `src/app/(site)/`                    | 公开页面；路由组不增加 URL 前缀                                                                                                      |
+| `src/app/(admin)/`                   | 后台管理页面与独立工作台壳层（脱离公开页头、页脚与背景画布）                                                                         |
+| `src/app/(site)/_components/<功能>/` | 页面组件，按 site、home、blog、notes、comment、links、visitor、admin（含 shell/overview/posts/ai/assets/mcp/ui）分组                 |
+| `src/server/modules/<域>/`           | posts、notes、projects、settings、users、monitor、auth、comments、links、ai、assets、mcp、presence、visitors、admin、system 业务模块 |
+| `src/server/infra/`                  | 数据库、模型客户端、凭据加密、邮件等跨模块基础设施                                                                                   |
+| `src/server/shared/`                 | 跨模块无状态工具，统一响应封装等                                                                                                     |
+| `src/lib/`                           | 内容读取、浏览器可用 Schema、日期、搜索与协议等入口                                                                                  |
+| `src/site.config.ts`                 | 站点标题、导航、社交链接与正式域名                                                                                                   |
+| `src/profile.config.ts`              | 个人简介、技术栈、经历与教育                                                                                                         |
+| `content/notes/<slug>.md`            | 本地笔记；目录不存在时读取空列表                                                                                                     |
+| `content/drafts/`                    | 可选本地草稿，被 Git 忽略，不是公开内容源                                                                                            |
+| `scripts/`                           | 数据库连通性检查、摘要同步等已有维护入口                                                                                             |
+| `docs/`                              | 本项目的主题文档与索引                                                                                                               |
 
 `content/blog/<slug>/post.mdx` 已不是线上内容源；本地文章通过后台导入为工作稿。编辑和发布契约见[内容管理](content.md)。笔记路径由 `process.cwd()` 锚定仓库根，不随源码目录移动。
 

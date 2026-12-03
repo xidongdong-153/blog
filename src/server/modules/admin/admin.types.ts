@@ -167,6 +167,11 @@ export interface AdminShellData {
     draftPostsCount: number
     unpublishedChangesCount: number
     totalPostsCount: number
+    totalNotesCount: number
+    draftNotesCount: number
+    totalProjectsCount: number
+    totalUsersCount: number
+    pendingSummariesCount: number
     mcpClientsCount: number
   }
   initialHealth: {

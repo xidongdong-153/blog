@@ -1,6 +1,8 @@
 'use client'
 
 import type { RefObject } from 'react'
+import type { EffectiveSiteConfig } from '@/lib/settings'
+import type { Profile } from '@/profile.config'
 import { X } from 'lucide-react'
 import Image from 'next/image'
 import { useEffect, useRef, useState } from 'react'
@@ -16,6 +18,8 @@ interface AuthModalProps {
   isOpen: boolean
   onClose: () => void
   triggerRef?: RefObject<HTMLElement | null>
+  site?: EffectiveSiteConfig
+  profile?: Profile
 }
 
 interface AuthProvidersState {
@@ -27,7 +31,7 @@ interface AuthProvidersState {
  * 快捷登录弹窗组件。
  * 顶部叠放站点圆形/方圆头像，单排圆形社交登录按钮。
  */
-export function AuthModal({ isOpen, onClose, triggerRef }: AuthModalProps) {
+export function AuthModal({ isOpen, onClose, triggerRef, site = siteConfig, profile = profileConfig }: AuthModalProps) {
   const [mounted, setMounted] = useState(false)
   const [providers, setProviders] = useState<AuthProvidersState>({
     github: false,
@@ -127,6 +131,10 @@ export function AuthModal({ isOpen, onClose, triggerRef }: AuthModalProps) {
   }
 
   const hasAnyProvider = providers.github || providers.google
+  const avatar = profile.avatar
+  const unoptimizedAvatar = Boolean(
+    avatar && (avatar.startsWith('http://') || avatar.startsWith('https://') || avatar.startsWith('/api/')),
+  )
 
   return createPortal(
     <div
@@ -153,17 +161,18 @@ export function AuthModal({ isOpen, onClose, triggerRef }: AuthModalProps) {
           <div ref={contentRef} className="flex flex-col items-center">
             {/* 压线叠放的站点头像 */}
             <div className="absolute -top-6 left-1/2 -translate-x-1/2 overflow-hidden rounded-[14px] border-2 border-card bg-card shadow-sm ring-1 ring-border/60">
-              {profileConfig.avatar ? (
+              {avatar ? (
                 <Image
-                  src={profileConfig.avatar}
-                  alt={siteConfig.author}
+                  src={avatar}
+                  alt={site.author}
                   width={48}
                   height={48}
+                  unoptimized={unoptimizedAvatar}
                   className="size-12 object-cover"
                 />
               ) : (
                 <div className="flex size-12 items-center justify-center bg-muted font-serif text-lg font-medium text-foreground">
-                  {siteConfig.author.slice(0, 1)}
+                  {site.author.slice(0, 1)}
                 </div>
               )}
             </div>
@@ -179,7 +188,7 @@ export function AuthModal({ isOpen, onClose, triggerRef }: AuthModalProps) {
             </button>
 
             <h2 id="auth-modal-title" className="font-serif text-base font-medium text-foreground">
-              登录到 {siteConfig.author}
+              登录到 {site.author}
             </h2>
 
             {errorMsg && (

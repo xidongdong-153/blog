@@ -11,8 +11,9 @@ export const metadata: Metadata = {
 
 /** 写作归档页：聚合全部已发布文章与笔记。 */
 export default async function ArchivesPage() {
-  const posts = (await getAllBlogPosts()).filter((post) => !post.draft)
-  const notes = getAllNotes().filter((note) => !note.draft)
+  const [allPosts, allNotes] = await Promise.all([getAllBlogPosts(), getAllNotes()])
+  const posts = allPosts.filter((post) => !post.draft)
+  const notes = allNotes.filter((note) => !note.draft)
 
   const entries: TimelineArchiveEntry[] = [
     ...posts.map((post) => ({

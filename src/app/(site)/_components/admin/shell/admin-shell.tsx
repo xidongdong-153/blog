@@ -21,6 +21,7 @@ function isEditorRoute(pathname: string): boolean {
 
 function isAutoCollapseRoute(pathname: string): boolean {
   if (isEditorRoute(pathname)) return true
+  if (pathname === '/admin/notes/new' || /^\/admin\/notes\/[^/]+\/edit$/.test(pathname)) return true
   return pathname === '/admin/ai' || pathname.startsWith('/admin/ai/')
 }
 
@@ -31,11 +32,18 @@ function resolveRouteLabel(pathname: string): string {
   if (pathname === '/admin/posts/import') return '导入文章'
   if (/^\/admin\/posts\/[^/]+\/edit$/.test(pathname)) return '编辑文章'
   if (pathname.startsWith('/admin/posts')) return '文章'
+  if (pathname === '/admin/notes/new') return '新建笔记'
+  if (/^\/admin\/notes\/[^/]+\/edit$/.test(pathname)) return '编辑笔记'
+  if (pathname.startsWith('/admin/notes')) return '笔记'
+  if (pathname.startsWith('/admin/projects')) return '项目'
   if (pathname.startsWith('/admin/assets')) return '素材库'
   if (pathname.startsWith('/admin/comments')) return '评论'
   if (pathname.startsWith('/admin/links')) return '友链'
+  if (pathname.startsWith('/admin/users')) return '用户与会话'
   if (pathname.startsWith('/admin/ai')) return 'AI 工作台'
+  if (pathname.startsWith('/admin/summaries')) return '摘要缓存'
   if (pathname.startsWith('/admin/mcp')) return 'MCP 授权'
+  if (pathname.startsWith('/admin/settings')) return '站点设置'
   return '工作台'
 }
 

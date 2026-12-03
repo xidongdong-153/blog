@@ -1,14 +1,17 @@
 import type { ReactNode } from 'react'
+import type { EffectiveSiteConfig } from '@/lib/settings'
 import type { Profile } from '@/profile.config'
 import { Mail, Rss } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'
+import { profileConfig } from '@/profile.config'
 import { siteConfig } from '@/site.config'
 import { GithubIcon } from '../comment/comment-icons'
 import { HeroLiveBadge } from './hero-live-badge'
 
 interface HeroProps {
-  profile: Profile
+  profile?: Profile
+  site?: EffectiveSiteConfig
   stats?: {
     postsCount: number
     notesCount: number
@@ -28,9 +31,13 @@ interface HeroIconEntry {
  * 首页 Hero 组件（无卡片、无按钮排版）。
  * 左侧呈现工位状态、主标题、简介与极简图标通道；右侧以无框竖向发丝线呈现作者署名与内容索引数。
  */
-export function Hero({ profile, stats }: HeroProps) {
-  const githubItem = siteConfig.social.find(
+export function Hero({ profile = profileConfig, site = siteConfig, stats }: HeroProps) {
+  const githubItem = site.social.find(
     (item) => item.name.toLowerCase() === 'github' || item.href.includes('github.com'),
+  )
+  const avatar = profile.avatar
+  const unoptimizedAvatar = Boolean(
+    avatar && (avatar.startsWith('http://') || avatar.startsWith('https://') || avatar.startsWith('/api/')),
   )
 
   const iconLinks: HeroIconEntry[] = [
@@ -90,7 +97,7 @@ export function Hero({ profile, stats }: HeroProps) {
             </h1>
 
             <p className="entrance max-w-xl text-base leading-relaxed text-foreground/85 [--entrance-delay:110ms] sm:text-[17px]">
-              {siteConfig.description}
+              {site.description}
             </p>
           </div>
 
@@ -141,26 +148,27 @@ export function Hero({ profile, stats }: HeroProps) {
         >
           <div className="flex items-center gap-3.5">
             <div className="size-12 shrink-0 overflow-hidden rounded-[13px] ring-1 ring-border/75">
-              {profile.avatar ? (
+              {avatar ? (
                 <Image
-                  src={profile.avatar}
-                  alt={siteConfig.author}
+                  src={avatar}
+                  alt={site.author}
                   width={48}
                   height={48}
                   priority
+                  unoptimized={unoptimizedAvatar}
                   className="size-full object-cover"
                 />
               ) : (
                 <div className="flex size-full select-none items-center justify-center bg-muted/60 font-serif text-lg font-medium text-foreground">
-                  {siteConfig.author.trim().slice(0, 1)}
+                  {site.author.trim().slice(0, 1)}
                 </div>
               )}
             </div>
 
             <div className="min-w-0 flex-1">
-              <div className="font-serif text-lg font-medium text-foreground">{siteConfig.author}</div>
+              <div className="font-serif text-lg font-medium text-foreground">{site.author}</div>
               <div className="truncate font-mono text-[11px] text-muted-foreground">
-                {siteConfig.url.replace(/^https?:\/\//, '')}
+                {site.url.replace(/^https?:\/\//, '')}
               </div>
             </div>
           </div>

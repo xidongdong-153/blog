@@ -2,7 +2,7 @@ import type { WritingEntry } from './_components/home/writing-timeline'
 import type { YearlyTimelineEntry } from './_components/home/yearly-timeline'
 import Link from 'next/link'
 import { getAllBlogPosts, getAllBlogTags, getAllNotes } from '@/lib/content'
-import { profileConfig } from '@/profile.config'
+import { getEffectiveProfileConfig, getEffectiveSiteConfig } from '@/server/modules/settings/settings.service'
 import { Hero } from './_components/home/hero'
 import { Section } from './_components/home/section'
 import { WritingTimeline } from './_components/home/writing-timeline'
@@ -11,9 +11,15 @@ import { YearlyTimeline } from './_components/home/yearly-timeline'
 export const dynamic = 'force-dynamic'
 
 export default async function HomePage() {
-  const [allPosts, allTags] = await Promise.all([getAllBlogPosts(), getAllBlogTags()])
+  const [allPosts, allTags, allNotes, profile, site] = await Promise.all([
+    getAllBlogPosts(),
+    getAllBlogTags(),
+    getAllNotes(),
+    getEffectiveProfileConfig(),
+    getEffectiveSiteConfig(),
+  ])
   const publishedPosts = allPosts.filter((post) => !post.draft)
-  const publishedNotes = getAllNotes().filter((note) => !note.draft)
+  const publishedNotes = allNotes.filter((note) => !note.draft)
 
   const recentEntries: WritingEntry[] = [
     ...publishedPosts.map((post) => ({
@@ -57,7 +63,8 @@ export default async function HomePage() {
   return (
     <div data-page-entrance className="mx-auto flex w-full max-w-5xl flex-col gap-12 sm:gap-16">
       <Hero
-        profile={profileConfig}
+        profile={profile}
+        site={site}
         stats={{
           postsCount: publishedPosts.length,
           notesCount: publishedNotes.length,

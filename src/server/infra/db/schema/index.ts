@@ -5,8 +5,11 @@ import * as commentsSchema from './comments'
 import * as linksSchema from './links'
 import * as mcpAuthSchema from './mcp-auth'
 import * as mcpPostSchema from './mcp-posts'
+import * as notesSchema from './notes'
 import * as postsSchema from './posts'
 import * as presenceSchema from './presence'
+import * as projectsSchema from './projects'
+import * as settingsSchema from './settings'
 import * as systemSchema from './system'
 import * as visitorsSchema from './visitors'
 
@@ -18,8 +21,11 @@ export const schema = {
   ...linksSchema,
   ...mcpAuthSchema,
   ...mcpPostSchema,
+  ...notesSchema,
   ...postsSchema,
   ...presenceSchema,
+  ...projectsSchema,
+  ...settingsSchema,
   ...systemSchema,
   ...visitorsSchema,
 }
@@ -31,7 +37,10 @@ export * from './comments'
 export * from './links'
 export * from './mcp-auth'
 export * from './mcp-posts'
+export * from './notes'
 export * from './posts'
 export * from './presence'
+export * from './projects'
+export * from './settings'
 export * from './system'
 export * from './visitors'

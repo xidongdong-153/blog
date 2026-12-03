@@ -1,6 +1,7 @@
 'use client'
 
 import type { BlogPost } from '@/lib/content'
+import type { EffectiveSiteConfig } from '@/lib/settings'
 import { Check, Copy } from 'lucide-react'
 import Link from 'next/link'
 import { useState } from 'react'
@@ -11,9 +12,9 @@ import { siteConfig } from '@/site.config'
 /**
  * 文章结尾版权与分类导览落款（无卡片外壳，纯发丝线排版）。
  */
-export function CopyrightCard({ post }: { post: BlogPost }) {
+export function CopyrightCard({ post, site = siteConfig }: { post: BlogPost; site?: EffectiveSiteConfig }) {
   const [copied, setCopied] = useState(false)
-  const permalink = `${siteConfig.url}/blog/${post.slug}`
+  const permalink = `${site.url}/blog/${post.slug}`
   const categoryLabel = BLOG_CATEGORY_LABELS[post.category]
 
   const copyLink = async () => {
@@ -32,7 +33,7 @@ export function CopyrightCard({ post }: { post: BlogPost }) {
         <p className="font-medium text-foreground">
           <span>{post.title}</span>
           <span className="mx-1.5 text-muted-foreground">·</span>
-          <span>{siteConfig.author}</span>
+          <span>{site.author}</span>
           <span className="mx-1.5 text-muted-foreground">·</span>
           <time dateTime={post.date} className="font-mono font-normal text-muted-foreground">
             {formatDate(post.date)}

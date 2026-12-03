@@ -1,11 +1,11 @@
 import type { BlogCategory, BlogSortOrder, BlogSourceFilter } from './blog-meta'
-import fs from 'node:fs'
-import path from 'node:path'
+import type { NoteStatus } from './notes'
 import GithubSlugger from 'github-slugger'
-import matter from 'gray-matter'
 import { cache } from 'react'
+import { findPublicNote, listPublicNotes } from '@/server/modules/notes/notes.service'
 import { findPublishedPost, listPublishedPosts } from '@/server/modules/posts/posts.service'
 import { BLOG_CATEGORIES, BLOG_CATEGORY_LABELS, filterBlogPostsBySource } from './blog-meta'
+import { NOTE_STATUS_LABELS } from './notes'
 
 export const BLOG_SORT_LABELS: Record<BlogSortOrder, string> = {
   newest: '最新',
@@ -43,9 +43,10 @@ export interface BlogPost {
   content: string
 }
 
-export type NoteStatus = 'in-progress' | 'incomplete' | 'ready' | 'archived'
+export type { NoteStatus }
+export { NOTE_STATUS_LABELS }
 
-/** 短笔记。对应 content/notes/<文件>.md，slug 取文件名。 */
+/** 短笔记。正文与元数据来自数据库，slug 作为公开访问路径。 */
 export interface Note {
   slug: string
   title: string
@@ -57,54 +58,10 @@ export interface Note {
   content: string
 }
 
-export const NOTE_STATUS_LABELS: Record<NoteStatus, string> = {
-  'in-progress': '进行中',
-  incomplete: '待补充',
-  ready: '已整理',
-  archived: '已归档',
-}
-
-const CONTENT_DIR = path.join(process.cwd(), 'content')
-
-function readMdxFile(filePath: string): matter.GrayMatterFile<string> {
-  if (!fs.existsSync(filePath)) {
-    throw new Error(`内容文件不存在: ${filePath}`)
-  }
-  return matter.read(filePath)
-}
-
-function requireString(data: Record<string, unknown>, field: string, filePath: string): string {
-  const value = data[field]
-  if (typeof value !== 'string' || value.trim() === '') {
-    throw new Error(`${filePath} 的 frontmatter 缺少必填字段 ${field}`)
-  }
-  return value
-}
-
-/**
- * YAML 里裸写的日期（如 date: 2026-06-15）会被 gray-matter 解析成 Date 对象，
- * 加引号时是字符串。两种写法都接受，统一转成 ISO 日期字符串。
- */
-function readDate(data: Record<string, unknown>, filePath: string): string {
-  const value = data.date
-  if (value instanceof Date) {
-    return value.toISOString().slice(0, 10)
-  }
-  if (typeof value === 'string' && value.trim() !== '') {
-    return value.trim()
-  }
-  throw new Error(`${filePath} 的 frontmatter 缺少必填字段 date`)
-}
-
-function readTags(data: Record<string, unknown>): string[] {
-  if (Array.isArray(data.tags)) {
-    return data.tags.filter((tag): tag is string => typeof tag === 'string')
-  }
-  return []
-}
-
 const readPublishedPosts = cache(() => listPublishedPosts())
 const readPublishedPost = cache((slug: string) => findPublishedPost(slug))
+const readPublicNotes = cache(() => listPublicNotes())
+const readPublicNote = cache((slug: string) => findPublicNote(slug))
 
 /** 从数据库读取已发布快照，按文章日期倒序。 */
 export async function getAllBlogPosts(): Promise<BlogPost[]> {
@@ -116,45 +73,17 @@ export function resolvePostCommentKey(post: BlogPost): string {
   return post.commentKey || post.slug
 }
 
-/** 读取全部笔记，按日期倒序。 */
-export function getAllNotes(): Note[] {
-  const notesDir = path.join(CONTENT_DIR, 'notes')
-  if (!fs.existsSync(notesDir)) {
-    return []
-  }
-
-  const notes: Note[] = []
-  for (const entry of fs.readdirSync(notesDir, { withFileTypes: true })) {
-    if (!entry.isFile() || !entry.name.endsWith('.md')) continue
-
-    const filePath = path.join(notesDir, entry.name)
-    const { data, content } = readMdxFile(filePath)
-    const status = data.status
-    if (status !== 'in-progress' && status !== 'incomplete' && status !== 'ready' && status !== 'archived') {
-      throw new Error(`${filePath} 的 status 必须是 in-progress / incomplete / ready / archived 之一`)
-    }
-
-    notes.push({
-      slug: entry.name.replace(/\.md$/, ''),
-      title: requireString(data, 'title', filePath),
-      description: typeof data.description === 'string' ? data.description : '',
-      date: readDate(data, filePath),
-      status,
-      tags: readTags(data),
-      draft: data.draft === true,
-      content,
-    })
-  }
-
-  return notes.sort((a, b) => b.date.localeCompare(a.date))
+/** 从数据库读取全部公开笔记，按日期倒序。 */
+export async function getAllNotes(): Promise<Note[]> {
+  return readPublicNotes()
 }
 
 export async function getBlogPost(slug: string): Promise<BlogPost | undefined> {
   return readPublishedPost(slug)
 }
 
-export function getNote(slug: string): Note | undefined {
-  return getAllNotes().find((note) => note.slug === slug)
+export async function getNote(slug: string): Promise<Note | undefined> {
+  return readPublicNote(slug)
 }
 
 /** 全部标签和出现次数，按数量倒序。 */

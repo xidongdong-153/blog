@@ -4,12 +4,14 @@ import { getAllNotes } from '@/lib/content'
 import { NoteCard } from '../_components/notes/note-card'
 import { PageHeader } from '../_components/site/page-header'
 
+export const dynamic = 'force-dynamic'
+
 export const metadata: Metadata = {
   title: '笔记',
 }
 
-export default function NotesPage() {
-  const notes = getAllNotes().filter((note) => !note.draft)
+export default async function NotesPage() {
+  const notes = (await getAllNotes()).filter((note) => !note.draft)
 
   return (
     <div className="mx-auto flex w-full max-w-4xl flex-col gap-10">
