@@ -27,7 +27,7 @@ paths:
 - `src/app/(site)/_components/site/site-header.tsx`（顶置 72px 通栏与回滑 40px 无框书眉尺双态切换、文章下拉菜单、命令搜索唤起与移动端抽屉）
 - `src/app/(site)/_components/site/command-search-modal.tsx`（全站 `⌘K` 命令搜索弹窗与焦点捕获）
 - `src/app/(site)/_components/site/header-auth.tsx` / `auth-modal.tsx`（页头登录状态与社交登录弹窗）
-- `src/app/(site)/_components/home/presence.tsx` / `hero-live-badge.tsx`（Mac 活动接口轮询、自定义事件广播与 Hero 工位状态复用）
+- `src/app/(site)/_components/home/presence.tsx` / `hero-live-badge.tsx`（全站页头与首页徽标共享同一份公开活动状态，订阅和轮询规则见 [Mac 实时活动](presence.md)）
 - `src/app/(site)/_components/home/yearly-timeline.tsx`（首页年度双轨季度刻度与节点浮卡交互）
 - `src/app/(site)/_components/blog/blog-search.tsx`（站内文章搜索、内存索引过滤与结果渲染）
 - `src/app/(site)/_components/blog/article-reader-shell.tsx`（专注阅读模式切换与 `data-reader-focus` 驱动）

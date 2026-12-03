@@ -105,7 +105,7 @@ export function createFailureResponse(error: string, requestId?: string, code?: 
 
 `meta.timestamp` 是毫秒时间戳。前端保留 HTTP 状态与稳定错误码，不靠提示文案匹配恢复入口。
 
-已有协议例外保持原样：活动 GET 直接返回 PublicPresence，友链返回 success/message 或 success/error，认证由 Better Auth 原生 Handler 处理，AI 对话使用 SDK 原生 UI message SSE，图片生成成功时返回图片字节。
+`GET /api/presence` 直接返回 `PublicPresence`，活动订阅使用 SSE。友链返回 success/message 或 success/error，认证由 Better Auth 原生 Handler 处理，AI 对话使用 SDK 原生 UI message SSE，图片生成成功时返回图片字节。
 
 route 捕获 Service 的领域错误并映射状态码；文章版本冲突、评论、友链与 AI 的错误范围以各 route 和公共 Schema 为准。不把数据库异常或上游敏感响应原样透传给浏览器。AI 的稳定错误码见[AI 文档](ai.md)。
 
@@ -117,7 +117,7 @@ RSC、Server Actions 和离线脚本直接 import Service，例如 links 页面�
 
 ## 外部服务
 
-- 博客通过 `PUT /api/presence/report` 接受采集器鉴权上报，通过 `GET /api/presence` 提供公开状态。读取模式、白名单和过期规则见[活动接口](presence.md)。
+- 博客通过 `PUT /api/presence/report` 接受采集器鉴权上报。`GET /api/presence` 返回当前公开快照，`GET /api/presence/events` 提供页面使用的 SSE 订阅。读取模式、事件和过期规则见[活动接口](presence.md)。
 - 邮件适配在 [email.ts](../src/server/infra/email.ts)，通过 Resend HTTP API 发送友链审批和评论通知。未配置凭据或目标邮箱时日志 Mock 不代表真实投递成功；不能用本地模拟响应证明收件人收到邮件。
 - 模型协议、Base URL 安全校验、重定向、凭据和错误分类由[AI 文档](ai.md)维护。Service 用安全错误码与消息隔离上游异常。
 

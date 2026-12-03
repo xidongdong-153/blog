@@ -1,33 +1,19 @@
 'use client'
 
-import type { PublicActivityItem, PublicPresence } from '@/lib/presence'
+import type { PublicActivityItem } from '@/lib/presence'
 import type { EffectiveSiteConfig } from '@/lib/settings'
 import type { Profile } from '@/profile.config'
 import { Terminal } from 'lucide-react'
 import Image from 'next/image'
 import Link from 'next/link'
 import { useEffect, useRef, useState } from 'react'
-import { createOfflinePresence, parsePublicPresence } from '@/lib/presence'
 import { profileConfig } from '@/profile.config'
 import { siteConfig } from '@/site.config'
 import { PaperSurface } from '../site/paper-surface'
 import { useOverlayMotion } from '../site/use-overlay-motion'
+import { usePublicPresence } from './use-public-presence'
 
-const PRESENCE_REQUEST_TIMEOUT_MS = 6_000
-export const PRESENCE_UPDATE_EVENT = 'xdd-presence-update'
-
-let latestPresenceSnapshot: PublicPresence | null = null
-
-export function getLatestPresenceSnapshot(): PublicPresence | null {
-  return latestPresenceSnapshot
-}
-
-function publishPresenceSnapshot(next: PublicPresence) {
-  latestPresenceSnapshot = next
-  if (typeof window !== 'undefined') {
-    window.dispatchEvent(new CustomEvent<PublicPresence>(PRESENCE_UPDATE_EVENT, { detail: next }))
-  }
-}
+export { getLatestPresenceSnapshot, PRESENCE_UPDATE_EVENT } from './use-public-presence'
 
 const IDLE_MESSAGES = ['暂时离开键盘', '这会儿没写代码', '电脑歇着呢', '出门透口气去了'] as const
 
@@ -87,7 +73,7 @@ export function PresenceStatus({
   site = siteConfig,
   profile = profileConfig,
 }: PresenceStatusProps) {
-  const [presence, setPresence] = useState<PublicPresence | null>(null)
+  const presence = usePublicPresence()
   const [expanded, setExpanded] = useState(false)
   const [idleMessage, setIdleMessage] = useState<string>(IDLE_MESSAGES[0])
   const containerRef = useRef<HTMLDivElement>(null)
@@ -98,67 +84,12 @@ export function PresenceStatus({
     duration: 240,
     exitDuration: 180,
   })
-  const requestRef = useRef<AbortController | null>(null)
-  const inFlightRef = useRef(false)
 
   const handleOpen = () => {
     setExpanded(true)
     const next = IDLE_MESSAGES[Math.floor(Math.random() * IDLE_MESSAGES.length)] ?? IDLE_MESSAGES[0]
     setIdleMessage(next)
   }
-
-  useEffect(() => {
-    let cancelled = false
-
-    const load = async () => {
-      if (inFlightRef.current || document.visibilityState !== 'visible') return
-      inFlightRef.current = true
-      requestRef.current?.abort()
-      const controller = new AbortController()
-      requestRef.current = controller
-      let timedOut = false
-      const timeoutId = window.setTimeout(() => {
-        timedOut = true
-        controller.abort()
-      }, PRESENCE_REQUEST_TIMEOUT_MS)
-      try {
-        const response = await fetch('/api/presence', {
-          cache: 'no-store',
-          signal: controller.signal,
-        })
-        if (!response.ok) throw new Error(`活动接口返回 HTTP ${response.status}`)
-        const parsed = parsePublicPresence((await response.json()) as unknown)
-        if (!cancelled) {
-          const next = parsed ?? createOfflinePresence()
-          setPresence(next)
-          publishPresenceSnapshot(next)
-        }
-      } catch {
-        if (!cancelled && (!controller.signal.aborted || timedOut)) {
-          const offline = createOfflinePresence()
-          setPresence(offline)
-          publishPresenceSnapshot(offline)
-        }
-      } finally {
-        window.clearTimeout(timeoutId)
-        if (!cancelled) inFlightRef.current = false
-      }
-    }
-
-    const handleVisibility = () => {
-      if (document.visibilityState === 'visible') void load()
-    }
-
-    void load()
-    const interval = window.setInterval(() => void load(), 2_000)
-    document.addEventListener('visibilitychange', handleVisibility)
-    return () => {
-      cancelled = true
-      window.clearInterval(interval)
-      document.removeEventListener('visibilitychange', handleVisibility)
-      requestRef.current?.abort()
-    }
-  }, [])
 
   useEffect(() => {
     if (!expanded) return

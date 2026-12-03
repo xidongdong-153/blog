@@ -1,34 +1,15 @@
 'use client'
 
-import type { PublicPresence } from '@/lib/presence'
 import { Terminal } from 'lucide-react'
-import { useEffect, useState } from 'react'
-import { getLatestPresenceSnapshot, PRESENCE_UPDATE_EVENT } from './presence'
+import { usePublicPresence } from './use-public-presence'
 
 interface HeroLiveBadgeProps {
   location: string
 }
 
-/**
- * 首页 Hero 顶部无边框工位状态行。
- * 复用页头 PresenceStatus 广播的 `/api/presence` 快照，以细线锚点与等宽文字展示工位状态，不发起重复请求。
- */
+/** 首页 Hero 工位状态行，与页头共用当前标签页的订阅。 */
 export function HeroLiveBadge({ location }: HeroLiveBadgeProps) {
-  const [presence, setPresence] = useState<PublicPresence | null>(null)
-
-  useEffect(() => {
-    setPresence(getLatestPresenceSnapshot())
-
-    const handleUpdate = (event: Event) => {
-      const custom = event as CustomEvent<PublicPresence>
-      if (custom.detail) {
-        setPresence(custom.detail)
-      }
-    }
-
-    window.addEventListener(PRESENCE_UPDATE_EVENT, handleUpdate)
-    return () => window.removeEventListener(PRESENCE_UPDATE_EVENT, handleUpdate)
-  }, [])
+  const presence = usePublicPresence()
 
   const isActive = presence?.status === 'active'
   const activeTool = presence?.foregroundTool?.label ?? presence?.desktopApp?.label

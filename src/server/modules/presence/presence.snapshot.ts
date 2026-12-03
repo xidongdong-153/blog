@@ -4,6 +4,7 @@ import { and, eq, lt, or } from 'drizzle-orm'
 import { parsePresenceState, PRESENCE_TTL_MS } from '@/lib/presence'
 import { db } from '@/server/infra/db/client'
 import { presenceLatest } from '@/server/infra/db/schema/presence'
+import { invalidateStoredPresence } from './presence.live'
 
 export interface RawPresenceRecord {
   generation: number
@@ -36,6 +37,7 @@ export async function clearPresenceSnapshot(customDb: AppDatabase = db): Promise
     .delete(presenceLatest)
     .where(eq(presenceLatest.id, 1))
     .returning({ id: presenceLatest.id })
+  if (deleted.length && customDb === db) invalidateStoredPresence()
   return deleted.length > 0
 }
 
@@ -65,5 +67,7 @@ export async function savePresenceSnapshot(upload: PresenceUpload): Promise<'sav
       ),
     })
     .returning({ id: presenceLatest.id })
-  return saved.length ? 'saved' : 'stale'
+  if (!saved.length) return 'stale'
+  invalidateStoredPresence()
+  return 'saved'
 }

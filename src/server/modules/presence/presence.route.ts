@@ -5,8 +5,10 @@ import { parsePresenceUpload } from '@/lib/presence'
 import { createFailureResponse } from '@/server/shared/response'
 import { getPublicPresenceData } from './presence.service'
 import { savePresenceSnapshot } from './presence.snapshot'
+import { streamPresenceEvents } from './presence.stream'
 
 export const presenceRoute = new Hono()
+  .get('/events', streamPresenceEvents)
   .get('/', async (c) => {
     const presence = await getPublicPresenceData()
     c.header('Cache-Control', 'no-store, max-age=0')
