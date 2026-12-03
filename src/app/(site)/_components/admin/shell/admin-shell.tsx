@@ -32,6 +32,8 @@ function resolveRouteLabel(pathname: string): string {
   if (/^\/admin\/posts\/[^/]+\/edit$/.test(pathname)) return '编辑文章'
   if (pathname.startsWith('/admin/posts')) return '文章'
   if (pathname.startsWith('/admin/assets')) return '素材库'
+  if (pathname.startsWith('/admin/comments')) return '评论'
+  if (pathname.startsWith('/admin/links')) return '友链'
   if (pathname.startsWith('/admin/ai')) return 'AI 工作台'
   if (pathname.startsWith('/admin/mcp')) return 'MCP 授权'
   return '工作台'

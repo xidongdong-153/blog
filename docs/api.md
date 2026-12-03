@@ -21,22 +21,25 @@ paths:
 
 ## 路由装配
 
-| URL                | 模块文件                                                         | app.ts 挂载                          |
-| ------------------ | ---------------------------------------------------------------- | ------------------------------------ |
-| `/api/system`      | system/system.route.ts                                           | /system                              |
-| `/api/admin/posts` | posts/posts.route.ts                                             | /admin/posts                         |
-| `/api/mcp`         | mcp/mcp.route.ts                                                 | /mcp                                 |
-| `/api/presence`    | presence/presence.route.ts                                       | /presence                            |
-| `/api/links`       | links/links.route.ts                                             | /links                               |
-| `/api/visitors`    | visitors/visitors.route.ts                                       | /visitors                            |
-| `/api/config/auth` | auth/auth-config.route.ts，内部路径 /auth                        | /config                              |
-| `/api/comments`    | comments/comments.route.ts                                       | /comments                            |
-| `/api/auth`        | auth/auth.route.ts                                               | /auth                                |
-| `/api/ai`          | ai/text-model/summary-config.route.ts、ai/agents/agents.route.ts | 两者均挂在 /ai                       |
-| `/api/ai`          | ai/capabilities/capabilities.route.ts                            | /ai（MCP 连接与 Skills 配置）        |
-| `/api/ai/images`   | ai/images/images.route.ts                                        | /ai/images                           |
-| `/api/ai/assets`   | assets/assets.route.ts                                           | /ai/assets（兼容 /ai/images/assets） |
-| `/api/media/ai`    | assets/assets.route.ts 的 publicAiAssetsRoute                    | /media/ai                            |
+| URL                   | 模块文件                                                         | app.ts 挂载                          |
+| --------------------- | ---------------------------------------------------------------- | ------------------------------------ |
+| `/api/system`         | system/system.route.ts                                           | /system                              |
+| `/api/admin/posts`    | posts/posts.route.ts                                             | /admin/posts                         |
+| `/api/admin/links`    | links/links.admin.route.ts                                       | /admin/links                         |
+| `/api/admin/comments` | comments/comments.admin.route.ts                                 | /admin/comments                      |
+| `/api/admin`          | admin/admin.route.ts                                             | /admin                               |
+| `/api/mcp`            | mcp/mcp.route.ts                                                 | /mcp                                 |
+| `/api/presence`       | presence/presence.route.ts                                       | /presence                            |
+| `/api/links`          | links/links.route.ts                                             | /links                               |
+| `/api/visitors`       | visitors/visitors.route.ts                                       | /visitors                            |
+| `/api/config/auth`    | auth/auth-config.route.ts，内部路径 /auth                        | /config                              |
+| `/api/comments`       | comments/comments.route.ts                                       | /comments                            |
+| `/api/auth`           | auth/auth.route.ts                                               | /auth                                |
+| `/api/ai`             | ai/text-model/summary-config.route.ts、ai/agents/agents.route.ts | 两者均挂在 /ai                       |
+| `/api/ai`             | ai/capabilities/capabilities.route.ts                            | /ai（MCP 连接与 Skills 配置）        |
+| `/api/ai/images`      | ai/images/images.route.ts                                        | /ai/images                           |
+| `/api/ai/assets`      | assets/assets.route.ts                                           | /ai/assets（兼容 /ai/images/assets） |
+| `/api/media/ai`       | assets/assets.route.ts 的 publicAiAssetsRoute                    | /media/ai                            |
 
 表中模块路径相对于 `src/server/modules/`。新增端点放对应域，route 解析并校验请求，Service 承担业务逻辑。新增独立域在 app.ts 链式挂载；URL 小写，多词用 kebab-case。Agent 的 MCP 连接和 Skills 配置见[工具与技能](ai.md#工具与技能)。
 

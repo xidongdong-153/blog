@@ -11,6 +11,8 @@ import {
   FolderOpen,
   KeyRound,
   LayoutDashboard,
+  Link2,
+  MessageSquare,
   Moon,
   Search,
   Sun,
@@ -47,6 +49,8 @@ const PAGE_ROUTES = [
   { id: 'page-monitor', label: '实时监控', href: '/admin/monitor', hint: '/admin/monitor', icon: Activity },
   { id: 'page-posts', label: '文章管理', href: '/admin/posts', hint: '/admin/posts', icon: FileText },
   { id: 'page-assets', label: '素材库', href: '/admin/assets', hint: '/admin/assets', icon: FolderOpen },
+  { id: 'page-comments', label: '评论管理', href: '/admin/comments', hint: '/admin/comments', icon: MessageSquare },
+  { id: 'page-links', label: '友链管理', href: '/admin/links', hint: '/admin/links', icon: Link2 },
   { id: 'page-ai', label: 'AI 工作台', href: '/admin/ai', hint: '/admin/ai', icon: Bot },
   { id: 'page-mcp', label: 'MCP 授权', href: '/admin/mcp', hint: '/admin/mcp', icon: KeyRound },
   { id: 'page-import', label: '导入文章', href: '/admin/posts/import', hint: '/admin/posts/import', icon: Upload },
@@ -131,6 +135,14 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
           hint: '写新稿件',
           keywords: '新建文章 create post new 写文章',
           onSelect: () => navigateTo('/admin/posts/new'),
+        },
+        {
+          id: 'action-new-link',
+          group: 'actions',
+          label: '新增友链',
+          hint: '添加友链',
+          keywords: '新增友链 add friend link 友链 互链',
+          onSelect: () => navigateTo('/admin/links?action=new'),
         },
         {
           id: 'action-toggle-theme',
@@ -232,6 +244,7 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
 
   const renderGroupIcon = (item: PaletteItem) => {
     if (item.id === 'action-new-post') return <FilePlus2 className="size-4 text-primary" aria-hidden="true" />
+    if (item.id === 'action-new-link') return <Link2 className="size-4 text-primary" aria-hidden="true" />
     if (item.id === 'action-toggle-theme') {
       return (
         <>

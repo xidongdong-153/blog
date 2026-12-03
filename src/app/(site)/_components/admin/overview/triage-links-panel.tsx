@@ -1,13 +1,13 @@
 'use client'
 
 import type { AdminPendingFriendLink } from '@/server/modules/admin/admin.types'
+import type { ApiResponse } from '@/server/shared/response'
 import { Check, CheckCircle2, ExternalLink, Eye, Globe, Mail, X } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useState } from 'react'
 import { toast } from 'sonner'
 import { Button } from '@/app/(site)/_components/admin/ui/button'
-import { AdminCallout } from '@/app/(site)/_components/admin/ui/callout'
 import { SideDrawer } from '@/app/(site)/_components/admin/ui/side-drawer'
 import { StatusPill } from '@/app/(site)/_components/admin/ui/status-pill'
 import { formatDate, formatRelativeTime } from '@/lib/date'
@@ -27,23 +27,24 @@ export function TriageLinksPanel({ links, totalPendingCount, onReviewed }: Triag
   const [detailItem, setDetailItem] = useState<AdminPendingFriendLink | null>(null)
 
   const handleReview = async (item: AdminPendingFriendLink, action: 'approve' | 'reject') => {
-    if (!item.reviewToken || submitting?.id === item.id) return
+    if (submitting?.id === item.id) return
 
     setSubmitting({ id: item.id, action })
     try {
-      const response = await fetch('/api/links/review', {
+      const response = await fetch(`/api/admin/links/${item.id}/review`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ token: item.reviewToken, action }),
+        body: JSON.stringify({ action, notifyEmail: true }),
       })
 
-      const payload = (await response.json().catch(() => null)) as {
-        success?: boolean
-        message?: string
-        error?: string
-      } | null
+      const payload = (await response.json().catch(() => null)) as ApiResponse<{
+        id: number
+        status: string
+        message: string
+        emailStatus: 'sent' | 'mocked' | 'skipped' | 'failed'
+      }> | null
 
-      if (!response.ok || !payload?.success) {
+      if (!response.ok || !payload?.success || !payload.data) {
         throw new Error(payload?.error || '审核操作失败，请稍后重试')
       }
 
@@ -52,8 +53,11 @@ export function TriageLinksPanel({ links, totalPendingCount, onReviewed }: Triag
         setDetailItem(null)
       }
       toast.success(
-        payload.message || (action === 'approve' ? `已通过「${item.name}」的友链申请` : `已拒绝「${item.name}」`),
+        payload.data.message || (action === 'approve' ? `已通过「${item.name}」的友链申请` : `已拒绝「${item.name}」`),
       )
+      if (payload.data.emailStatus === 'failed') {
+        toast.warning('审核已生效，但结果通知邮件发送失败')
+      }
       router.refresh()
     } catch (err) {
       toast.error(err instanceof Error ? err.message : '审核操作失败，请稍后重试')
@@ -73,7 +77,7 @@ export function TriageLinksPanel({ links, totalPendingCount, onReviewed }: Triag
           <p className="text-xs text-muted-foreground">新的互链申请会出现在这里等待确认。</p>
         </div>
         <Button asChild variant="outline" size="sm">
-          <Link href="/links">查看全部友链</Link>
+          <Link href="/admin/links">前往友链管理</Link>
         </Button>
       </div>
     )
@@ -124,40 +128,31 @@ export function TriageLinksPanel({ links, totalPendingCount, onReviewed }: Triag
               )}
 
               <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
-                {item.reviewToken ? (
-                  <div className="flex flex-wrap items-center gap-1.5">
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={isBusy}
-                      pending={isApproving}
-                      onClick={() => handleReview(item, 'approve')}
-                      className="h-8 px-2.5"
-                    >
-                      <Check className="size-3.5" aria-hidden="true" />
-                      通过
-                    </Button>
-                    <Button
-                      type="button"
-                      variant="outline"
-                      size="sm"
-                      disabled={isBusy}
-                      pending={isRejecting}
-                      onClick={() => handleReview(item, 'reject')}
-                      className="h-8 px-2.5"
-                    >
-                      <X className="size-3.5" aria-hidden="true" />
-                      拒绝
-                    </Button>
-                  </div>
-                ) : (
-                  <div className="flex flex-wrap items-center gap-2 text-xs text-amber-700 dark:text-amber-400">
-                    <span>缺少审批凭证，无法就地审核</span>
-                    <Link href="/links" className="font-medium underline underline-offset-4 hover:text-primary">
-                      前往友链页
-                    </Link>
-                  </div>
-                )}
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <Button
+                    type="button"
+                    size="sm"
+                    disabled={isBusy}
+                    pending={isApproving}
+                    onClick={() => handleReview(item, 'approve')}
+                    className="h-8 px-2.5"
+                  >
+                    <Check className="size-3.5" aria-hidden="true" />
+                    通过
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="outline"
+                    size="sm"
+                    disabled={isBusy}
+                    pending={isRejecting}
+                    onClick={() => handleReview(item, 'reject')}
+                    className="h-8 px-2.5"
+                  >
+                    <X className="size-3.5" aria-hidden="true" />
+                    拒绝
+                  </Button>
+                </div>
 
                 <Button
                   type="button"
@@ -180,8 +175,8 @@ export function TriageLinksPanel({ links, totalPendingCount, onReviewed }: Triag
           <span>
             当前展示最新 {links.length} 条，共 {totalPendingCount} 条待审
           </span>
-          <Link href="/links" className="font-medium text-primary underline-offset-4 hover:underline">
-            前往友链页查看全部
+          <Link href="/admin/links" className="font-medium text-primary underline-offset-4 hover:underline">
+            前往友链管理查看全部
           </Link>
         </div>
       )}
@@ -198,33 +193,27 @@ export function TriageLinksPanel({ links, totalPendingCount, onReviewed }: Triag
         width="md"
         footer={
           detailItem ? (
-            detailItem.reviewToken ? (
-              <>
-                <Button
-                  type="button"
-                  variant="outline"
-                  size="sm"
-                  disabled={submitting?.id === detailItem.id}
-                  pending={submitting?.id === detailItem.id && submitting.action === 'reject'}
-                  onClick={() => handleReview(detailItem, 'reject')}
-                >
-                  拒绝申请
-                </Button>
-                <Button
-                  type="button"
-                  size="sm"
-                  disabled={submitting?.id === detailItem.id}
-                  pending={submitting?.id === detailItem.id && submitting.action === 'approve'}
-                  onClick={() => handleReview(detailItem, 'approve')}
-                >
-                  通过申请
-                </Button>
-              </>
-            ) : (
-              <Button asChild variant="outline" size="sm">
-                <Link href="/links">前往友链页处理</Link>
+            <>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                disabled={submitting?.id === detailItem.id}
+                pending={submitting?.id === detailItem.id && submitting.action === 'reject'}
+                onClick={() => handleReview(detailItem, 'reject')}
+              >
+                拒绝申请
               </Button>
-            )
+              <Button
+                type="button"
+                size="sm"
+                disabled={submitting?.id === detailItem.id}
+                pending={submitting?.id === detailItem.id && submitting.action === 'approve'}
+                onClick={() => handleReview(detailItem, 'approve')}
+              >
+                通过申请
+              </Button>
+            </>
           ) : undefined
         }
       >
@@ -238,16 +227,6 @@ export function TriageLinksPanel({ links, totalPendingCount, onReviewed }: Triag
                 {formatRelativeTime(detailItem.createdAt)}
               </span>
             </div>
-
-            {!detailItem.reviewToken && (
-              <AdminCallout tone="warn" title="缺少审批令牌">
-                该记录未包含可用的 <code className="font-mono">reviewToken</code>，无法直接通过接口完成审核，请前往{' '}
-                <Link href="/links" className="font-medium text-primary underline underline-offset-4">
-                  友链页
-                </Link>{' '}
-                确认状态。
-              </AdminCallout>
-            )}
 
             <dl className="space-y-3 rounded-lg border border-hair bg-muted/25 p-3.5 text-xs">
               <div className="space-y-1">

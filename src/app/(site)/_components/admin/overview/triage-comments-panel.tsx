@@ -101,7 +101,7 @@ export function TriageCommentsPanel({ comments, onTogglePinned, onDeleted }: Tri
           <p className="text-xs text-muted-foreground">读者发表的评论与回复会显示在这里。</p>
         </div>
         <Button asChild variant="outline" size="sm">
-          <Link href="/blog">浏览公开文章</Link>
+          <Link href="/admin/comments">前往评论管理</Link>
         </Button>
       </div>
     )
@@ -219,7 +219,7 @@ export function TriageCommentsPanel({ comments, onTogglePinned, onDeleted }: Tri
                 <p>
                   确认后将对{' '}
                   <strong className="font-medium text-foreground">{deleteTarget?.authorName || '访客'}</strong>{' '}
-                  的评论执行软删除：清空评论正文并从公开文章评论区隐藏，同时取消置顶状态，操作后无法在后台恢复。
+                  的评论执行软删除并从公开文章评论区隐藏，同时取消置顶状态。如需恢复或彻底删除，可前往评论管理页处理。
                 </p>
                 {deleteTarget && (
                   <div className="rounded-lg border border-hair bg-muted/35 p-3 text-foreground">

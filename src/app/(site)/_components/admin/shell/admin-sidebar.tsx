@@ -10,6 +10,8 @@ import {
   FolderOpen,
   KeyRound,
   LayoutDashboard,
+  Link2,
+  MessageSquare,
   PanelLeftClose,
   PanelLeftOpen,
   X,
@@ -55,7 +57,7 @@ const HEALTH_LABEL = {
 } as const
 
 /**
- * 后台左侧轨道导航：品牌标识、三组主导航与待办角标、健康入口、主题切换与主站返回。
+ * 后台左侧轨道导航：品牌标识、四组主导航与待办角标、健康入口、主题切换与主站返回。
  */
 export function AdminSidebar({
   data,
@@ -79,8 +81,6 @@ export function AdminSidebar({
           label: '总览',
           icon: LayoutDashboard,
           matchExact: true,
-          badge: badges.pendingFriendsCount > 0 ? badges.pendingFriendsCount : undefined,
-          badgeTitle: `待审友链 ${badges.pendingFriendsCount}`,
         },
         {
           href: '/admin/monitor',
@@ -106,6 +106,23 @@ export function AdminSidebar({
           href: '/admin/assets',
           label: '素材库',
           icon: FolderOpen,
+        },
+      ],
+    },
+    {
+      label: '社区与互动',
+      items: [
+        {
+          href: '/admin/comments',
+          label: '评论',
+          icon: MessageSquare,
+        },
+        {
+          href: '/admin/links',
+          label: '友链',
+          icon: Link2,
+          badge: badges.pendingFriendsCount > 0 ? badges.pendingFriendsCount : undefined,
+          badgeTitle: `待审友链 ${badges.pendingFriendsCount}`,
         },
       ],
     },
@@ -172,7 +189,7 @@ export function AdminSidebar({
           )}
         </div>
 
-        {/* 3 组主导航 */}
+        {/* 4 组主导航 */}
         <nav aria-label="后台导航" className="space-y-4 p-2">
           {groups.map((group) => (
             <div key={group.label} className="space-y-1">
@@ -206,7 +223,7 @@ export function AdminSidebar({
                         <span
                           className={cn(
                             'rounded-full px-1.5 py-0.5 font-mono text-[11px] leading-none tabular-nums',
-                            item.href === '/admin'
+                            item.href === '/admin/links'
                               ? 'bg-amber-700/12 text-amber-700 dark:bg-amber-400/15 dark:text-amber-400'
                               : 'bg-muted text-muted-foreground',
                           )}

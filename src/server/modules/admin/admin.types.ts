@@ -123,7 +123,6 @@ export interface AdminPendingFriendLink {
   email: string
   description: string
   hasAddedUs: boolean
-  reviewToken: string | null
   createdAt: string
 }
 

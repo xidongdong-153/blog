@@ -330,6 +330,199 @@ export async function sendFriendApplyEmail(payload: FriendApplyPayload): Promise
 }
 
 /**
+ * 友链审核结果通知数据载荷（发送给申请者）
+ */
+export interface FriendReviewResultPayload {
+  /** 申请者邮箱，即收件人 */
+  email: string
+  nickname: string
+  siteName: string
+  siteUrl: string
+  status: 'approved' | 'rejected'
+  /** 婉拒时可选的原因说明 */
+  reason?: string
+}
+
+/**
+ * 渲染友链审核结果的出版物风格 HTML 邮件
+ */
+export function renderFriendReviewResultEmail(payload: FriendReviewResultPayload): string {
+  const approved = payload.status === 'approved'
+  const safeNickname = escapeHtml(payload.nickname.trim())
+  const safeSiteName = escapeHtml(payload.siteName.trim())
+  const safeSiteUrl = escapeHtml(payload.siteUrl.trim())
+  const safeReason = payload.reason?.trim() ? escapeHtml(payload.reason.trim()) : ''
+  const safeTime = formatEmailTime()
+  const linksUrl = `${siteConfig.url}/links`
+
+  const eyebrow = approved ? '// 友链审核 · FRIEND_LINK_APPROVED' : '// 友链审核 · FRIEND_LINK_DECLINED'
+  const heading = approved ? `「${safeSiteName}」已通过友链申请` : `关于「${safeSiteName}」的友链申请`
+  const lead = approved
+    ? `${safeNickname}，你好：你在 ${siteConfig.title} 提交的友链申请已通过审核，站点现已在友链页展示。`
+    : `${safeNickname}，你好：感谢你在 ${siteConfig.title} 提交友链申请，这次暂未能通过，抱歉。`
+  const badge = approved
+    ? '<span style="display: inline-block; padding: 2px 8px; border-radius: 4px; background-color: #dcfce7; color: #15803d; font-size: 12px; font-weight: 600;">已通过</span>'
+    : '<span style="display: inline-block; padding: 2px 8px; border-radius: 4px; background-color: #f4f4f5; color: #52525b; font-size: 12px; font-weight: 600;">未通过</span>'
+
+  const reasonHtml =
+    !approved && safeReason
+      ? `<tr>
+      <td style="padding: 0 28px 16px 28px;">
+        <div style="font-family: ui-monospace, Menlo, monospace; font-size: 11px; text-transform: uppercase; color: #71717a; margin-bottom: 6px;">// 说明</div>
+        <div style="padding: 12px 14px; background-color: #fafaf8; border-left: 3px solid #d4d4d8; border-radius: 4px; font-size: 13px; color: #3f3f46; white-space: pre-wrap; word-break: break-word;">${safeReason}</div>
+      </td>
+    </tr>`
+      : ''
+
+  const actionHtml = approved
+    ? `<tr>
+      <td style="padding: 8px 28px 28px 28px;">
+        <table role="presentation" border="0" cellpadding="0" cellspacing="0">
+          <tr>
+            <td style="border-radius: 6px; background-color: #18181b; text-align: center;">
+              <a href="${linksUrl}" target="_blank" rel="noopener noreferrer" style="display: inline-block; padding: 10px 18px; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; font-size: 13px; font-weight: 600; color: #ffffff; text-decoration: none; border-radius: 6px;">查看友链页</a>
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>`
+    : '<tr><td style="padding: 0 28px 28px 28px; font-size: 13px; color: #71717a;">如有疑问，可直接回复此邮件，我会尽快回复你。</td></tr>'
+
+  return `<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>${approved ? '友链申请已通过' : '友链申请结果'}</title>
+</head>
+<body style="margin: 0; padding: 32px 16px; background-color: #f7f7f5; font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif; color: #18181b; line-height: 1.5; -webkit-font-smoothing: antialiased;">
+  <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="max-width: 580px; margin: 0 auto; background-color: #ffffff; border: 1px solid #e5e5e0; border-radius: 8px; overflow: hidden; box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);">
+    <tr>
+      <td style="padding: 28px 28px 20px 28px; border-bottom: 1px solid #f0f0ed;">
+        <div style="font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; font-size: 11px; letter-spacing: 0.06em; color: #71717a; text-transform: uppercase; margin-bottom: 6px;">
+          ${eyebrow}
+        </div>
+        <h1 style="font-family: 'Newsreader', Georgia, 'Times New Roman', serif; font-size: 24px; font-weight: 500; color: #18181b; margin: 0 0 6px 0; line-height: 1.3;">
+          ${heading}
+        </h1>
+        <p style="margin: 0; font-size: 13px; color: #71717a; line-height: 1.5;">
+          ${lead}
+        </p>
+      </td>
+    </tr>
+    <tr>
+      <td style="padding: 24px 28px 16px 28px;">
+        <table role="presentation" width="100%" border="0" cellpadding="0" cellspacing="0" style="font-size: 13px;">
+          <tr>
+            <td style="padding: 8px 0; color: #71717a; font-family: ui-monospace, Menlo, monospace; font-size: 11px; text-transform: uppercase; width: 90px; vertical-align: top;">// 站点名</td>
+            <td style="padding: 8px 0; color: #18181b; font-weight: 500;">${safeSiteName}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #71717a; font-family: ui-monospace, Menlo, monospace; font-size: 11px; text-transform: uppercase; vertical-align: top;">// 网址</td>
+            <td style="padding: 8px 0;"><a href="${safeSiteUrl}" target="_blank" rel="noopener noreferrer" style="color: #2563eb; text-decoration: none; word-break: break-all;">${safeSiteUrl}</a></td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #71717a; font-family: ui-monospace, Menlo, monospace; font-size: 11px; text-transform: uppercase; vertical-align: top;">// 结果</td>
+            <td style="padding: 8px 0;">${badge}</td>
+          </tr>
+          <tr>
+            <td style="padding: 8px 0; color: #71717a; font-family: ui-monospace, Menlo, monospace; font-size: 11px; text-transform: uppercase; vertical-align: top;">// 时间</td>
+            <td style="padding: 8px 0; color: #52525b; font-family: ui-monospace, Menlo, monospace; font-size: 12px;">${safeTime}</td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+    ${reasonHtml}
+    ${actionHtml}
+    <tr>
+      <td style="padding: 16px 28px; background-color: #fafafa; border-top: 1px solid #f0f0ed; font-family: ui-monospace, Menlo, monospace; font-size: 11px; color: #a1a1aa; text-align: center;">
+        ${siteConfig.title} 友链通知系统 · <a href="${siteConfig.url}" style="color: #71717a; text-decoration: none;">${siteConfig.url}</a>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`
+}
+
+/**
+ * 渲染纯文本版本的友链审核结果
+ */
+export function renderFriendReviewResultText(payload: FriendReviewResultPayload): string {
+  const approved = payload.status === 'approved'
+  const reason = payload.reason?.trim()
+  const lines = [
+    approved ? `// 友链审核 · 「${payload.siteName}」已通过` : `// 友链审核 · 「${payload.siteName}」未通过`,
+    '',
+    `${payload.nickname}，你好：`,
+    approved
+      ? `你在 ${siteConfig.title} 提交的友链申请已通过审核，站点现已在友链页展示。`
+      : `感谢你在 ${siteConfig.title} 提交友链申请，这次暂未能通过，抱歉。`,
+    '',
+    `站点名：${payload.siteName}`,
+    `网址：${payload.siteUrl}`,
+    `结果：${approved ? '已通过' : '未通过'}`,
+    `时间：${formatEmailTime()}`,
+    !approved && reason ? `\n// 说明：\n${reason}` : '',
+    approved ? `\n友链页：${siteConfig.url}/links` : '\n如有疑问，可直接回复此邮件。',
+    `\n---\n此邮件由 ${siteConfig.title} 自动发出 · ${siteConfig.url}`,
+  ]
+  return lines.filter((line) => line !== '').join('\n')
+}
+
+/**
+ * 向申请者发送友链审核结果通知。
+ * 未配置 RESEND_API_KEY 时降级为模拟成功；失败只返回 error，不抛出，避免阻塞审核主流程。
+ */
+export async function sendFriendReviewResultEmail(payload: FriendReviewResultPayload): Promise<EmailSendResult> {
+  const apiKey = process.env.RESEND_API_KEY?.trim()
+  const recipient = payload.email.trim()
+
+  if (!apiKey) {
+    if (process.env.NODE_ENV !== 'production') {
+      console.info(
+        `[FriendReview Email Mock] 未检测到 RESEND_API_KEY，模拟发送「${payload.siteName}」审核结果（${payload.status}）`,
+      )
+    }
+    return { success: true, mocked: true }
+  }
+
+  try {
+    const html = renderFriendReviewResultEmail(payload)
+    const text = renderFriendReviewResultText(payload)
+    const fromAddress = process.env.RESEND_FROM_EMAIL?.trim() || '喜东东小站 <onboarding@resend.dev>'
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from: fromAddress,
+        to: [recipient],
+        subject:
+          payload.status === 'approved'
+            ? `[友链审核] 「${payload.siteName}」已通过`
+            : `[友链审核] 关于「${payload.siteName}」的申请结果`,
+        html,
+        text,
+      }),
+    })
+
+    if (!response.ok) {
+      const errorText = await response.text()
+      console.error('[FriendReview Email] Resend API 请求失败:', response.status, errorText)
+      return { success: false, error: `邮件服务响应异常 (${response.status})` }
+    }
+
+    return { success: true }
+  } catch (err) {
+    const errorMsg = err instanceof Error ? err.message : '未知网络错误'
+    console.error('[FriendReview Email] 投递失败:', errorMsg)
+    return { success: false, error: errorMsg }
+  }
+}
+
+/**
  * 评论通知数据载荷
  */
 export interface CommentNotifyPayload {

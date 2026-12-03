@@ -8,7 +8,9 @@ import { summaryConfigRoute } from './modules/ai/text-model/summary-config.route
 import { assetsRoute, publicAiAssetsRoute } from './modules/assets/assets.route'
 import { authConfigRoute } from './modules/auth/auth-config.route'
 import { authRoute } from './modules/auth/auth.route'
+import { adminCommentsRoute } from './modules/comments/comments.admin.route'
 import { commentsRoute } from './modules/comments/comments.route'
+import { adminLinksRoute } from './modules/links/links.admin.route'
 import { linksRoute } from './modules/links/links.route'
 import { mcpRoute } from './modules/mcp/mcp.route'
 import { postsRoute } from './modules/posts/posts.route'
@@ -21,6 +23,8 @@ export function createApp() {
     .basePath('/api')
     .route('/system', systemRoute)
     .route('/admin/posts', postsRoute)
+    .route('/admin/links', adminLinksRoute)
+    .route('/admin/comments', adminCommentsRoute)
     .route('/admin', adminRoute)
     .route('/presence', presenceRoute)
     .route('/links', linksRoute)

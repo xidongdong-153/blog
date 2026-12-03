@@ -1,4 +1,15 @@
+import type { SQL } from 'drizzle-orm'
 import type {
+  AdminCommentItem,
+  AdminCommentList,
+  AdminCommentListQuery,
+  AdminCommentPostOption,
+  AdminCommentStatus,
+  AdminCommentStatusCounts,
+  AdminCommentThread,
+  AdminReplyInput,
+  AdminReplyResult,
+  BatchDeleteCommentsResult,
   CommentAuthor,
   CommentDeletePreview,
   CommentItemView,
@@ -8,16 +19,19 @@ import type {
   CreateCommentInput,
   CreateCommentResult,
   DeleteCommentResult,
+  HardDeleteCommentResult,
+  RestoreCommentResult,
   TogglePinResult,
 } from './comments.types'
 import crypto from 'node:crypto'
-import { and, eq, inArray, isNull } from 'drizzle-orm'
+import { and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm'
 import { getAllBlogPosts, getBlogPost, resolvePostCommentKey } from '@/lib/content'
 import { db } from '@/server/infra/db/client'
 import { account, user } from '@/server/infra/db/schema/auth'
 import { comments } from '@/server/infra/db/schema/comments'
 import { sendCommentNotifyEmail } from '@/server/infra/email'
 import { isSiteAdmin } from '@/server/modules/auth/auth.service'
+import { ADMIN_COMMENT_BATCH_LIMIT, ADMIN_COMMENT_PAGE_SIZE } from './comments.types'
 
 export class CommentServiceError extends Error {
   statusCode: 400 | 401 | 403 | 404 | 500
@@ -31,6 +45,18 @@ export class CommentServiceError extends Error {
 
 function hashToken(token: string): string {
   return crypto.createHash('sha256').update(token.trim()).digest('hex')
+}
+
+/** 软删除只打删除标记并失效凭证，保留原正文以便站长恢复；前台按 deletedAt 脱敏。 */
+function buildSoftDeletePatch() {
+  const now = new Date()
+  return {
+    isPinned: false,
+    deleteTokenHash: null,
+    tokenExpiresAt: null,
+    deletedAt: now,
+    updatedAt: now,
+  }
 }
 
 /**
@@ -65,6 +91,8 @@ export async function getCommentsBySlug(
       authorId: user.id,
       authorName: user.name,
       authorImage: user.image,
+      authorEmail: user.email,
+      authorEmailVerified: user.emailVerified,
     })
     .from(comments)
     .innerJoin(user, eq(comments.userId, user.id))
@@ -98,7 +126,7 @@ export async function getCommentsBySlug(
       name: c.authorName,
       image: c.authorImage,
       providers: Array.from(new Set(rawProviders)).sort(),
-      isOwner: isSiteAdmin(c.authorName === '站长本人' ? process.env.ADMIN_EMAIL : undefined),
+      isOwner: isSiteAdmin({ email: c.authorEmail, emailVerified: c.authorEmailVerified }),
     }
   }
 
@@ -372,17 +400,7 @@ export async function softDeleteCommentByOwner(commentId: number, isOwner: boole
     return { success: true }
   }
 
-  await db
-    .update(comments)
-    .set({
-      content: '',
-      isPinned: false,
-      deleteTokenHash: null,
-      tokenExpiresAt: null,
-      deletedAt: new Date(),
-      updatedAt: new Date(),
-    })
-    .where(eq(comments.id, commentId))
+  await db.update(comments).set(buildSoftDeletePatch()).where(eq(comments.id, commentId))
 
   return { success: true }
 }
@@ -470,17 +488,401 @@ export async function confirmDeleteCommentByToken(token: string): Promise<Delete
     throw new CommentServiceError(400, '删除凭证已过期或无效')
   }
 
-  await db
-    .update(comments)
-    .set({
-      content: '',
+  await db.update(comments).set(buildSoftDeletePatch()).where(eq(comments.id, comment.id))
+
+  return { success: true }
+}
+
+// ---------------------------------------------------------------------------
+// 站长后台评论管理
+// ---------------------------------------------------------------------------
+
+interface AdminCommentRow {
+  id: number
+  targetKey: string
+  parentId: number | null
+  replyToId: number | null
+  content: string
+  isPinned: boolean
+  deletedAt: Date | null
+  createdAt: Date
+  updatedAt: Date
+  authorId: string
+  authorName: string
+  authorEmail: string
+  authorEmailVerified: boolean
+  authorImage: string | null
+}
+
+const adminCommentSelection = {
+  id: comments.id,
+  targetKey: comments.targetKey,
+  parentId: comments.parentId,
+  replyToId: comments.replyToId,
+  content: comments.content,
+  isPinned: comments.isPinned,
+  deletedAt: comments.deletedAt,
+  createdAt: comments.createdAt,
+  updatedAt: comments.updatedAt,
+  authorId: user.id,
+  authorName: user.name,
+  authorEmail: user.email,
+  authorEmailVerified: user.emailVerified,
+  authorImage: user.image,
+}
+
+type PostLookup = Map<string, { title: string; slug: string }>
+
+async function loadPostLookup(): Promise<PostLookup> {
+  const posts = await getAllBlogPosts()
+  const lookup: PostLookup = new Map()
+  for (const post of posts) {
+    lookup.set(resolvePostCommentKey(post), { title: post.title, slug: post.slug })
+  }
+  return lookup
+}
+
+function canRestoreComment(row: { deletedAt: Date | null; content: string }): boolean {
+  return Boolean(row.deletedAt && row.content.trim().length > 0)
+}
+
+/** 批量补齐回复数与被回复对象，组装后台评论视图。 */
+async function hydrateAdminComments(rows: AdminCommentRow[], postLookup: PostLookup): Promise<AdminCommentItem[]> {
+  if (rows.length === 0) return []
+
+  const topIds = rows.filter((row) => row.parentId === null).map((row) => row.id)
+  const replyCountMap = new Map<number, number>()
+  if (topIds.length > 0) {
+    const counted = await db
+      .select({ parentId: comments.parentId, count: sql<number>`count(*)` })
+      .from(comments)
+      .where(inArray(comments.parentId, topIds))
+      .groupBy(comments.parentId)
+    for (const item of counted) {
+      if (item.parentId !== null) replyCountMap.set(item.parentId, Number(item.count))
+    }
+  }
+
+  const replyTargetIds = Array.from(
+    new Set(rows.flatMap((row) => (row.parentId === null ? [] : [row.replyToId ?? row.parentId]))),
+  )
+  const replyTargetMap = new Map<number, { id: string; name: string }>()
+  if (replyTargetIds.length > 0) {
+    const targets = await db
+      .select({ id: comments.id, authorId: user.id, authorName: user.name })
+      .from(comments)
+      .innerJoin(user, eq(comments.userId, user.id))
+      .where(inArray(comments.id, replyTargetIds))
+    for (const target of targets) {
+      replyTargetMap.set(target.id, { id: target.authorId, name: target.authorName })
+    }
+  }
+
+  return rows.map((row) => {
+    const post = postLookup.get(row.targetKey)
+    const isDeleted = Boolean(row.deletedAt)
+    return {
+      id: row.id,
+      targetKey: row.targetKey,
+      postTitle: post?.title ?? row.targetKey,
+      postSlug: post?.slug ?? '',
+      parentId: row.parentId,
+      replyToId: row.replyToId,
+      replyToUser: row.parentId === null ? null : (replyTargetMap.get(row.replyToId ?? row.parentId) ?? null),
+      author: {
+        id: row.authorId,
+        name: row.authorName,
+        email: row.authorEmail,
+        image: row.authorImage,
+        isOwner: isSiteAdmin({ email: row.authorEmail, emailVerified: row.authorEmailVerified }),
+      },
+      content: row.content,
+      isPinned: !isDeleted && row.parentId === null && row.isPinned,
+      deleted: isDeleted,
+      deletedAt: row.deletedAt ? row.deletedAt.toISOString() : null,
+      canRestore: canRestoreComment(row),
+      replyCount: row.parentId === null ? (replyCountMap.get(row.id) ?? 0) : 0,
+      createdAt: row.createdAt.toISOString(),
+      updatedAt: row.updatedAt.toISOString(),
+    }
+  })
+}
+
+function buildAdminFilterConditions(query: Omit<AdminCommentListQuery, 'status' | 'page'>): SQL[] {
+  const conditions: SQL[] = []
+  if (query.targetKey) conditions.push(eq(comments.targetKey, query.targetKey))
+  if (query.type === 'top') conditions.push(isNull(comments.parentId))
+  if (query.type === 'reply') conditions.push(isNotNull(comments.parentId))
+  const needle = query.q?.trim().toLowerCase()
+  if (needle) {
+    const keyword = or(
+      sql`instr(lower(${comments.content}), ${needle}) > 0`,
+      sql`instr(lower(${user.name}), ${needle}) > 0`,
+      sql`instr(lower(${user.email}), ${needle}) > 0`,
+    )
+    if (keyword) conditions.push(keyword)
+  }
+  return conditions
+}
+
+function buildAdminStatusCondition(status: AdminCommentStatus): SQL | undefined {
+  switch (status) {
+    case 'active':
+      return isNull(comments.deletedAt)
+    case 'pinned':
+      return and(isNull(comments.deletedAt), isNull(comments.parentId), eq(comments.isPinned, true))
+    case 'deleted':
+      return isNotNull(comments.deletedAt)
+    default:
+      return undefined
+  }
+}
+
+/**
+ * 后台评论列表：状态计数随文章、层级、关键词筛选联动，分页固定每页 20 条。
+ */
+export async function getAdminCommentList(query: AdminCommentListQuery): Promise<AdminCommentList> {
+  const filters = buildAdminFilterConditions(query)
+  const page = Math.max(1, Math.floor(query.page) || 1)
+
+  const [countRow] = await db
+    .select({
+      all: sql<number>`count(*)`,
+      active: sql<number>`coalesce(sum(case when ${comments.deletedAt} is null then 1 else 0 end), 0)`,
+      pinned: sql<number>`coalesce(sum(case when ${comments.deletedAt} is null and ${comments.parentId} is null and ${comments.isPinned} = 1 then 1 else 0 end), 0)`,
+      deleted: sql<number>`coalesce(sum(case when ${comments.deletedAt} is not null then 1 else 0 end), 0)`,
+    })
+    .from(comments)
+    .innerJoin(user, eq(comments.userId, user.id))
+    .where(and(...filters))
+
+  const counts: AdminCommentStatusCounts = {
+    active: Number(countRow?.active ?? 0),
+    pinned: Number(countRow?.pinned ?? 0),
+    deleted: Number(countRow?.deleted ?? 0),
+    all: Number(countRow?.all ?? 0),
+  }
+  const total = counts[query.status]
+  const totalPages = Math.max(1, Math.ceil(total / ADMIN_COMMENT_PAGE_SIZE))
+
+  const statusCondition = buildAdminStatusCondition(query.status)
+  const rows: AdminCommentRow[] = await db
+    .select(adminCommentSelection)
+    .from(comments)
+    .innerJoin(user, eq(comments.userId, user.id))
+    .where(and(...filters, ...(statusCondition ? [statusCondition] : [])))
+    .orderBy(desc(comments.createdAt), desc(comments.id))
+    .limit(ADMIN_COMMENT_PAGE_SIZE)
+    .offset((page - 1) * ADMIN_COMMENT_PAGE_SIZE)
+
+  const postLookup = await loadPostLookup()
+  const grouped = await db
+    .select({ targetKey: comments.targetKey, count: sql<number>`count(*)` })
+    .from(comments)
+    .groupBy(comments.targetKey)
+
+  const posts: AdminCommentPostOption[] = grouped
+    .map((item) => {
+      const post = postLookup.get(item.targetKey)
+      return {
+        targetKey: item.targetKey,
+        title: post?.title ?? item.targetKey,
+        slug: post?.slug ?? '',
+        count: Number(item.count),
+      }
+    })
+    .sort((a, b) => b.count - a.count || a.title.localeCompare(b.title, 'zh-CN'))
+
+  return {
+    items: await hydrateAdminComments(rows, postLookup),
+    total,
+    page,
+    pageSize: ADMIN_COMMENT_PAGE_SIZE,
+    totalPages,
+    counts,
+    posts,
+  }
+}
+
+/**
+ * 根据任意评论定位所在楼层，返回顶级评论与全部平铺回复（含软删原正文）。
+ */
+export async function getAdminCommentThread(commentId: number): Promise<AdminCommentThread> {
+  const target = await db
+    .select({ id: comments.id, parentId: comments.parentId })
+    .from(comments)
+    .where(eq(comments.id, commentId))
+    .get()
+  if (!target) throw new CommentServiceError(404, '评论不存在')
+
+  const rootId = target.parentId ?? target.id
+  const rootRow: AdminCommentRow | undefined = await db
+    .select(adminCommentSelection)
+    .from(comments)
+    .innerJoin(user, eq(comments.userId, user.id))
+    .where(eq(comments.id, rootId))
+    .get()
+  if (!rootRow) throw new CommentServiceError(404, '所在楼层的顶级评论不存在')
+
+  const replyRows: AdminCommentRow[] = await db
+    .select(adminCommentSelection)
+    .from(comments)
+    .innerJoin(user, eq(comments.userId, user.id))
+    .where(eq(comments.parentId, rootId))
+    .orderBy(asc(comments.createdAt), asc(comments.id))
+
+  const postLookup = await loadPostLookup()
+  const [root, ...replies] = await hydrateAdminComments([rootRow, ...replyRows], postLookup)
+
+  return {
+    targetKey: root.targetKey,
+    postTitle: root.postTitle,
+    postSlug: root.postSlug,
+    focusId: commentId,
+    root,
+    replies,
+  }
+}
+
+/**
+ * 恢复软删除评论（不自动恢复置顶）。历史上已清空正文的记录无法恢复。
+ */
+export async function restoreComment(commentId: number): Promise<RestoreCommentResult> {
+  const comment = await db
+    .select({ id: comments.id, content: comments.content, deletedAt: comments.deletedAt })
+    .from(comments)
+    .where(eq(comments.id, commentId))
+    .get()
+  if (!comment) throw new CommentServiceError(404, '评论不存在')
+  if (!comment.deletedAt) return { id: comment.id, restored: false }
+  if (comment.content.trim() === '') {
+    throw new CommentServiceError(400, '该评论的正文已在历史删除中清空，无法恢复')
+  }
+
+  await db.update(comments).set({ deletedAt: null, updatedAt: new Date() }).where(eq(comments.id, commentId))
+  return { id: comment.id, restored: true }
+}
+
+/**
+ * 彻底删除单条评论：顶级评论级联删除全部回复；回复先解除同楼层对它的 replyToId 引用。
+ */
+export async function hardDeleteComment(commentId: number): Promise<HardDeleteCommentResult> {
+  return db.transaction(async (tx) => {
+    const comment = await tx
+      .select({ id: comments.id, parentId: comments.parentId })
+      .from(comments)
+      .where(eq(comments.id, commentId))
+      .get()
+    if (!comment) throw new CommentServiceError(404, '评论不存在')
+
+    if (comment.parentId === null) {
+      const cascaded = await tx.delete(comments).where(eq(comments.parentId, comment.id)).returning({ id: comments.id })
+      await tx.delete(comments).where(eq(comments.id, comment.id))
+      return { deletedCount: cascaded.length + 1, cascadedReplyCount: cascaded.length }
+    }
+
+    await tx.update(comments).set({ replyToId: null }).where(eq(comments.replyToId, comment.id))
+    await tx.delete(comments).where(eq(comments.id, comment.id))
+    return { deletedCount: 1, cascadedReplyCount: 0 }
+  })
+}
+
+function normalizeBatchIds(ids: number[]): number[] {
+  const unique = Array.from(new Set(ids.filter((id) => Number.isInteger(id) && id > 0)))
+  if (unique.length === 0) throw new CommentServiceError(400, '请至少选择一条评论')
+  if (unique.length > ADMIN_COMMENT_BATCH_LIMIT) {
+    throw new CommentServiceError(400, `单次最多处理 ${ADMIN_COMMENT_BATCH_LIMIT} 条评论`)
+  }
+  return unique
+}
+
+/**
+ * 批量删除评论。soft 仅标记未删除记录并保留正文；hard 在事务内级联删除所选顶级评论的全部回复。
+ */
+export async function batchDeleteComments(rawIds: number[], mode: 'soft' | 'hard'): Promise<BatchDeleteCommentsResult> {
+  const ids = normalizeBatchIds(rawIds)
+
+  if (mode === 'soft') {
+    const affected = await db
+      .update(comments)
+      .set(buildSoftDeletePatch())
+      .where(and(inArray(comments.id, ids), isNull(comments.deletedAt)))
+      .returning({ id: comments.id })
+    return { mode: 'soft', affectedCount: affected.length }
+  }
+
+  const result = await db.transaction(async (tx) => {
+    const selected = await tx
+      .select({ id: comments.id, parentId: comments.parentId })
+      .from(comments)
+      .where(inArray(comments.id, ids))
+    if (selected.length === 0) throw new CommentServiceError(404, '所选评论不存在或已被删除')
+
+    const selectedIds = selected.map((item) => item.id)
+    const topIds = selected.filter((item) => item.parentId === null).map((item) => item.id)
+    const replyIds = selected.filter((item) => item.parentId !== null).map((item) => item.id)
+
+    let cascadedReplyCount = 0
+    if (topIds.length > 0) {
+      const cascaded = await tx
+        .delete(comments)
+        .where(and(inArray(comments.parentId, topIds), notInArray(comments.id, selectedIds)))
+        .returning({ id: comments.id })
+      cascadedReplyCount = cascaded.length
+    }
+
+    if (replyIds.length > 0) {
+      await tx.update(comments).set({ replyToId: null }).where(inArray(comments.replyToId, replyIds))
+    }
+
+    const removed = await tx.delete(comments).where(inArray(comments.id, selectedIds)).returning({ id: comments.id })
+    return { deletedCount: removed.length + cascadedReplyCount, cascadedReplyCount }
+  })
+
+  return { mode: 'hard', ...result }
+}
+
+/**
+ * 站长在后台直接回复：沿用两层平铺规则，不发送通知邮件，也不经过访客频控。
+ */
+export async function createAdminReply(input: AdminReplyInput): Promise<AdminReplyResult> {
+  const trimmed = input.content.trim()
+  if (trimmed.length < 1 || trimmed.length > 1000) {
+    throw new CommentServiceError(400, '回复内容去除首尾空白后长度需在 1 到 1000 字之间')
+  }
+
+  const target = await db
+    .select({
+      id: comments.id,
+      targetKey: comments.targetKey,
+      parentId: comments.parentId,
+      deletedAt: comments.deletedAt,
+    })
+    .from(comments)
+    .where(eq(comments.id, input.targetId))
+    .get()
+  if (!target) throw new CommentServiceError(404, '回复的目标评论不存在')
+  if (target.deletedAt) throw new CommentServiceError(400, '不能回复已被删除的评论')
+
+  const parentId = target.parentId ?? target.id
+  const replyToId = target.parentId === null ? null : target.id
+  const now = new Date()
+
+  const [inserted] = await db
+    .insert(comments)
+    .values({
+      targetKey: target.targetKey,
+      parentId,
+      replyToId,
+      userId: input.userId,
+      content: trimmed,
       isPinned: false,
       deleteTokenHash: null,
       tokenExpiresAt: null,
-      deletedAt: new Date(),
-      updatedAt: new Date(),
+      createdAt: now,
+      updatedAt: now,
     })
-    .where(eq(comments.id, comment.id))
+    .returning({ id: comments.id })
 
-  return { success: true }
+  return { id: inserted.id, parentId, replyToId }
 }

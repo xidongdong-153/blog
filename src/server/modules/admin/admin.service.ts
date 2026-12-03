@@ -260,7 +260,6 @@ async function fetchFriendLinksOverview(targetDb: AppDatabase): Promise<{
           email: friendLinks.email,
           description: friendLinks.description,
           hasAddedUs: friendLinks.hasAddedUs,
-          reviewToken: friendLinks.reviewToken,
           createdAt: friendLinks.createdAt,
         })
         .from(friendLinks)
@@ -280,7 +279,6 @@ async function fetchFriendLinksOverview(targetDb: AppDatabase): Promise<{
       email: row.email,
       description: row.description,
       hasAddedUs: Boolean(row.hasAddedUs),
-      reviewToken: row.reviewToken,
       createdAt: toIsoString(row.createdAt),
     }))
 

@@ -105,10 +105,10 @@ export function AdminOverview({ data }: AdminOverviewProps) {
                 </TabsList>
 
                 <Link
-                  href={activeTab === 'links' ? '/links' : '/blog'}
+                  href={activeTab === 'links' ? '/admin/links' : '/admin/comments'}
                   className="text-xs font-medium text-muted-foreground underline-offset-4 transition-colors hover:text-primary hover:underline"
                 >
-                  {activeTab === 'links' ? '全部友链 ↗' : '公开文章 ↗'}
+                  {activeTab === 'links' ? '全部友链 ↗' : '全部评论 ↗'}
                 </Link>
               </div>
 
