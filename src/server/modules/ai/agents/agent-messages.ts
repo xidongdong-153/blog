@@ -42,7 +42,7 @@ function dynamicToolHistory(name: string, output: unknown): string {
     return `上轮读取了 Skill「${name}」。`
   }
   const result = mcpToolOutputSchema.parse(output)
-  return `上轮 MCP 工具资料：${JSON.stringify(result)}`.slice(0, MAX_AI_MESSAGE_LENGTH)
+  return `上轮 MCP 工具资料：${JSON.stringify(result)}`
 }
 
 export function parseAgentMessages(input: unknown, knownTools: readonly AgentToolDefinition[]): AiAgentMessage[] {

@@ -1,4 +1,5 @@
 import type { AiMcpToolSummary } from '@/lib/ai-capabilities'
+import type { EncryptedCredential } from '@/server/infra/ai/credential-crypto'
 import { sql } from 'drizzle-orm'
 import { index, integer, real, sqliteTable, text, uniqueIndex } from 'drizzle-orm/sqlite-core'
 
@@ -71,6 +72,9 @@ export const aiMcpConnections = sqliteTable('site_ai_mcp_connections', {
   id: text('id').primaryKey(),
   name: text('name').notNull(),
   endpoint: text('endpoint').notNull(),
+  endpointQueryCredential: text('endpoint_query_credential', { mode: 'json' }).$type<
+    Omit<EncryptedCredential, 'mask'>
+  >(),
   enabled: integer('enabled', { mode: 'boolean' }).notNull(),
   status: text('status').$type<'needs_check' | 'ready'>().notNull().default('needs_check'),
   checkedAt: text('checked_at'),

@@ -10,6 +10,7 @@ import { DefaultChatTransport } from 'ai'
 import { useMemo, useRef, useState } from 'react'
 import { MAX_AI_MESSAGE_LENGTH, MAX_AI_MESSAGES, MAX_AI_REQUEST_BYTES } from '@/lib/ai-agent'
 import { AI_AGENT_ID } from '@/lib/ai-article-agent'
+import { aiChatRequestWithoutMcpPayload } from '@/lib/ai-capability-tools'
 import { ApiRequestError } from '@/lib/api-error'
 import { imageMarkdown, publicImageUrl } from '@/lib/assets'
 import { generatedPostDraftSchema } from '@/lib/post-draft'
@@ -212,15 +213,11 @@ export function useAiSession({
       return
     }
     const requestBody = { agentId: agent.id, modelConfigId: modelOverride ?? undefined }
-    if (
-      new TextEncoder().encode(
-        JSON.stringify({
-          ...requestBody,
-          messages: [...chat.messages, { role: 'user', parts: [{ type: 'text', text: payloadText }] }],
-        }),
-      ).length >
-      MAX_AI_REQUEST_BYTES - 1024
-    ) {
+    const limitedRequest = aiChatRequestWithoutMcpPayload({
+      ...requestBody,
+      messages: [...chat.messages, { role: 'user', parts: [{ type: 'text', text: payloadText }] }],
+    })
+    if (new TextEncoder().encode(JSON.stringify(limitedRequest)).length > MAX_AI_REQUEST_BYTES - 1024) {
       setNotice('本次会话上下文过长，请清空后重新发送。')
       return
     }

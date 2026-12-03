@@ -1,11 +1,14 @@
 'use client'
 
 import type { Dispatch, SetStateAction } from 'react'
+import type { AiCapabilityDetailTab } from './ai-capability-detail'
+import type { AiCapabilityEntry, AiCapabilityKind, AiCapabilitySection } from './ai-capability-directory'
 import type { AiCapabilityDraft, AiCapabilityFormError } from './ai-capability-form'
 import type { SiteAiAgentDto } from '@/lib/ai-article-agent'
 import type { AiMcpConnectionDto, AiSkillDto } from '@/lib/ai-capabilities'
-import { Plus, Trash2 } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { ArrowLeft, ArrowRight, Globe } from 'lucide-react'
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from 'react'
+import { checkAiMcpConnection } from '@/lib/ai-mcp-check'
 import { ApiRequestError } from '@/lib/api-error'
 import { cn } from '@/lib/utils'
 import {
@@ -19,17 +22,15 @@ import {
 } from '../ui/alert-dialog'
 import { Button } from '../ui/button'
 import { AdminCallout } from '../ui/callout'
-import { DropdownMenu, DropdownMenuContent, DropdownMenuItem, DropdownMenuTrigger } from '../ui/dropdown-menu'
 import { DirtyBar } from '../ui/form-field'
-import { Select, SelectContent, SelectGroup, SelectItem, SelectLabel, SelectTrigger, SelectValue } from '../ui/select'
 import { StatusPill } from '../ui/status-pill'
-import { AiCapabilityForm, mcpConnectionStatus } from './ai-capability-form'
-import { modelServiceUrlError } from './ai-model-form-shared'
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
+import { AiCapabilityDetail } from './ai-capability-detail'
+import { AiCapabilityDirectory, capabilitySectionLabels } from './ai-capability-directory'
+import { mcpEndpointError } from './ai-capability-form'
 import { aiRequest } from './ai-request'
 
-type Entry = { kind: 'mcp'; config: AiMcpConnectionDto } | { kind: 'skill'; config: AiSkillDto }
-type EntryKind = Entry['kind']
-type Destination = { entryKey: string } | { newKind: EntryKind }
+type Destination = { section: AiCapabilitySection } | { id: string } | { create: AiCapabilityKind } | 'list'
 type Confirmation =
   | { kind: 'switch'; destination: Destination }
   | { kind: 'clear-token'; check: boolean; destination?: Destination }
@@ -39,26 +40,22 @@ interface Feedback {
   tone: 'ok' | 'warn' | 'error'
   text: string
   conflict?: boolean
+  refresh?: boolean
 }
 
-const NEW_ENTRY = 'new-entry'
 const configPaths = { mcp: '/mcp-connections', skill: '/skills' }
 const entryLabels = { mcp: 'MCP 连接', skill: 'Skill' }
-
-function entryKey(entry: Entry): string {
-  return `${entry.kind}:${entry.config.id}`
+const sections = ['mcp', 'skill', 'search'] as const
+const checkProgressLabels = {
+  connecting: '正在连接 MCP 服务…',
+  listing: '已连接，正在读取工具目录…',
+  saving: '正在保存验证结果…',
 }
 
-function makeDraft(kind: EntryKind, entry?: Entry | null): AiCapabilityDraft {
+function makeDraft(kind: AiCapabilityKind, entry?: AiCapabilityEntry | null): AiCapabilityDraft {
   const base = { name: entry?.config.name ?? '', enabled: entry?.config.enabled ?? true }
   return kind === 'mcp'
-    ? {
-        ...base,
-        kind,
-        endpoint: entry?.kind === 'mcp' ? entry.config.endpoint : '',
-        bearerToken: '',
-        clearBearerToken: false,
-      }
+    ? { ...base, kind, endpoint: '', bearerToken: '', clearBearerToken: false }
     : {
         ...base,
         kind,
@@ -69,27 +66,22 @@ function makeDraft(kind: EntryKind, entry?: Entry | null): AiCapabilityDraft {
 
 function differs(next: AiCapabilityDraft, base: AiCapabilityDraft): boolean {
   if (next.name !== base.name || next.enabled !== base.enabled) return true
-  if (next.kind === 'mcp' && base.kind === 'mcp') {
-    return (
-      next.endpoint !== base.endpoint ||
-      next.bearerToken !== base.bearerToken ||
-      next.clearBearerToken !== base.clearBearerToken
-    )
+  if (next.kind === 'mcp') return Boolean(next.endpoint.trim() || next.bearerToken.trim() || next.clearBearerToken)
+  return base.kind === 'skill' && (next.description !== base.description || next.instructions !== base.instructions)
+}
+
+function feedbackFor(cause: unknown, prefix = ''): Feedback {
+  return {
+    tone: 'error',
+    text: prefix + (cause instanceof ApiRequestError ? cause.message : '操作失败，请重试。'),
+    conflict: cause instanceof ApiRequestError && (cause.status === 409 || cause.status === 404),
+    refresh: cause instanceof ApiRequestError && cause.code === 'AI_MCP_CHECK_INTERRUPTED',
   }
-  return (
-    next.kind === 'skill' &&
-    base.kind === 'skill' &&
-    (next.description !== base.description || next.instructions !== base.instructions)
-  )
 }
 
-function messageOf(cause: unknown): string {
-  return cause instanceof ApiRequestError ? cause.message : '操作失败，请重试。'
-}
-
-/** 维护全局 MCP 连接和 Skills，离开标签时保留当前编辑。 */
 export function AiCapabilityManagement({
   active,
+  requestedSection,
   agents,
   mcpConnections,
   skills,
@@ -99,8 +91,10 @@ export function AiCapabilityManagement({
   onSkillsChange,
   onRefreshAgents,
   onDirtyChange,
+  onOpenAgent,
 }: {
   active: boolean
+  requestedSection?: { section: AiCapabilitySection; nonce: number }
   agents: SiteAiAgentDto[]
   mcpConnections: AiMcpConnectionDto[]
   skills: AiSkillDto[]
@@ -110,59 +104,102 @@ export function AiCapabilityManagement({
   onSkillsChange: Dispatch<SetStateAction<AiSkillDto[]>>
   onRefreshAgents: () => Promise<void>
   onDirtyChange: (dirty: boolean) => void
+  onOpenAgent: (id?: string) => void
 }) {
-  const [selection, setSelection] = useState<string>()
-  const [edit, setEdit] = useState<{ base: Entry | null; draft: AiCapabilityDraft } | null>(null)
+  const [section, setSection] = useState<AiCapabilitySection>('mcp')
+  const [selection, setSelection] = useState<Partial<Record<AiCapabilityKind, string>>>({})
+  const [mobileDetail, setMobileDetail] = useState(false)
+  const [detailTab, setDetailTab] = useState<AiCapabilityDetailTab>('settings')
+  const [edit, setEdit] = useState<{ base: AiCapabilityEntry | null; draft: AiCapabilityDraft } | null>(null)
   const [operation, setOperation] = useState<Operation | null>(null)
+  const [checkProgress, setCheckProgress] = useState<keyof typeof checkProgressLabels>('connecting')
   const [feedback, setFeedback] = useState<Feedback | null>(null)
   const [error, setError] = useState<AiCapabilityFormError | null>(null)
   const [confirmation, setConfirmation] = useState<Confirmation | null>(null)
   const operationLock = useRef(false)
+  const checkController = useRef<AbortController>(null)
   const dialogTrigger = useRef<HTMLElement>(null)
-  const newTrigger = useRef<HTMLButtonElement>(null)
-  const narrowTrigger = useRef<HTMLButtonElement>(null)
+  const lastRequest = useRef<number>(null)
+  const directory = useRef<HTMLElement>(null)
+  const backButton = useRef<HTMLButtonElement>(null)
+  const sectionTabs = useRef<HTMLDivElement>(null)
   const detail = useRef<HTMLElement>(null)
 
-  const entries: Entry[] = [
-    ...mcpConnections.map((config) => ({ kind: 'mcp' as const, config })),
-    ...skills.map((config) => ({ kind: 'skill' as const, config })),
-  ]
-  const groups = [
-    { kind: 'mcp' as const, label: 'MCP 连接', entries: entries.filter((entry) => entry.kind === 'mcp') },
-    { kind: 'skill' as const, label: 'Skills', entries: entries.filter((entry) => entry.kind === 'skill') },
-  ]
-  const selected = entries.find((entry) => entryKey(entry) === selection) ?? entries[0]
+  const connectionEntries = useMemo(
+    () => mcpConnections.map((config) => ({ kind: 'mcp' as const, config })),
+    [mcpConnections],
+  )
+  const skillEntries = useMemo(() => skills.map((config) => ({ kind: 'skill' as const, config })), [skills])
+  const entries = section === 'mcp' ? connectionEntries : skillEntries
+  const selected =
+    section === 'search' ? undefined : (entries.find((entry) => entry.config.id === selection[section]) ?? entries[0])
   const saved = edit ? edit.base : selected
   const draft = edit?.draft ?? (saved ? makeDraft(saved.kind, saved) : null)
   const dirty = Boolean(edit && differs(edit.draft, makeDraft(edit.draft.kind, edit.base)))
   const creating = edit?.base === null
-  const currentKey = saved ? entryKey(saved) : creating ? NEW_ENTRY : ''
   const pending = operation !== null
-  const name = saved?.config.name ?? (draft ? `新 ${entryLabels[draft.kind]}` : '')
-  const status =
-    saved?.kind === 'mcp'
-      ? mcpConnectionStatus(saved.config, masterKeyAvailable)
-      : saved?.config.enabled
-        ? { label: '可用', tone: 'ok' as const }
-        : { label: '已停用', tone: 'muted' as const }
-  const referenceCount = saved
-    ? agents.filter((agent) =>
-        (saved.kind === 'mcp' ? agent.mcpConnectionIds : agent.skillIds).includes(saved.config.id),
-      ).length
-    : 0
+  const showSave = creating || dirty
+  const name = saved?.config.name ?? (draft ? `新建 ${entryLabels[draft.kind]}` : '')
+  const savedKind = saved?.kind
+  const savedId = saved?.config.id
+  const references = useMemo(
+    () =>
+      savedId
+        ? agents.filter((agent) => (savedKind === 'mcp' ? agent.mcpConnectionIds : agent.skillIds).includes(savedId))
+        : [],
+    [agents, savedKind, savedId],
+  )
 
   useEffect(() => onDirtyChange(dirty), [dirty, onDirtyChange])
+  useEffect(() => () => checkController.current?.abort(), [])
+  const receiveSection = useEffectEvent((kind: AiCapabilitySection) => {
+    select({ section: kind }, document.activeElement instanceof HTMLElement ? document.activeElement : null)
+  })
+  useEffect(() => {
+    if (!active || pending || !requestedSection || lastRequest.current === requestedSection.nonce) return
+    lastRequest.current = requestedSection.nonce
+    receiveSection(requestedSection.section)
+  }, [active, pending, requestedSection])
+
+  function focusDetail(selector: string, mobileOnly = false) {
+    requestAnimationFrame(() => {
+      if (mobileOnly && !backButton.current?.getClientRects().length) return
+      const target = detail.current?.querySelector<HTMLElement>(selector)
+      if (target?.getClientRects().length) target.focus()
+    })
+  }
+
+  function focusDirectory() {
+    requestAnimationFrame(() => {
+      const aside = directory.current
+      const button = aside?.querySelector<HTMLElement>('[aria-current="true"]') ?? aside?.querySelector('button')
+      button?.focus()
+    })
+  }
 
   function showDestination(destination: Destination) {
     setFeedback(null)
     setError(null)
     setConfirmation(null)
-    if ('entryKey' in destination) {
-      setSelection(destination.entryKey)
-      setEdit(null)
+    setEdit(null)
+    if (destination === 'list') {
+      setMobileDetail(false)
+      focusDirectory()
+      return
+    }
+    setDetailTab('settings')
+    if ('section' in destination) {
+      setSection(destination.section)
+      setMobileDetail(false)
+      return
+    }
+    setMobileDetail(true)
+    if ('id' in destination) {
+      if (section !== 'search') setSelection((previous) => ({ ...previous, [section]: destination.id }))
+      focusDetail('#ai-capability-heading', true)
     } else {
-      setEdit({ base: null, draft: makeDraft(destination.newKind) })
-      requestAnimationFrame(() => detail.current?.querySelector('input')?.focus())
+      setEdit({ base: null, draft: makeDraft(destination.create) })
+      focusDetail('input')
     }
   }
 
@@ -172,7 +209,15 @@ export function AiCapabilityManagement({
   }
 
   function select(destination: Destination, trigger: HTMLElement | null) {
-    if (operationLock.current || ('entryKey' in destination && destination.entryKey === currentKey)) return
+    if (operationLock.current) return
+    if (destination !== 'list') {
+      if ('section' in destination && destination.section === section) return
+      if ('id' in destination && destination.id === savedId) {
+        setMobileDetail(true)
+        focusDetail('#ai-capability-heading', true)
+        return
+      }
+    }
     if (dirty) ask({ kind: 'switch', destination }, trigger)
     else showDestination(destination)
   }
@@ -184,16 +229,33 @@ export function AiCapabilityManagement({
     if (!feedback?.conflict) setFeedback(null)
   }
 
-  async function run(operation: Operation, work: () => Promise<void>) {
+  function showFieldError(problem: AiCapabilityFormError) {
+    setError(problem)
+    setDetailTab('settings')
+    if (!confirmation) {
+      requestAnimationFrame(() => detail.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+    }
+  }
+
+  async function run(next: Operation, work: () => Promise<void>) {
     if (operationLock.current) return
     operationLock.current = true
-    setOperation(operation)
+    setOperation(next)
     setFeedback(null)
     try {
       await work()
     } catch (cause) {
-      const conflict = cause instanceof ApiRequestError && (cause.status === 409 || cause.status === 404)
-      setFeedback({ tone: 'error', text: messageOf(cause), conflict })
+      const result = feedbackFor(cause)
+      const field =
+        cause instanceof ApiRequestError && (next === 'save' || next === 'save-and-check')
+          ? cause.code === 'AI_MCP_INVALID_ENDPOINT'
+            ? 'endpoint'
+            : cause.code === 'AI_MCP_CREDENTIAL_REQUIRED'
+              ? 'bearerToken'
+              : null
+          : null
+      if (field) showFieldError({ field, text: result.text })
+      else setFeedback(result)
     } finally {
       operationLock.current = false
       setOperation(null)
@@ -217,23 +279,35 @@ export function AiCapabilityManagement({
   }
 
   async function verify(connection: AiMcpConnectionDto) {
-    const checked = await aiRequest<AiMcpConnectionDto>(
-      `/mcp-connections/${encodeURIComponent(connection.id)}/check`,
-      'POST',
-      { revision: connection.revision },
-    )
-    updateConnection(checked)
-    setEdit(null)
-    setFeedback({ tone: 'ok', text: `连接验证通过，发现 ${checked.tools.length} 个工具。` })
+    const controller = new AbortController()
+    checkController.current = controller
+    setOperation('check')
+    setCheckProgress('connecting')
+    try {
+      const checked = await checkAiMcpConnection(connection.id, connection.revision, {
+        signal: controller.signal,
+        onProgress: setCheckProgress,
+      })
+      updateConnection(checked)
+      setEdit(null)
+      setDetailTab('tools')
+      setFeedback({ tone: 'ok', text: `连接验证通过，发现 ${checked.tools.length} 个工具。` })
+      focusDetail('[role="tab"][aria-selected="true"]')
+    } catch (cause) {
+      if (!controller.signal.aborted) throw cause
+      setFeedback({ tone: 'warn', text: '已停止等待验证。可以重新验证或载入最新配置。', refresh: true })
+    } finally {
+      checkController.current = null
+    }
   }
 
   function requestSave(check = false, destination?: Destination) {
-    if (!draft || (!creating && !dirty) || operationLock.current || feedback?.conflict) return
+    if (!draft || !showSave || operationLock.current || feedback?.conflict) return
     let problem: AiCapabilityFormError | undefined
     if (!draft.name.trim()) {
       problem = { field: 'name', text: '请填写名称。' }
     } else if (draft.kind === 'mcp') {
-      const endpointError = modelServiceUrlError(draft.endpoint)
+      const endpointError = !saved || draft.endpoint.trim() ? mcpEndpointError(draft.endpoint) : undefined
       const token = draft.bearerToken.trim()
       if (endpointError) {
         problem = { field: 'endpoint', text: endpointError }
@@ -244,11 +318,10 @@ export function AiCapabilityManagement({
       problem = { field: 'instructions', text: '请填写 Skill 正文。' }
     }
     if (problem) {
-      setError(problem)
-      if (!confirmation)
-        requestAnimationFrame(() => detail.current?.querySelector<HTMLElement>('[aria-invalid="true"]')?.focus())
+      showFieldError(problem)
       return
     }
+    setError(null)
     if (draft.kind === 'mcp' && draft.clearBearerToken) {
       ask(
         { kind: 'clear-token', check, destination },
@@ -268,20 +341,18 @@ export function AiCapabilityManagement({
       if (draft.kind === 'mcp') {
         const config = await aiRequest<AiMcpConnectionDto>(path, method, {
           ...fields,
-          endpoint: draft.endpoint,
+          endpoint: draft.endpoint.trim() || undefined,
           bearerToken: draft.clearBearerToken ? null : draft.bearerToken.trim() || undefined,
         })
         updateConnection(config)
-        setSelection(entryKey({ kind: 'mcp', config }))
+        setSelection((previous) => ({ ...previous, mcp: config.id }))
         setEdit(null)
         setConfirmation(null)
         if (check) {
-          setOperation('check')
           try {
             await verify(config)
           } catch (cause) {
-            const conflict = cause instanceof ApiRequestError && (cause.status === 409 || cause.status === 404)
-            setFeedback({ tone: 'error', text: `配置已保存，验证未通过。${messageOf(cause)}`, conflict })
+            setFeedback(feedbackFor(cause, '配置已保存，验证未通过。'))
           }
           return
         }
@@ -292,12 +363,13 @@ export function AiCapabilityManagement({
           instructions: draft.instructions,
         })
         updateSkill(config)
-        setSelection(entryKey({ kind: 'skill', config }))
+        setSelection((previous) => ({ ...previous, skill: config.id }))
         setEdit(null)
         setConfirmation(null)
       }
       if (destination) showDestination(destination)
-      setFeedback({ tone: 'ok', text: '配置已保存。' })
+      else focusDetail('#ai-capability-heading')
+      setFeedback({ tone: 'ok', text: `已保存「${draft.name.trim()}」。` })
     })
   }
 
@@ -309,55 +381,72 @@ export function AiCapabilityManagement({
       if (saved.kind === 'mcp') onMcpConnectionsChange((previous) => previous.filter((entry) => entry.id !== id))
       else onSkillsChange((previous) => previous.filter((entry) => entry.id !== id))
       setEdit(null)
-      setSelection(undefined)
+      setSelection((previous) => ({ ...previous, [saved.kind]: undefined }))
       setConfirmation(null)
+      setDetailTab('settings')
+      setMobileDetail(false)
       try {
         await onRefreshAgents()
         setFeedback({ tone: 'ok', text: `已删除「${saved.config.name}」。` })
       } catch {
         setFeedback({ tone: 'warn', text: `已删除「${saved.config.name}」。重新打开工作台可查看最新的 Agent 授权。` })
       }
+      focusDirectory()
     })
   }
 
   function reload() {
+    // 请求失败时保留 revision 冲突和未保存编辑，允许重试读取。
+    const wasConflicted = feedback?.conflict
     void run('reload', async () => {
-      const [connections, latestSkills] = await Promise.all([
-        aiRequest<AiMcpConnectionDto[]>(configPaths.mcp),
-        aiRequest<AiSkillDto[]>(configPaths.skill),
-      ])
-      onMcpConnectionsChange(connections)
-      onSkillsChange(latestSkills)
-      setEdit(null)
-      setError(null)
-      setConfirmation(null)
+      try {
+        const [connections, latestSkills] = await Promise.all([
+          aiRequest<AiMcpConnectionDto[]>(configPaths.mcp),
+          aiRequest<AiSkillDto[]>(configPaths.skill),
+        ])
+        onMcpConnectionsChange(connections)
+        onSkillsChange(latestSkills)
+        await onRefreshAgents()
+        setEdit(null)
+        setError(null)
+        setConfirmation(null)
+        setDetailTab('settings')
+        setFeedback({ tone: 'ok', text: '已载入最新配置。' })
+      } catch (cause) {
+        setFeedback({ ...feedbackFor(cause), conflict: wasConflicted, refresh: true })
+      }
     })
   }
 
   function confirm() {
-    if (confirmation?.kind === 'switch') {
-      showDestination(confirmation.destination)
-    } else if (confirmation?.kind === 'clear-token') {
-      save(confirmation.check, confirmation.destination)
-    } else if (confirmation?.kind === 'delete') {
-      deleteEntry()
-    } else if (confirmation?.kind === 'reload') {
-      reload()
-    } else {
-      setEdit(null)
-      setError(null)
-      if (!feedback?.conflict) setFeedback(null)
-      setConfirmation(null)
+    switch (confirmation?.kind) {
+      case 'switch':
+        showDestination(confirmation.destination)
+        break
+      case 'clear-token':
+        save(confirmation.check, confirmation.destination)
+        break
+      case 'delete':
+        deleteEntry()
+        break
+      case 'reload':
+        reload()
+        break
+      default:
+        if (creating) {
+          showDestination('list')
+        } else {
+          setEdit(null)
+          setError(null)
+          if (!feedback?.conflict) setFeedback(null)
+          setConfirmation(null)
+        }
     }
   }
 
   const dialog =
     confirmation?.kind === 'switch'
-      ? {
-          title: '保存当前配置的更改？',
-          description: `「${name}」有未保存的更改。`,
-          label: '放弃更改',
-        }
+      ? { title: '保存当前配置的更改？', description: `「${name}」有未保存的更改。`, label: '放弃更改' }
       : confirmation?.kind === 'clear-token'
         ? {
             title: '清除 Bearer Token？',
@@ -371,250 +460,176 @@ export function AiCapabilityManagement({
               label: '确认删除',
             }
           : confirmation?.kind === 'reload'
-            ? {
-                title: '载入最新配置？',
-                description: '载入后将丢弃当前未保存的更改。',
-                label: '载入最新配置',
-              }
-            : {
-                title: '放弃未保存的更改？',
-                description: `「${name}」未保存的更改将丢失。`,
-                label: '放弃更改',
-              }
+            ? { title: '载入最新配置？', description: '载入后将丢弃当前未保存的更改。', label: '载入最新配置' }
+            : { title: '放弃未保存的更改？', description: `「${name}」未保存的更改将丢失。`, label: '放弃更改' }
   const destructive = confirmation?.kind === 'delete' || confirmation?.kind === 'clear-token'
-  const showSave = creating || dirty
+  const switching = confirmation?.kind === 'switch'
+  const switchLabel =
+    switching && confirmation.destination !== 'list' && 'create' in confirmation.destination
+      ? '保存并新建'
+      : switching && confirmation.destination === 'list'
+        ? '保存并返回'
+        : '保存并切换'
+  const checking = operation === 'check'
+  const feedbackContent =
+    feedback || checking ? (
+      <AdminCallout tone={feedback?.tone ?? 'info'}>
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3">
+          <p className="min-w-0 wrap-anywhere">{feedback?.text ?? checkProgressLabels[checkProgress]}</p>
+          {checking ? (
+            <Button variant="link" size="sm" className="min-h-11 px-0" onClick={() => checkController.current?.abort()}>
+              停止验证
+            </Button>
+          ) : feedback?.conflict || feedback?.refresh ? (
+            <Button
+              variant="link"
+              size="sm"
+              className="min-h-11 px-0"
+              disabled={pending}
+              onClick={(event) => (dirty ? ask({ kind: 'reload' }, event.currentTarget) : reload())}
+            >
+              载入最新配置
+            </Button>
+          ) : null}
+        </div>
+      </AdminCallout>
+    ) : null
 
   return (
-    <div className="space-y-4">
-      <section
-        aria-labelledby="ai-web-search-heading"
-        className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 rounded-xl border border-hair bg-card/88 px-4 py-3 sm:px-6"
+    <>
+      <Tabs
+        value={section}
+        activationMode="manual"
+        className="min-w-0 gap-4"
+        onValueChange={(value) =>
+          select(
+            { section: value as AiCapabilitySection },
+            sectionTabs.current?.querySelector('[aria-selected="true"]') ?? null,
+          )
+        }
       >
-        <div className="flex min-w-0 flex-wrap items-center gap-2">
-          <h2 id="ai-web-search-heading" className="text-sm font-semibold">
-            联网搜索
-          </h2>
-          <StatusPill tone={webSearchAvailable ? 'ok' : 'warn'} dot>
-            {webSearchAvailable ? '已配置' : '未配置'}
-          </StatusPill>
-        </div>
-        <p className="text-xs wrap-anywhere text-muted-foreground">
-          {webSearchAvailable ? '在 Agent 管理中启用 Tavily 网页搜索。' : '在服务端设置 TAVILY_API_KEY，重启后可用。'}
-        </p>
-      </section>
-      <div className="grid min-w-0 items-start gap-4 md:grid-cols-[13.75rem_minmax(0,1fr)] xl:grid-cols-[16.25rem_minmax(0,1fr)]">
-        <aside
-          aria-label="选择 MCP 连接或 Skill"
-          className="min-w-0 rounded-xl border border-hair bg-card/88 md:sticky md:top-16"
+        <TabsList
+          ref={sectionTabs}
+          aria-label="工具与技能分类"
+          className="grid w-full min-w-0 grid-cols-3 sm:flex sm:w-fit"
         >
-          <div className="flex min-w-0 items-center justify-end gap-2 p-3">
-            <div className="min-w-0 flex-1 md:hidden">
-              <Select
-                value={currentKey}
-                disabled={pending || !entries.length}
-                onValueChange={(entryKey) => select({ entryKey }, narrowTrigger.current)}
-              >
-                <SelectTrigger ref={narrowTrigger} aria-label="选择配置" className="w-full">
-                  <SelectValue placeholder="选择配置">{name || undefined}</SelectValue>
-                </SelectTrigger>
-                <SelectContent>
-                  {groups
-                    .filter((group) => group.entries.length > 0)
-                    .map((group) => (
-                      <SelectGroup key={group.kind}>
-                        <SelectLabel>{group.label}</SelectLabel>
-                        {group.entries.map((entry) => (
-                          <SelectItem key={entryKey(entry)} value={entryKey(entry)} className="wrap-anywhere">
-                            {entry.config.name}
-                          </SelectItem>
-                        ))}
-                      </SelectGroup>
-                    ))}
-                  {creating ? (
-                    <SelectItem value={NEW_ENTRY} disabled>
-                      {name}
-                    </SelectItem>
-                  ) : null}
-                </SelectContent>
-              </Select>
+          {sections.map((kind) => (
+            <TabsTrigger
+              key={kind}
+              value={kind}
+              disabled={pending}
+              className="min-h-11 min-w-0 px-1.5 text-xs sm:px-4 sm:text-sm"
+            >
+              {capabilitySectionLabels[kind]}
+            </TabsTrigger>
+          ))}
+        </TabsList>
+        <TabsContent value={section} className="min-w-0">
+          {section === 'search' ? (
+            <div className="space-y-3">
+              {feedbackContent}
+              <WebSearchSettings available={webSearchAvailable} onOpenAgent={() => onOpenAgent()} />
             </div>
-            <DropdownMenu>
-              <DropdownMenuTrigger asChild>
-                <Button ref={newTrigger} variant="outline" size="sm" className="h-11" disabled={pending}>
-                  <Plus aria-hidden="true" /> 新建
-                </Button>
-              </DropdownMenuTrigger>
-              <DropdownMenuContent align="end">
-                <DropdownMenuItem onSelect={() => select({ newKind: 'mcp' }, newTrigger.current)}>
-                  新建 MCP 连接
-                </DropdownMenuItem>
-                <DropdownMenuItem onSelect={() => select({ newKind: 'skill' }, newTrigger.current)}>
-                  新建 Skill
-                </DropdownMenuItem>
-              </DropdownMenuContent>
-            </DropdownMenu>
-          </div>
-          <div className="hidden max-h-[calc(100dvh-12rem)] overflow-y-auto border-t border-hair px-2 py-2 md:block">
-            {groups.map((group) => (
-              <div key={group.kind} className="space-y-1 px-1 pb-3 last:pb-1">
-                <h3 className="px-2.5 pt-1 text-xs font-medium text-muted-foreground">{group.label}</h3>
-                <ul className="space-y-0.5">
-                  {group.entries.map((entry) => {
-                    const key = entryKey(entry)
-                    const isSelected = key === currentKey
-                    return (
-                      <li key={key}>
-                        <button
-                          type="button"
-                          disabled={pending}
-                          aria-current={isSelected ? 'true' : undefined}
-                          className={cn(
-                            'w-full cursor-pointer rounded-md px-2.5 py-2.5 text-left text-sm wrap-anywhere hover:bg-muted/75 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-ring disabled:cursor-wait',
-                            isSelected && 'bg-primary/9 text-primary hover:bg-primary/12',
-                          )}
-                          onClick={(event) => select({ entryKey: key }, event.currentTarget)}
-                        >
-                          {entry.config.name}
-                          {isSelected && dirty ? <span className="ml-2 text-xs">未保存</span> : null}
-                        </button>
-                      </li>
-                    )
-                  })}
-                  {creating && draft?.kind === group.kind ? (
-                    <li aria-current="true" className="rounded-md bg-primary/9 px-2.5 py-2.5 text-sm text-primary">
-                      {name}
-                    </li>
-                  ) : null}
-                  {group.entries.length === 0 && draft?.kind !== group.kind ? (
-                    <li className="px-2.5 py-2 text-xs text-muted-foreground">暂无{entryLabels[group.kind]}</li>
-                  ) : null}
-                </ul>
-              </div>
-            ))}
-          </div>
-        </aside>
-        <div className="min-w-0 space-y-3">
-          <section
-            ref={detail}
-            aria-labelledby="ai-capability-heading"
-            aria-busy={pending || undefined}
-            className="min-w-0 rounded-xl border border-hair bg-card/88"
-          >
-            {draft ? (
-              <>
-                <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2 border-b border-hair px-4 py-3 sm:px-6">
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
-                    <h2 id="ai-capability-heading" className="min-w-0 text-base font-semibold wrap-anywhere">
-                      {creating ? `新建 ${entryLabels[draft.kind]}` : name}
-                    </h2>
-                    {saved ? (
-                      <StatusPill tone={status.tone} dot>
-                        {status.label}
-                      </StatusPill>
-                    ) : null}
-                    {referenceCount > 0 ? (
-                      <span className="text-xs text-muted-foreground">{referenceCount} 个 Agent 已授权</span>
-                    ) : null}
-                  </div>
-                  {saved ? (
-                    <div className="flex flex-wrap items-center gap-2">
-                      {saved.kind === 'mcp' && !showSave ? (
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="h-11"
-                          pending={operation === 'check'}
-                          disabled={pending || feedback?.conflict}
-                          onClick={() => void run('check', () => verify(saved.config))}
-                        >
-                          验证连接
-                        </Button>
-                      ) : null}
-                      <Button
-                        variant="ghost"
-                        size="icon"
-                        aria-label={`删除 ${entryLabels[draft.kind]}`}
-                        disabled={pending}
-                        onClick={(event) => ask({ kind: 'delete' }, event.currentTarget)}
-                      >
-                        <Trash2 aria-hidden="true" />
-                      </Button>
-                    </div>
-                  ) : null}
-                </div>
-                <AiCapabilityForm
-                  draft={draft}
-                  connection={saved?.kind === 'mcp' ? saved.config : undefined}
+          ) : (
+            <div className="grid min-w-0 items-start gap-4 md:grid-cols-[minmax(14.5rem,0.9fr)_minmax(0,2fr)]">
+              <aside
+                ref={directory}
+                aria-label={capabilitySectionLabels[section]}
+                className={cn(
+                  'min-w-0 rounded-xl border border-hair bg-card/88 md:sticky md:top-16',
+                  mobileDetail && 'hidden md:block',
+                )}
+              >
+                <AiCapabilityDirectory
+                  key={section}
+                  kind={section}
+                  entries={entries}
+                  selectedId={savedId}
+                  dirty={dirty}
+                  creating={creating}
                   pending={pending}
-                  error={error}
-                  onChange={change}
-                  onSubmit={() => requestSave(draft.kind === 'mcp')}
+                  masterKeyAvailable={masterKeyAvailable}
+                  onCreate={(trigger) => select({ create: section }, trigger)}
+                  onSelect={(id, trigger) => select({ id }, trigger)}
                 />
-              </>
-            ) : (
-              <div className="px-4 py-8 sm:px-6">
-                <h2 id="ai-capability-heading" className="text-base font-semibold">
-                  暂无配置
-                </h2>
-                <p className="mt-2 text-sm text-muted-foreground">新建 MCP 连接或 Skill 后，可在 Agent 管理中授权。</p>
-              </div>
-            )}
-            {feedback || operation === 'check' ? (
-              <div className="px-4 pb-4 sm:px-6">
-                <AdminCallout tone={feedback?.tone ?? 'info'}>
-                  <div className="flex min-w-0 flex-wrap items-center gap-x-3">
-                    <p className="min-w-0 wrap-anywhere">{feedback?.text ?? '正在验证连接并读取工具…'}</p>
-                    {feedback?.conflict ? (
-                      <Button
-                        variant="link"
-                        size="sm"
-                        className="min-h-11 px-0"
-                        disabled={pending}
-                        onClick={(event) => (dirty ? ask({ kind: 'reload' }, event.currentTarget) : reload())}
-                      >
-                        载入最新配置
-                      </Button>
-                    ) : null}
-                  </div>
-                </AdminCallout>
-              </div>
-            ) : null}
-          </section>
-          <DirtyBar
-            visible={showSave}
-            className="[&>div:last-child]:min-w-0 [&>div>button]:min-h-11"
-            message={creating ? '新配置尚未保存' : undefined}
-            pending={operation === (draft?.kind === 'mcp' ? 'save-and-check' : 'save')}
-            saveDisabled={pending || feedback?.conflict}
-            onDiscard={
-              pending
-                ? undefined
-                : () =>
-                    dirty
-                      ? ask(
-                          { kind: 'discard' },
-                          document.activeElement instanceof HTMLElement ? document.activeElement : null,
-                        )
-                      : setEdit(null)
-            }
-            onSave={() => requestSave(draft?.kind === 'mcp')}
-            saveLabel={draft?.kind === 'mcp' ? '保存并验证' : '保存'}
-            extraActions={
-              draft?.kind === 'mcp' ? (
+                {!mobileDetail && feedbackContent ? <div className="px-3 pb-3 md:hidden">{feedbackContent}</div> : null}
+              </aside>
+              <div className={cn('min-w-0 space-y-3', !mobileDetail && 'hidden md:block')}>
                 <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={pending || feedback?.conflict}
-                  pending={operation === 'save'}
-                  onClick={() => requestSave()}
+                  ref={backButton}
+                  variant="ghost"
+                  className="px-2 text-muted-foreground md:hidden"
+                  disabled={pending}
+                  onClick={(event) => select('list', event.currentTarget)}
                 >
-                  仅保存
+                  <ArrowLeft aria-hidden="true" />
+                  返回{capabilitySectionLabels[section]}
                 </Button>
-              ) : null
-            }
-          />
-        </div>
-      </div>
+                <section
+                  ref={detail}
+                  aria-labelledby="ai-capability-heading"
+                  className="min-w-0 rounded-xl border border-hair bg-card/88"
+                >
+                  <AiCapabilityDetail
+                    key={savedId ?? section}
+                    kind={section}
+                    entry={saved}
+                    draft={draft}
+                    showSave={showSave}
+                    pending={pending}
+                    checking={checking}
+                    conflict={Boolean(feedback?.conflict)}
+                    error={error}
+                    masterKeyAvailable={masterKeyAvailable}
+                    agents={references}
+                    feedback={feedbackContent}
+                    tab={detailTab}
+                    onTabChange={setDetailTab}
+                    onCheck={(connection) => void run('check', () => verify(connection))}
+                    onDelete={(trigger) => ask({ kind: 'delete' }, trigger)}
+                    onOpenAgent={onOpenAgent}
+                    onChange={change}
+                    onSubmit={() => requestSave(draft?.kind === 'mcp')}
+                  />
+                </section>
+                <DirtyBar
+                  visible={showSave}
+                  className="[&>div:last-child]:shrink [&>div>button]:min-h-11"
+                  message={creating ? '新配置尚未保存' : undefined}
+                  pending={operation === (draft?.kind === 'mcp' ? 'save-and-check' : 'save')}
+                  saveDisabled={pending || feedback?.conflict}
+                  onDiscard={
+                    pending
+                      ? undefined
+                      : () =>
+                          dirty
+                            ? ask(
+                                { kind: 'discard' },
+                                document.activeElement instanceof HTMLElement ? document.activeElement : null,
+                              )
+                            : showDestination('list')
+                  }
+                  onSave={() => requestSave(draft?.kind === 'mcp')}
+                  saveLabel={draft?.kind === 'mcp' ? '保存并验证' : '保存'}
+                  extraActions={
+                    draft?.kind === 'mcp' ? (
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        disabled={pending || feedback?.conflict}
+                        pending={operation === 'save'}
+                        onClick={() => requestSave()}
+                      >
+                        仅保存
+                      </Button>
+                    ) : null
+                  }
+                />
+              </div>
+            </div>
+          )}
+        </TabsContent>
+      </Tabs>
       <AlertDialog
         open={active && confirmation !== null}
         triggerRef={dialogTrigger}
@@ -631,9 +646,7 @@ export function AiCapabilityManagement({
             <AdminCallout tone="error">{error?.text ?? feedback?.text}</AdminCallout>
           ) : null}
           <AlertDialogFooter>
-            <AlertDialogCancel disabled={pending}>
-              {confirmation?.kind === 'switch' ? '留在此页' : '取消'}
-            </AlertDialogCancel>
+            <AlertDialogCancel disabled={pending}>{switching ? '留在此页' : '取消'}</AlertDialogCancel>
             <Button
               variant={destructive ? 'destructive' : 'outline'}
               disabled={pending || (destructive && feedback?.conflict)}
@@ -641,18 +654,50 @@ export function AiCapabilityManagement({
             >
               {dialog.label}
             </Button>
-            {confirmation?.kind === 'switch' ? (
+            {switching ? (
               <Button
                 disabled={pending || feedback?.conflict}
                 pending={operation === 'save'}
                 onClick={() => requestSave(false, confirmation.destination)}
               >
-                {'newKind' in confirmation.destination ? '保存并新建' : '保存并切换'}
+                {switchLabel}
               </Button>
             ) : null}
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </>
+  )
+}
+
+function WebSearchSettings({ available, onOpenAgent }: { available: boolean; onOpenAgent: () => void }) {
+  return (
+    <section aria-labelledby="ai-web-search-heading" className="min-w-0 rounded-xl border border-hair bg-card/88">
+      <header className="flex flex-wrap items-center justify-between gap-3 border-b border-hair px-4 py-4 sm:px-6">
+        <div className="flex min-w-0 flex-wrap items-center gap-2.5">
+          <Globe aria-hidden="true" className="size-5 shrink-0 text-primary" />
+          <h2 id="ai-web-search-heading" className="text-base font-semibold">
+            联网搜索
+          </h2>
+          <StatusPill tone={available ? 'ok' : 'warn'} dot>
+            {available ? '已配置' : '未配置'}
+          </StatusPill>
+        </div>
+        <Button variant="outline" onClick={onOpenAgent} size="sm" className="h-11">
+          前往 Agent 管理 <ArrowRight aria-hidden="true" />
+        </Button>
+      </header>
+      <div className="px-4 py-5 sm:px-6">
+        <p className="text-sm leading-relaxed wrap-anywhere text-muted-foreground">
+          {available ? (
+            '在 Agent 管理中启用联网搜索，即可通过 Tavily 搜索公开网页。'
+          ) : (
+            <>
+              在服务端设置 <code className="font-mono text-foreground">TAVILY_API_KEY</code>，重启服务后即可启用。
+            </>
+          )}
+        </p>
+      </div>
+    </section>
   )
 }

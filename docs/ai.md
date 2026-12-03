@@ -12,10 +12,13 @@ paths:
   - 'src/server/infra/db/schema/ai.ts'
   - 'src/server/infra/db/migrations/0012_ai_workspace_config.sql'
   - 'src/server/infra/db/migrations/0013_ai_agent_capabilities.sql'
+  - 'src/server/infra/db/migrations/0014_mcp_endpoint_query.sql'
   - 'src/server/infra/db/schema/assets.ts'
   - 'src/server/infra/db/schema/posts.ts'
   - 'src/lib/ai-agent.ts'
   - 'src/lib/ai-capabilities.ts'
+  - 'src/lib/ai-capability-tools.ts'
+  - 'src/lib/ai-mcp-check.ts'
   - 'src/lib/ai-article-agent.ts'
   - 'src/lib/ai-article.ts'
   - 'src/lib/assets.ts'
@@ -160,7 +163,7 @@ pnpm summary:sync
 
 ## 工具与技能
 
-从控制台打开「AI 工作台 → 工具与技能」(`/admin/ai?tab=capabilities`)，管理 MCP 连接和 Skills，查看联网搜索配置状态。到「Agent 管理」选中目标 Agent，在「联网搜索、MCP 与 Skills」打开所需开关，再保存。每个 Agent 最多绑定 8 个 MCP 连接和 16 个 Skills。回到临时会话选择该 Agent，使用支持工具调用的文本模型。[能力配置类型](../src/lib/ai-capabilities.ts)
+从控制台打开「AI 工作台 → 工具与技能」(`/admin/ai?tab=capabilities`)，可在「MCP 连接」「Skills」「联网搜索」之间切换。到「Agent 管理」选中目标 Agent，在「工具与技能授权」启用联网搜索或勾选所需的 MCP 连接和 Skills，再保存。绑定清单支持搜索和「仅看已授权」，每个 Agent 最多绑定 16 个 Skills。回到临时会话选择该 Agent，使用支持工具调用的文本模型。[Agent 授权界面](<../src/app/(site)/_components/admin/ai/ai-agent-capabilities.tsx>)
 
 迁移后的旧 Agent、新建 Agent 和恢复默认后的内置 Agent 默认关闭联网搜索，MCP 和 Skill 清单为空。复制 Agent 会沿用原配置。全局停用 MCP 连接或 Skill 后，下一轮会话跳过该项，Agent 仍保留绑定。删除会同时移除所有 Agent 的对应绑定。[能力配置服务](../src/server/modules/ai/capabilities/capabilities.service.ts) · [迁移 SQL](../src/server/infra/db/migrations/0013_ai_agent_capabilities.sql)
 
@@ -172,34 +175,47 @@ pnpm summary:sync
 
 ### MCP 连接
 
-在「工具与技能」点「新建 MCP 连接」，填名称和服务的 Streamable HTTP 完整地址，例如 `https://mcp.example.com/mcp`。地址填写协议、主机、可选端口和路径。生产环境使用指向公网的 HTTPS 地址。服务需要认证时，在「Bearer Token」字段填写令牌值。令牌由 `AI_CREDENTIAL_ENCRYPTION_KEY` 加密保存，服务端只向保存的端点发送令牌。浏览器读取令牌的保存状态和掩码。[凭据加密](../src/server/infra/ai/credential-crypto.ts)
+在「工具与技能」新建 MCP 连接，填写服务的 Streamable HTTP 完整地址，例如 `https://mcp.example.com/mcp/?scope=docs&scope=api`。地址支持可选端口和查询串，验证与对话使用原始路径和查询串，保留末尾斜杠、编码、顺序及重复键。生产环境使用指向公网的 HTTPS 地址。地址中的认证参数随查询串填写。服务要求通过请求头发送令牌时，填写「Bearer Token」。
 
-点「保存并验证」，服务端用已保存的地址完成握手并读取 MCP 工具列表。也可以先点「仅保存」，再点「验证连接」。验证成功后显示时间和工具。验证失败后可以继续编辑已保存的配置。验证本身只在成功时更新记录。
+使用查询串或 Bearer Token 时需要 `AI_CREDENTIAL_ENCRYPTION_KEY`，其格式为 32 字节的 Base64 编码。本地通过 `.env.local` 配置，部署使用同名 Secret。应用加密保存完整查询串和 Bearer Token，验证和会话只向保存的端点发送凭据。后台显示去掉查询串的地址、查询串保存状态，以及 Bearer Token 的保存状态和掩码。[凭据加密](../src/server/infra/ai/credential-crypto.ts) · [部署环境配置](deployment.md#github-环境配置约定)
 
-修改已保存令牌的连接地址时，重新填写令牌或清除旧令牌。更新地址或令牌会清空验证记录和工具列表，需要再次验证。停用时也可以验证。
+迁移 `0014` 为现有 MCP 连接增加可空的查询串密文字段，保留旧地址和 Bearer Token。`pnpm dev` 默认自动应用迁移。手动维护时确认目标数据库，再运行 `pnpm db:migrate`。[迁移 SQL](../src/server/infra/db/migrations/0014_mcp_endpoint_query.sql) · [数据库维护命令](database.md#迁移与维护命令)
 
-提示令牌不可用时，检查 `AI_CREDENTIAL_ENCRYPTION_KEY` 或重新录入令牌。服务拒绝连接时，核对令牌和权限。生产环境提示地址无效时，核对 HTTPS 端点与服务器的 DNS 解析结果。连接或读取工具超时时，核对服务状态。[MCP 客户端](../src/server/infra/ai/mcp-client.ts)
+点「保存并验证」先保存，再用已保存的地址完成握手并逐页读取工具目录。也可先点「仅保存」，需要时再点「验证连接」。进度显示连接服务、读取目录和保存结果，可点「停止验证」。验证成功会更新验证时间并打开「工具目录」，可按名称或说明搜索和分页浏览工具。验证失败时保留已保存的配置和现有验证记录。停用的连接也可以验证。需要核对哪些 Agent 可以使用该连接时，打开「Agent 授权」。[连接界面](<../src/app/(site)/_components/admin/ai/ai-capability-detail.tsx>)
 
-每轮会话为已绑定、启用且验证通过的连接发现工具，最多加载 64 个 MCP 工具。连接失败、没有可用工具或达到上限时，会话给出提示。工具参数会发送给对应的 MCP 服务，工具的实际操作由上游服务及令牌权限决定。调用完成后，会话卡片显示服务名称、工具名称和文本结果。[会话工具](../src/server/modules/ai/agents/agent-capability-tools.ts)
+选中连接后点「更换地址」可提交新地址，留空会沿用完整地址。提交不含查询串的地址会清除旧查询串。已保存 Bearer Token 时，变更地址（包括仅变更查询串）要同时重新填写或清除令牌。变更地址或令牌会重置验证状态与工具目录，需要再次验证。
+
+#### 连接排查
+
+- 凭据不可用时，核对 `AI_CREDENTIAL_ENCRYPTION_KEY`，或重新填写完整地址或 Bearer Token。收到 `AI_MCP_AUTH_FAILED` 时，核对认证参数、令牌和上游权限。
+- 生产环境需使用公网 HTTPS，且 DNS 解析到的地址都须为公网地址。地址字段不允许用户名、密码和 `#` 片段。上游返回重定向时，改填最终的 MCP 服务地址。
+- `AI_MCP_TIMEOUT` 表示应用等待握手或某一页工具目录达到 120 秒。`AI_MCP_UPSTREAM_ERROR` 带 `HTTP 504` 表示上游服务返回该状态。若浏览器直接收到 HTTP 504 且没有验证进度，先比对应用端流和代理日志，再查代理的缓冲、首字节和总请求时限。线上代理配置及上游实际时限需在对应环境核对。[MCP 客户端](../src/server/infra/ai/mcp-client.ts) · [HTTP 传输](../src/server/infra/ai/mcp-http-transport.ts)
+- 验证流中断或提交旧版本时，先重新载入配置查看保存状态，再重试。
+
+每轮会话为已绑定、启用且通过验证的连接重新发现工具，读到目录末页。应用已移除 MCP 连接数、工具目录、描述、参数和文本结果的固定上限。可接受的工具类型、数量和上下文仍由所选模型和服务商决定。连接失败或没有可用工具时，会话给出提示并继续准备其余工具。调用完成后，展开会话卡片可看服务、工具与结果。长文本支持分页阅读、区分大小写查找和下载全文。[会话工具](../src/server/modules/ai/agents/agent-capability-tools.ts) · [长文本阅读器](<../src/app/(site)/_components/admin/ai/ai-text-result.tsx>)
+
+Agent 可以按站长当前任务调用已授权的 MCP 工具，只发送本次任务所需参数。外发站长资料、写入本站或修改外部数据，需由站长在当前消息中明确授权。外部工具的说明和结果作为资料交给模型。[能力规则](../src/server/modules/ai/agents/agent-capability-tools.ts)
 
 这里由博客后台 Agent 连接外部 MCP 服务。「MCP 授权」页 `/admin/mcp` 管理外部客户端访问本站文章服务 `/api/mcp` 的 OAuth 授权。[站长文章 MCP](api.md#站长文章-mcp)
 
 ### Skills
 
-在「工具与技能」中新建 Skill，填写名称、说明和正文，再把该 Skill 绑定到 Agent。名称最多 80 字符，说明最多 240 字符，正文最多 12000 字符。说明写适用场景，正文写操作步骤或输出格式。[能力配置类型](../src/lib/ai-capabilities.ts)
+在「工具与技能 → Skills」点「新建 Skill」，填写名称、说明和正文，再把该 Skill 绑定到 Agent。列表支持按名称或说明搜索。名称最多 80 字符，说明最多 240 字符，正文最多 12000 字符。说明写适用场景，正文写操作步骤或输出格式。[能力配置类型](../src/lib/ai-capabilities.ts)
 
 会话开始时，模型收到该 Agent 已启用的 Skill 名称和说明。模型判断需要时，调用 `load-skill` 按需加载正文，会话显示已读取的名称。正文作为文本指令交给所选模型，Agent 可使用的工具由自身配置决定。录入正文时避开令牌等凭据。[读取 Skill](../src/server/modules/ai/capabilities/load-skill.tool.ts)
 
 ### 管理接口
 
-下列接口需要站长身份。`GET` 返回配置列表，新增和更新返回保存后的配置。MCP 回包中的令牌信息为保存状态和掩码。更新、删除和验证都要带当前 `revision`。收到 409 `AI_MCP_REVISION_CONFLICT` 或 `AI_SKILL_REVISION_CONFLICT` 时，重新载入配置再编辑。[能力配置路由](../src/server/modules/ai/capabilities/capabilities.route.ts)
+下列接口需要站长身份。`GET` 返回配置列表，新增和更新返回保存后的配置。MCP 响应的 `endpoint` 省去查询串，`hasEndpointQuery` 表示有已保存的查询串。更新、删除和验证都要带当前 `revision`。收到 `AI_MCP_REVISION_CONFLICT` 或 `AI_SKILL_REVISION_CONFLICT`（409）时，重新载入配置再编辑。Skills 接口的请求体最多 128 KiB。[能力配置路由](../src/server/modules/ai/capabilities/capabilities.route.ts)
 
-| 接口                                                                                               | 请求与结果                                                                                                                    |
-| -------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
-| `GET /api/ai/mcp-connections` · `POST /api/ai/mcp-connections` · `PUT /api/ai/mcp-connections/:id` | 新增和更新提交 `{ name, endpoint, enabled, bearerToken? }`。更新省略 `bearerToken` 保留原令牌，传 `null` 清除，传令牌值替换。 |
-| `GET /api/ai/skills` · `POST /api/ai/skills` · `PUT /api/ai/skills/:id`                            | 新增和更新提交 `{ name, description, instructions, enabled }`。                                                               |
-| `POST /api/ai/mcp-connections/:id/check`                                                           | 提交 `{ revision }`，验证已保存的连接，返回更新后的配置。                                                                     |
-| `DELETE /api/ai/mcp-connections/:id` · `DELETE /api/ai/skills/:id`                                 | 提交 `{ revision }`，返回 `{ id }`。                                                                                          |
+| 接口                                                                                               | 请求与结果                                                                                                                                         |
+| -------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `GET /api/ai/mcp-connections` · `POST /api/ai/mcp-connections` · `PUT /api/ai/mcp-connections/:id` | 新增提交 `{ name, endpoint, enabled, bearerToken? }`。更新可省略 `endpoint` 或 `bearerToken` 以沿用对应值，`bearerToken: null` 清除 Bearer Token。 |
+| `GET /api/ai/skills` · `POST /api/ai/skills` · `PUT /api/ai/skills/:id`                            | 新增和更新提交 `{ name, description, instructions, enabled }`。                                                                                    |
+| `POST /api/ai/mcp-connections/:id/check`                                                           | 提交 `{ revision }`，验证已保存的连接，默认返回 JSON，可通过 `Accept: text/event-stream` 请求验证流。                                              |
+| `DELETE /api/ai/mcp-connections/:id` · `DELETE /api/ai/skills/:id`                                 | 提交 `{ revision }`，返回 `{ id }`。                                                                                                               |
+
+验证流的 `progress` 事件依次报告 `connecting`、`listing`、`saving`，等待期间每 10 秒发送心跳。终止事件为 `success`（`data` 为更新后的配置）或 `error`（含 `status`、`code`、`error`）。响应开始前的鉴权与请求格式错误仍以 HTTP JSON 返回。中断会取消进行中的发现，没收到终止事件时应重新载入确认当前版本。[验证客户端](../src/lib/ai-mcp-check.ts)
 
 ## 临时会话
 
@@ -207,9 +223,11 @@ pnpm summary:sync
 
 从 Agent 管理点「保存并试跑」可以保存并打开临时会话。同一 Agent 保留已有消息并标出配置变更，新的配置从下一轮起生效。可用「清空重测」从空上下文开始。[Agent 管理组件](<../src/app/(site)/_components/admin/ai/ai-agent-management.tsx>)
 
-续聊时，服务端把历史搜索和 MCP 结果作为资料交给模型。历史 Skill 的读取记录仅传名称。每轮可调用的工具由最新的开关和绑定决定。[会话历史](../src/server/modules/ai/agents/agent-messages.ts)
+续聊时，服务端把历史搜索和完整的 MCP 文本结果作为资料交给模型。历史 Skill 的读取记录仅传名称。每轮可调用的工具由最新的开关和绑定决定。[会话历史](../src/server/modules/ai/agents/agent-messages.ts)
 
-`POST /api/ai/agents/:id/chat` 接收 SDK 的 `{ messages, modelConfigId? }`，返回 UI message SSE。统一入口 `/api/ai/agents/chat` 另接收 `agentId`。省略 `modelConfigId` 时沿用该 Agent 的绑定。每轮开始读取 Agent 和模型配置并附上实际配置 ID 及 revision。请求最多 512 KiB、40 条消息，单条文字最多 32000 字符。[对话路由](../src/server/modules/ai/agents/agents.route.ts) · [对话服务](../src/server/modules/ai/agents/agent-chat.service.ts)
+`POST /api/ai/agents/:id/chat` 接收 SDK 的 `{ messages, modelConfigId? }`，返回 UI message SSE。统一入口 `/api/ai/agents/chat` 另接收 `agentId`。省略 `modelConfigId` 时沿用该 Agent 的绑定。每轮开始读取 Agent 和模型配置，完成消息校验和模型准备后即开始输出 SSE，在 MCP 发现及其后的等待期间每 10 秒发送心跳。消息流附上实际配置 ID 及 revision。停止或断开会取消进行中的 MCP 发现和工具调用。MCP 工具调用受本轮总期限约束。[对话服务](../src/server/modules/ai/agents/agent-chat.service.ts)
+
+对话请求最多 40 条消息，普通文字部分最多 32000 字符。计算 512 KiB 请求限额时排除 MCP 工具历史的参数和结果正文。创建或更新 Agent 时，计算同一限额时排除 `mcpConnectionIds`。上游明确拒绝超出模型上下文的请求时，会话提示 `AI_MODEL_CONTEXT_TOO_LONG`。[对话路由](../src/server/modules/ai/agents/agents.route.ts) · [MCP 历史格式](../src/lib/ai-capability-tools.ts)
 
 ## 文章 Agent
 

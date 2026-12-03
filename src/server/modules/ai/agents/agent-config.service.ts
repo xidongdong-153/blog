@@ -2,7 +2,7 @@ import type { AgentCapabilities, AgentDefinition, AgentRegistry } from './agent-
 import type { AiAgentDto, AiAgentFields } from '@/lib/ai-agent'
 import type { AppDatabase } from '@/server/infra/db/client'
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray } from 'drizzle-orm'
+import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod/v3'
 import { aiAgentRevisionSchema, createAiAgentFieldsSchema, MAX_AI_AGENT_NAME_LENGTH } from '@/lib/ai-agent'
 import { db as defaultDb } from '@/server/infra/db/client'
@@ -155,7 +155,7 @@ async function writeAgent<ToolId extends string>(database: AgentTransaction, age
     const connections = await database
       .select({ id: aiMcpConnections.id })
       .from(aiMcpConnections)
-      .where(inArray(aiMcpConnections.id, agent.mcpConnectionIds))
+      .where(sql`${aiMcpConnections.id} IN (SELECT value FROM json_each(${JSON.stringify(agent.mcpConnectionIds)}))`)
     if (connections.length !== agent.mcpConnectionIds.length) {
       throw new AiAgentServiceError('AI_AGENT_MCP_NOT_FOUND', 'Agent 绑定的 MCP 连接已不存在，请重新选择', 409)
     }

@@ -1,3 +1,4 @@
+import type { AiCapabilitySection } from './ai-capability-directory'
 import type { ArticleToolDto, SiteAiAgentFields } from '@/lib/ai-article-agent'
 import type { AiMcpConnectionDto, AiSkillDto } from '@/lib/ai-capabilities'
 import type { AiTextModelDto } from '@/server/modules/ai/text-model/summary-config.types'
@@ -71,7 +72,7 @@ export function AiAgentConfigPanel({
   masterKeyAvailable: boolean
   onDraftChange: (patch: Partial<AiAgentDraft>) => void
   onOpenModel: (id?: string) => void
-  onOpenCapabilities: () => void
+  onOpenCapabilities: (section?: AiCapabilitySection) => void
   onSubmit: () => void
 }) {
   const selectedModelMissing = draft.modelConfigId !== null && !models.some((model) => model.id === draft.modelConfigId)

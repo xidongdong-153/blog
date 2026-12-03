@@ -1,6 +1,6 @@
 import type { UIDataTypes, UIMessage, UITools } from 'ai'
 import { z } from 'zod/v3'
-import { MAX_AI_MCP_CONNECTIONS_PER_AGENT, MAX_AI_SKILLS_PER_AGENT } from './ai-capabilities'
+import { MAX_AI_SKILLS_PER_AGENT } from './ai-capabilities'
 
 export const MAX_AI_REQUEST_BYTES = 512 * 1024
 export const MAX_AI_MESSAGES = 40
@@ -17,11 +17,12 @@ export const MAX_AI_AGENT_TEMPERATURE = 1
 export const aiAgentConfigIdSchema = z.string().trim().min(1).max(128)
 export const aiAgentRevisionSchema = z.object({ revision: z.number().int().nonnegative() }).strict()
 
-function capabilityIds(limit: number) {
-  return z
-    .array(aiAgentConfigIdSchema)
-    .max(limit)
-    .refine((ids) => new Set(ids).size === ids.length, '配置不能重复')
+function capabilityIds(limit?: number) {
+  const ids = z.array(aiAgentConfigIdSchema)
+  return (limit === undefined ? ids : ids.max(limit)).refine(
+    (values) => new Set(values).size === values.length,
+    '配置不能重复',
+  )
 }
 
 export function createAiAgentFieldsSchema<ToolId extends string>(toolIds: readonly ToolId[]) {
@@ -48,7 +49,7 @@ export function createAiAgentFieldsSchema<ToolId extends string>(toolIds: readon
         .max(toolIds.length)
         .refine((ids) => new Set(ids).size === ids.length, '工具不能重复'),
       webSearchEnabled: z.boolean(),
-      mcpConnectionIds: capabilityIds(MAX_AI_MCP_CONNECTIONS_PER_AGENT),
+      mcpConnectionIds: capabilityIds(),
       skillIds: capabilityIds(MAX_AI_SKILLS_PER_AGENT),
     })
     .strict()

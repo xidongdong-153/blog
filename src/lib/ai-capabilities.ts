@@ -1,11 +1,7 @@
 export const MAX_AI_CAPABILITY_NAME_LENGTH = 80
 export const MAX_AI_SKILL_DESCRIPTION_LENGTH = 240
 export const MAX_AI_SKILL_INSTRUCTIONS_LENGTH = 12_000
-export const MAX_AI_MCP_CONNECTIONS_PER_AGENT = 8
 export const MAX_AI_SKILLS_PER_AGENT = 16
-export const MAX_AI_MCP_ENDPOINT_LENGTH = 2_048
-export const MAX_AI_MCP_TOKEN_LENGTH = 4_096
-export const MAX_AI_MCP_TOOL_SUMMARIES = 128
 
 export interface AiMcpToolSummary {
   name: string
@@ -15,7 +11,9 @@ export interface AiMcpToolSummary {
 export interface AiMcpConnectionDto {
   id: string
   name: string
+  /** Service URL with all query parameters omitted. */
   endpoint: string
+  hasEndpointQuery: boolean
   enabled: boolean
   status: 'needs_check' | 'ready'
   checkedAt: string | null
@@ -25,6 +23,15 @@ export interface AiMcpConnectionDto {
   revision: number
   updatedAt: string
 }
+
+export const AI_MCP_CHECK_STREAM_TYPE = 'text/event-stream'
+
+export type AiMcpCheckStage = 'connecting' | 'listing' | 'saving'
+
+export type AiMcpCheckEvent =
+  | { type: 'progress'; stage: AiMcpCheckStage }
+  | { type: 'success'; data: AiMcpConnectionDto }
+  | { type: 'error'; error: string; code: string; status: number }
 
 export interface AiSkillDto {
   id: string

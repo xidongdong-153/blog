@@ -1,10 +1,10 @@
-import type { AiMcpConnectionDto, AiSkillDto } from '@/lib/ai-capabilities'
+import type { AiMcpCheckStage, AiMcpConnectionDto, AiSkillDto } from '@/lib/ai-capabilities'
 import type { AppDatabase } from '@/server/infra/db/client'
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { decryptCredential, encryptCredential } from '@/server/infra/ai/credential-crypto'
 import { inspectMcpConnection } from '@/server/infra/ai/mcp-client'
-import { validateAiBaseUrl } from '@/server/infra/ai/summary-model'
+import { validateMcpEndpoint } from '@/server/infra/ai/mcp-endpoint'
 import { db as defaultDb } from '@/server/infra/db/client'
 import { aiAgentConfigs, aiMcpConnections, aiSkills } from '@/server/infra/db/schema/ai'
 import { AiAgentServiceError } from '@/server/modules/ai/shared/agents.errors'
@@ -18,11 +18,12 @@ type Capability = 'MCP' | 'SKILL'
 export interface AiMcpConnectionTarget {
   id: string
   name: string
-  endpoint: string
+  getEndpoint: () => string
   getBearerToken: () => string | null
 }
 
 type McpInput = Pick<AiMcpConnectionDto, 'name' | 'endpoint' | 'enabled'> & { bearerToken?: string | null }
+type McpUpdateInput = Omit<McpInput, 'endpoint'> & { endpoint?: string; revision: number }
 type SkillInput = Pick<AiSkillDto, 'name' | 'description' | 'instructions' | 'enabled'>
 
 function notFound(capability: Capability) {
@@ -37,8 +38,12 @@ function revisionConflict(capability: Capability) {
   return new AiAgentServiceError(`AI_${capability}_REVISION_CONFLICT`, '配置已发生变化，请重新载入后操作', 409)
 }
 
-function credentialUnavailable() {
-  return new AiAgentServiceError('AI_MCP_CREDENTIAL_UNAVAILABLE', 'MCP 令牌不可用，请检查加密主密钥或重新填写令牌', 503)
+function credentialUnavailable(credential: 'bearer' | 'query' = 'bearer') {
+  const message =
+    credential === 'query'
+      ? 'MCP 地址查询参数不可用，请检查加密主密钥或重新填写完整地址'
+      : 'MCP 令牌不可用，请检查加密主密钥或重新填写令牌'
+  return new AiAgentServiceError('AI_MCP_CREDENTIAL_UNAVAILABLE', message, 503)
 }
 
 async function writeCapability<T>(capability: Capability, write: () => Promise<T>) {
@@ -55,18 +60,36 @@ async function writeCapability<T>(capability: Capability, write: () => Promise<T
   }
 }
 
-function normalizeEndpoint(input: string): string {
+function encryptedEndpointFields(endpoint: string) {
+  const queryStart = endpoint.indexOf('?')
+  if (queryStart === -1) return { endpoint, endpointQueryCredential: null }
+
   try {
-    const url = new URL(validateAiBaseUrl(input))
-    if (process.env.NODE_ENV === 'production' && url.protocol !== 'https:') {
-      throw new Error('MCP 连接需要 HTTPS')
+    const { ciphertext, iv, authTag } = encryptCredential(endpoint.slice(queryStart))
+    return {
+      endpoint: endpoint.slice(0, queryStart),
+      endpointQueryCredential: { ciphertext, iv, authTag },
     }
-    return url.href
   } catch {
-    throw new AiAgentServiceError(
-      'AI_MCP_INVALID_ENDPOINT',
-      '请输入有效的 MCP 地址。生产环境使用 HTTPS，地址不包含账号、密码、查询参数或片段',
-    )
+    throw credentialUnavailable('query')
+  }
+}
+
+function getMcpEndpoint(row: McpRow) {
+  if (!row.endpointQueryCredential) return row.endpoint
+  try {
+    return row.endpoint + decryptCredential(row.endpointQueryCredential)
+  } catch {
+    throw credentialUnavailable('query')
+  }
+}
+
+function isSameMcpEndpoint(row: McpRow, endpoint: string) {
+  try {
+    return getMcpEndpoint(row) === endpoint
+  } catch {
+    // 重新填写地址时允许替换无法解密的查询串。
+    return false
   }
 }
 
@@ -93,7 +116,7 @@ function toMcpTarget(row: McpRow): AiMcpConnectionTarget {
   return {
     id: row.id,
     name: row.name,
-    endpoint: row.endpoint,
+    getEndpoint: () => getMcpEndpoint(row),
     getBearerToken: () => {
       const encrypted = getEncryptedToken(row)
       if (!encrypted) return null
@@ -107,12 +130,14 @@ function toMcpTarget(row: McpRow): AiMcpConnectionTarget {
 }
 
 function toMcpDto(row: McpRow): AiMcpConnectionDto {
-  const { id, name, endpoint, enabled, status, checkedAt, tools, revision, updatedAt } = row
+  const { id, name, endpoint, endpointQueryCredential, enabled, status, checkedAt, tools, revision, updatedAt } = row
   const hasCredential = getEncryptedToken(row) !== null
+  const queryStart = endpoint.indexOf('?')
   return {
     id,
     name,
-    endpoint,
+    endpoint: queryStart === -1 ? endpoint : endpoint.slice(0, queryStart),
+    hasEndpointQuery: endpointQueryCredential !== null || queryStart !== -1,
     enabled,
     status,
     checkedAt,
@@ -179,7 +204,11 @@ export async function listAgentMcpConnections(
     .select()
     .from(aiMcpConnections)
     .where(
-      and(inArray(aiMcpConnections.id, ids), eq(aiMcpConnections.enabled, true), eq(aiMcpConnections.status, 'ready')),
+      and(
+        sql`${aiMcpConnections.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
+        eq(aiMcpConnections.enabled, true),
+        eq(aiMcpConnections.status, 'ready'),
+      ),
     )
   const byId = new Map(rows.map((row) => [row.id, toMcpTarget(row)]))
   return ids.flatMap((id) => byId.get(id) ?? [])
@@ -206,7 +235,7 @@ export async function createAiMcpConnection(input: McpInput, database: AppDataba
       id: randomUUID(),
       name: input.name,
       enabled: input.enabled,
-      endpoint: normalizeEndpoint(input.endpoint),
+      ...encryptedEndpointFields(validateMcpEndpoint(input.endpoint)),
       ...encryptedTokenFields(input.bearerToken),
       revision: 1,
       createdAt: now,
@@ -217,16 +246,12 @@ export async function createAiMcpConnection(input: McpInput, database: AppDataba
   return toMcpDto(row)
 }
 
-export async function updateAiMcpConnection(
-  id: string,
-  input: McpInput & { revision: number },
-  database: AppDatabase = defaultDb,
-) {
+export async function updateAiMcpConnection(id: string, input: McpUpdateInput, database: AppDatabase = defaultDb) {
   const { name, enabled, bearerToken, revision } = input
-  const endpoint = normalizeEndpoint(input.endpoint)
+  const endpoint = input.endpoint === undefined ? undefined : validateMcpEndpoint(input.endpoint)
   const existing = await requireMcpRow(database, id)
   if (existing.revision !== revision) throw revisionConflict('MCP')
-  const moved = endpoint !== existing.endpoint
+  const moved = endpoint !== undefined && !isSameMcpEndpoint(existing, endpoint)
   if (moved && existing.credentialCiphertext && bearerToken === undefined) {
     throw new AiAgentServiceError('AI_MCP_CREDENTIAL_REQUIRED', '修改 MCP 地址时，请重新填写令牌或选择清除令牌')
   }
@@ -238,7 +263,7 @@ export async function updateAiMcpConnection(
       .set({
         name,
         enabled,
-        endpoint,
+        ...(moved ? encryptedEndpointFields(endpoint) : {}),
         ...(changedCredential ? encryptedTokenFields(bearerToken) : {}),
         ...(moved || changedCredential ? { status: 'needs_check', checkedAt: null, tools: [] } : {}),
         revision: revision + 1,
@@ -252,26 +277,45 @@ export async function updateAiMcpConnection(
   return toMcpDto(row)
 }
 
+function assertMcpCheckActive(signal: AbortSignal) {
+  if (signal.aborted) throw new AiAgentServiceError('AI_MCP_CHECK_CANCELLED', 'MCP 验证已停止', 408)
+}
+
 export async function verifyAiMcpConnection(
   id: string,
   revision: number,
   signal: AbortSignal,
   database: AppDatabase = defaultDb,
+  onProgress?: (stage: AiMcpCheckStage) => void,
 ) {
+  assertMcpCheckActive(signal)
+  onProgress?.('connecting')
   const existing = await requireMcpRow(database, id)
   if (existing.revision !== revision) throw revisionConflict('MCP')
-  const tools = await inspectMcpConnection(toMcpTarget(existing), signal)
-  if (signal.aborted) throw new AiAgentServiceError('AI_MCP_CHECK_CANCELLED', 'MCP 验证已停止', 408)
+  assertMcpCheckActive(signal)
+  const tools = await inspectMcpConnection(toMcpTarget(existing), signal, () => onProgress?.('listing')).catch(
+    (error: unknown) => {
+      assertMcpCheckActive(signal)
+      throw error
+    },
+  )
+  assertMcpCheckActive(signal)
+  onProgress?.('saving')
   const now = new Date().toISOString()
   const row = await writeCapability('MCP', () => {
-    return database
-      .update(aiMcpConnections)
-      .set({ status: 'ready', checkedAt: now, tools, revision: revision + 1, updatedAt: now })
-      .where(and(eq(aiMcpConnections.id, id), eq(aiMcpConnections.revision, revision)))
-      .returning()
-      .get()
+    return database.transaction(async (transaction) => {
+      assertMcpCheckActive(signal)
+      const updated = await transaction
+        .update(aiMcpConnections)
+        .set({ status: 'ready', checkedAt: now, tools, revision: revision + 1, updatedAt: now })
+        .where(and(eq(aiMcpConnections.id, id), eq(aiMcpConnections.revision, revision)))
+        .returning()
+        .get()
+      assertMcpCheckActive(signal)
+      if (!updated) throw revisionConflict('MCP')
+      return updated
+    })
   })
-  if (!row) throw revisionConflict('MCP')
   return toMcpDto(row)
 }
 

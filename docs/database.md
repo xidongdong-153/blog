@@ -39,7 +39,7 @@ paths:
 | schema/mcp-posts.ts | 文章写入请求的参数摘要和逐篇回执。每个请求号归属于一个站长和客户端。                                                  |
 | schema/comments.ts  | site_comments：评论、平铺回复、置顶、软删除与删除凭证哈希                                                             |
 | schema/links.ts     | site_friend_links：友链、待审状态与一次性审核令牌                                                                     |
-| schema/ai.ts        | 多条文本模型及全局默认标记、固定生图模型槽位、内置与自定义 Agent 配置                                                 |
+| schema/ai.ts        | 文本模型与全局默认、生图模型、Agent 配置、MCP 连接与 Skills，见 [AI 工作台](ai.md#工具与技能)                         |
 | schema/assets.ts    | site_ai_image_assets：素材类型、图片描述、可见性与删除状态                                                            |
 | schema/visitors.ts  | 访客与文章访问数据；实际表名以该文件为准                                                                              |
 | schema/system.ts    | system_health_checks：健康检查历史预留表                                                                              |

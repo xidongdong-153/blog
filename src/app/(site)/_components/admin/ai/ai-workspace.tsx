@@ -1,6 +1,7 @@
 'use client'
 
 import type { SetStateAction } from 'react'
+import type { AiCapabilitySection } from './ai-capability-directory'
 import type { ArticleToolDto, SiteAiAgentDto } from '@/lib/ai-article-agent'
 import type { AiMcpConnectionDto, AiSkillDto } from '@/lib/ai-capabilities'
 import type { AiImageConfigDto } from '@/lib/ai-images'
@@ -112,6 +113,7 @@ export function AiWorkspace({
   )
   const [requestedAgent, setRequestedAgent] = useState<Selection>()
   const [requestedModel, setRequestedModel] = useState<Selection>()
+  const [requestedCapability, setRequestedCapability] = useState<{ section: AiCapabilitySection; nonce: number }>()
   const [agentDirty, setAgentDirty] = useState(false)
   const [modelDirty, setModelDirty] = useState(false)
   const [capabilityDirty, setCapabilityDirty] = useState(false)
@@ -311,7 +313,13 @@ export function AiWorkspace({
     [navigateTab, selectedModel],
   )
 
-  const openCapabilities = useCallback(() => navigateTab('capabilities', null, true), [navigateTab])
+  const openCapabilities = useCallback(
+    (section?: AiCapabilitySection) => {
+      if (section) setRequestedCapability({ section, nonce: ++nextSelection.current })
+      navigateTab('capabilities', null, true)
+    },
+    [navigateTab],
+  )
 
   const updateAgents = useCallback((next: SetStateAction<SiteAiAgentDto[]>) => {
     agentsGeneration.current += 1
@@ -453,6 +461,7 @@ export function AiWorkspace({
         <TabsContent value="capabilities" forceMount className="min-w-0 data-[state=inactive]:hidden">
           <AiCapabilityManagement
             active={activeTab === 'capabilities'}
+            requestedSection={requestedCapability}
             agents={agents}
             mcpConnections={mcpConnections}
             skills={skills}
@@ -462,6 +471,7 @@ export function AiWorkspace({
             onSkillsChange={setSkills}
             onRefreshAgents={refreshAgents}
             onDirtyChange={setCapabilityDirty}
+            onOpenAgent={openAgent}
           />
         </TabsContent>
       </Tabs>

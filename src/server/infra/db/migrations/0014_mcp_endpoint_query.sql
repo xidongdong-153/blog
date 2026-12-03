@@ -1,0 +1,1 @@
+ALTER TABLE `site_ai_mcp_connections` ADD `endpoint_query_credential` text;

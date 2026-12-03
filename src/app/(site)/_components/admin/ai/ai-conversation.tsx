@@ -1,10 +1,11 @@
 'use client'
 
+import type { AiCapabilitySection } from './ai-capability-directory'
 import type { AiQuickTaskId, useAiSession } from './use-ai-session'
 import type { AiToolId, ArticleToolDto, SiteAiAgentDto } from '@/lib/ai-article-agent'
 import type { AiTextModelDto } from '@/server/modules/ai/text-model/summary-config.types'
 import { ArrowRight } from 'lucide-react'
-import { useRef } from 'react'
+import { useRef, useState } from 'react'
 import { isAiModelError, MAX_AI_MESSAGES } from '@/lib/ai-agent'
 import { WEB_SEARCH_TOOL_NAME } from '@/lib/ai-capability-tools'
 import { AgentComposer } from '../../ai/agent-composer'
@@ -14,6 +15,7 @@ import { Button } from '../ui/button'
 import { AdminCallout } from '../ui/callout'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { AiCapabilityToolMessage, isCapabilityToolPart } from './ai-capability-tool-message'
+import { AiCatalogPagination } from './ai-catalog-controls'
 import { getAiChatError } from './ai-chat-errors'
 import { AiImageToolMessage } from './ai-image-tool-message'
 import { AiPostToolMessage, isPostToolPart } from './ai-post-tool-message'
@@ -60,7 +62,7 @@ export function AiConversation({
   onSelectAgent: (agent: SiteAiAgentDto, trigger?: HTMLElement | null) => void
   onOpenAgent: (id?: string) => void
   onOpenModel: (id?: string) => void
-  onOpenCapabilities: () => void
+  onOpenCapabilities: (section?: AiCapabilitySection) => void
   onClear: (trigger: HTMLElement) => void
 }) {
   const { agent, agentId, agentModel, model, modelReady, modelOverride, running, chat, input } = session
@@ -218,8 +220,8 @@ export function AiConversation({
           />
         }
         pendingLabels={{
-          connecting: '正在连接模型…',
-          streaming: status === 'submitted' ? '正在连接模型…' : '正在思考…',
+          connecting: '正在准备会话…',
+          streaming: status === 'submitted' ? '正在准备会话…' : '正在思考…',
         }}
         emptyState={
           problem ? (
@@ -257,14 +259,8 @@ export function AiConversation({
         }
         renderAfterMessage={(message) => (
           <>
-            {message.role === 'assistant' && Boolean(message.metadata?.capabilityWarnings?.length) ? (
-              <AdminCallout tone="warn">
-                <ul className="min-w-0 space-y-1 wrap-anywhere">
-                  {[...new Set(message.metadata?.capabilityWarnings)].map((warning) => (
-                    <li key={warning}>{warning}</li>
-                  ))}
-                </ul>
-              </AdminCallout>
+            {message.role === 'assistant' && message.metadata?.capabilityWarnings?.length ? (
+              <CapabilityWarnings warnings={message.metadata.capabilityWarnings} />
             ) : null}
             {session.markers
               .filter((marker) => marker.afterMessageId === message.id)
@@ -385,7 +381,12 @@ export function AiConversation({
                   const selected = session.task === id
                   if (id === WEB_SEARCH_TOOL_NAME && !webSearchAvailable) {
                     return (
-                      <Button variant="link" key={id} onClick={onOpenCapabilities} className="min-h-11 px-2.5">
+                      <Button
+                        variant="link"
+                        key={id}
+                        onClick={() => onOpenCapabilities('search')}
+                        className="min-h-11 px-2.5"
+                      >
                         配置联网搜索
                       </Button>
                     )
@@ -419,5 +420,23 @@ export function AiConversation({
         />
       </AgentConversation>
     </div>
+  )
+}
+
+function CapabilityWarnings({ warnings }: { warnings: string[] }) {
+  const [requestedPage, setRequestedPage] = useState(0)
+  const messages = [...new Set(warnings)]
+  const pageSize = 4
+  const pageCount = Math.ceil(messages.length / pageSize)
+  const page = Math.min(requestedPage, Math.max(0, pageCount - 1))
+  return (
+    <AdminCallout tone="warn" title={pageCount > 1 ? `${messages.length} 条工具提示` : undefined}>
+      <ul className="min-w-0 space-y-1 wrap-anywhere">
+        {messages.slice(page * pageSize, (page + 1) * pageSize).map((warning) => (
+          <li key={warning}>{warning}</li>
+        ))}
+      </ul>
+      <AiCatalogPagination page={page} pageCount={pageCount} onChange={setRequestedPage} />
+    </AdminCallout>
   )
 }

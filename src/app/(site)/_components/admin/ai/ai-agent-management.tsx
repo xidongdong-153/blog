@@ -2,6 +2,7 @@
 
 import type { Dispatch, SetStateAction } from 'react'
 import type { AgentModelProblem, AiAgentDraft, AiAgentFieldErrors } from './ai-agent-config-panel'
+import type { AiCapabilitySection } from './ai-capability-directory'
 import type { ArticleToolDto, SiteAiAgentDto, SiteAiAgentInput } from '@/lib/ai-article-agent'
 import type { AiMcpConnectionDto, AiSkillDto } from '@/lib/ai-capabilities'
 import type { AiImageConfigDto } from '@/lib/ai-images'
@@ -62,7 +63,7 @@ interface AiAgentManagementProps {
   onAgentsChange: Dispatch<SetStateAction<SiteAiAgentDto[]>>
   onTryAgent: (agent: SiteAiAgentDto, trigger?: HTMLElement) => void
   onOpenModel: (id?: string) => void
-  onOpenCapabilities: () => void
+  onOpenCapabilities: (section?: AiCapabilitySection) => void
 }
 
 type AgentEdit =
