@@ -12,7 +12,7 @@ import type {
 import type { Profile, SkillGroup } from '@/profile.config'
 import { ArrowDown, ArrowUp, ImageIcon, Plus, RotateCcw, Save, Trash2 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import { useMemo, useState } from 'react'
+import { useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { formatDate } from '@/lib/date'
 import { isValidAvatarSource, profileSettingsInputSchema, siteSettingsInputSchema } from '@/lib/settings'
@@ -35,22 +35,34 @@ import { AdminPageHeader } from '../ui/page-header'
 import { StatusPill } from '../ui/status-pill'
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '../ui/tabs'
 import { Textarea } from '../ui/textarea'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { settingsAdminRequest } from './settings-api'
+
+interface EditableSocialItem extends SiteSocialItem {
+  _key: string
+}
 
 interface SiteFormState {
   title: string
   description: string
   author: string
   url: string
-  social: SiteSocialItem[]
+  social: EditableSocialItem[]
+}
+
+interface EditableAboutItem {
+  _key: string
+  text: string
 }
 
 interface EditableSkillItem {
+  _key: string
   name: string
   href: string
 }
 
 interface EditableSkillGroup {
+  _key: string
   title: string
   items: EditableSkillItem[]
 }
@@ -59,30 +71,33 @@ interface ProfileFormState {
   avatar: string
   location: string
   tagline: string
-  about: string[]
+  about: EditableAboutItem[]
   skills: EditableSkillGroup[]
 }
 
-function toSiteForm(site: EffectiveSiteConfig): SiteFormState {
+function toSiteForm(site: EffectiveSiteConfig, makeKey: (prefix: string) => string): SiteFormState {
   return {
     title: site.title,
     description: site.description,
     author: site.author,
     url: site.url,
-    social: site.social.map((item) => ({ name: item.name, href: item.href })),
+    social: site.social.map((item) => ({ _key: makeKey('social'), name: item.name, href: item.href })),
   }
 }
 
-function toProfileForm(profile: Profile): ProfileFormState {
+function toProfileForm(profile: Profile, makeKey: (prefix: string) => string): ProfileFormState {
   return {
     avatar: profile.avatar ?? '',
     location: profile.location,
     tagline: profile.tagline,
-    about: [...profile.about],
+    about: profile.about.map((text) => ({ _key: makeKey('about'), text })),
     skills: profile.skills.map((group) => ({
+      _key: makeKey('group'),
       title: group.title,
       items: group.items.map((item) =>
-        typeof item === 'string' ? { name: item, href: '' } : { name: item.name, href: item.href ?? '' },
+        typeof item === 'string'
+          ? { _key: makeKey('skill'), name: item, href: '' }
+          : { _key: makeKey('skill'), name: item.name, href: item.href ?? '' },
       ),
     })),
   }
@@ -103,7 +118,7 @@ function serializeProfileForm(form: ProfileFormState): string {
     avatar: form.avatar.trim() || null,
     location: form.location.trim(),
     tagline: form.tagline.trim(),
-    about: form.about.map((item) => item.trim()),
+    about: form.about.map((item) => item.text.trim()),
     skills: form.skills.map((group) => ({
       title: group.title.trim(),
       items: group.items.map((item) => ({
@@ -122,13 +137,106 @@ function moveItem<T>(list: T[], from: number, to: number): T[] {
   return next
 }
 
+function RowReorderButtons({
+  upLabel,
+  downLabel,
+  deleteLabel,
+  disableUp,
+  disableDown,
+  onMoveUp,
+  onMoveDown,
+  onDelete,
+}: {
+  upLabel: string
+  downLabel: string
+  deleteLabel: string
+  disableUp: boolean
+  disableDown: boolean
+  onMoveUp: () => void
+  onMoveDown: () => void
+  onDelete: () => void
+}) {
+  return (
+    <>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            tabIndex={disableUp ? 0 : undefined}
+            className="inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={upLabel}
+              disabled={disableUp}
+              onClick={onMoveUp}
+            >
+              <ArrowUp className="size-3.5" aria-hidden="true" />
+            </Button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>{disableUp ? '已在第一位' : '上移'}</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <span
+            tabIndex={disableDown ? 0 : undefined}
+            className="inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-ring"
+          >
+            <Button
+              type="button"
+              variant="ghost"
+              size="icon-sm"
+              aria-label={downLabel}
+              disabled={disableDown}
+              onClick={onMoveDown}
+            >
+              <ArrowDown className="size-3.5" aria-hidden="true" />
+            </Button>
+          </span>
+        </TooltipTrigger>
+        <TooltipContent>{disableDown ? '已在最后一位' : '下移'}</TooltipContent>
+      </Tooltip>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            type="button"
+            variant="ghost"
+            size="icon-sm"
+            aria-label={deleteLabel}
+            className="text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400"
+            onClick={onDelete}
+          >
+            <Trash2 className="size-3.5" aria-hidden="true" />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent>删除</TooltipContent>
+      </Tooltip>
+    </>
+  )
+}
+
 export function SettingsManager({ initialData }: { initialData: AdminSettingsBundle }) {
   const router = useRouter()
+  const keySeqRef = useRef(0)
+  const makeRowKey = (prefix: string) => {
+    keySeqRef.current += 1
+    return `${prefix}-${keySeqRef.current}`
+  }
+  const resetTriggerRef = useRef<HTMLButtonElement | null>(null)
+
   const [bundle, setBundle] = useState<AdminSettingsBundle>(initialData)
   const [activeTab, setActiveTab] = useState<'site' | 'profile'>('site')
 
-  const [siteForm, setSiteForm] = useState<SiteFormState>(() => toSiteForm(initialData.site.effective))
-  const [profileForm, setProfileForm] = useState<ProfileFormState>(() => toProfileForm(initialData.profile.effective))
+  const [siteForm, setSiteForm] = useState<SiteFormState>(() => {
+    let seq = 0
+    return toSiteForm(initialData.site.effective, (p) => `${p}-init-${++seq}`)
+  })
+  const [profileForm, setProfileForm] = useState<ProfileFormState>(() => {
+    let seq = 0
+    return toProfileForm(initialData.profile.effective, (p) => `${p}-init-${++seq}`)
+  })
   const [failedAvatarUrl, setFailedAvatarUrl] = useState('')
 
   const [siteError, setSiteError] = useState('')
@@ -139,11 +247,11 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
   const [resetting, setResetting] = useState(false)
 
   const siteDirty = useMemo(
-    () => serializeSiteForm(siteForm) !== serializeSiteForm(toSiteForm(bundle.site.effective)),
+    () => serializeSiteForm(siteForm) !== serializeSiteForm(toSiteForm(bundle.site.effective, (p) => p)),
     [siteForm, bundle.site.effective],
   )
   const profileDirty = useMemo(
-    () => serializeProfileForm(profileForm) !== serializeProfileForm(toProfileForm(bundle.profile.effective)),
+    () => serializeProfileForm(profileForm) !== serializeProfileForm(toProfileForm(bundle.profile.effective, (p) => p)),
     [profileForm, bundle.profile.effective],
   )
 
@@ -160,7 +268,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
       description: siteForm.description,
       author: siteForm.author,
       url: siteForm.url,
-      social: siteForm.social,
+      social: siteForm.social.map(({ name, href }) => ({ name, href })),
     })
 
     if (!parsed.success) {
@@ -176,7 +284,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
         parsed.data,
       )
       setBundle((prev) => ({ ...prev, site: updated }))
-      setSiteForm(toSiteForm(updated.effective))
+      setSiteForm(toSiteForm(updated.effective, makeRowKey))
       toast.success('站点信息已保存并生效')
       router.refresh()
     } catch (cause) {
@@ -202,7 +310,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
       avatar: profileForm.avatar.trim() || null,
       location: profileForm.location,
       tagline: profileForm.tagline,
-      about: profileForm.about,
+      about: profileForm.about.map((item) => item.text),
       skills: skillsPayload,
     })
 
@@ -219,7 +327,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
         parsed.data,
       )
       setBundle((prev) => ({ ...prev, profile: updated }))
-      setProfileForm(toProfileForm(updated.effective))
+      setProfileForm(toProfileForm(updated.effective, makeRowKey))
       setFailedAvatarUrl('')
       toast.success('个人资料与关于页配置已保存并生效')
       router.refresh()
@@ -241,7 +349,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
           'DELETE',
         )
         setBundle((prev) => ({ ...prev, site: updated }))
-        setSiteForm(toSiteForm(updated.effective))
+        setSiteForm(toSiteForm(updated.effective, makeRowKey))
         toast.success('站点信息已恢复为默认配置')
       } else {
         setProfileError('')
@@ -250,7 +358,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
           'DELETE',
         )
         setBundle((prev) => ({ ...prev, profile: updated }))
-        setProfileForm(toProfileForm(updated.effective))
+        setProfileForm(toProfileForm(updated.effective, makeRowKey))
         setFailedAvatarUrl('')
         toast.success('个人资料已恢复为默认配置')
       }
@@ -304,7 +412,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
 
         {/* Tab 1: 站点信息 */}
         <TabsContent value="site" className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-hair bg-card/75 px-4 py-3 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hair bg-card/75 px-4 py-3 text-xs text-muted-foreground">
             <div className="flex flex-wrap items-center gap-2">
               <span>当前状态：{bundle.site.hasOverride ? '使用数据库覆盖配置' : '使用 src/site.config.ts 默认值'}</span>
               {bundle.site.updatedAt && (
@@ -319,7 +427,10 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                 variant="outline"
                 size="sm"
                 disabled={!bundle.site.hasOverride || savingSite}
-                onClick={() => setResetTarget('site')}
+                onClick={(event) => {
+                  resetTriggerRef.current = event.currentTarget
+                  setResetTarget('site')
+                }}
               >
                 <RotateCcw className="size-3.5" aria-hidden="true" />
                 <span>恢复默认</span>
@@ -337,7 +448,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
             </AdminCallout>
           )}
 
-          <div className="space-y-6 rounded-lg border border-hair bg-card/75 p-5">
+          <div className="space-y-6 rounded-xl border border-hair bg-card/75 p-5">
             <div className="grid gap-4 sm:grid-cols-2">
               <FormField label="站点标题" htmlFor="site-title" required hint="浏览器标签页、页头与页脚使用">
                 <Input
@@ -406,7 +517,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                   onClick={() =>
                     setSiteForm((prev) => ({
                       ...prev,
-                      social: [...prev.social, { name: '', href: '' }],
+                      social: [...prev.social, { _key: makeRowKey('social'), name: '', href: '' }],
                     }))
                   }
                 >
@@ -423,7 +534,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                 <div className="space-y-2.5">
                   {siteForm.social.map((item, idx) => (
                     <div
-                      key={idx}
+                      key={item._key}
                       className="flex flex-col gap-2 rounded-md border border-hair bg-background/60 p-3 sm:flex-row sm:items-center"
                     >
                       <Input
@@ -457,45 +568,25 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                         }
                       />
                       <div className="flex shrink-0 items-center justify-end gap-1">
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`上移第 ${idx + 1} 条链接`}
-                          disabled={idx === 0}
-                          onClick={() =>
+                        <RowReorderButtons
+                          upLabel={`上移第 ${idx + 1} 条链接`}
+                          downLabel={`下移第 ${idx + 1} 条链接`}
+                          deleteLabel={`删除第 ${idx + 1} 条链接`}
+                          disableUp={idx === 0}
+                          disableDown={idx === siteForm.social.length - 1}
+                          onMoveUp={() =>
                             setSiteForm((prev) => ({ ...prev, social: moveItem(prev.social, idx, idx - 1) }))
                           }
-                        >
-                          <ArrowUp className="size-3.5" aria-hidden="true" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`下移第 ${idx + 1} 条链接`}
-                          disabled={idx === siteForm.social.length - 1}
-                          onClick={() =>
+                          onMoveDown={() =>
                             setSiteForm((prev) => ({ ...prev, social: moveItem(prev.social, idx, idx + 1) }))
                           }
-                        >
-                          <ArrowDown className="size-3.5" aria-hidden="true" />
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="ghost"
-                          size="icon-sm"
-                          aria-label={`删除第 ${idx + 1} 条链接`}
-                          className="text-muted-foreground hover:text-destructive"
-                          onClick={() =>
+                          onDelete={() =>
                             setSiteForm((prev) => ({
                               ...prev,
                               social: prev.social.filter((_, i) => i !== idx),
                             }))
                           }
-                        >
-                          <Trash2 className="size-3.5" aria-hidden="true" />
-                        </Button>
+                        />
                       </div>
                     </div>
                   ))}
@@ -509,7 +600,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
             message="「站点信息」有未保存的更改"
             pending={savingSite}
             onDiscard={() => {
-              setSiteForm(toSiteForm(bundle.site.effective))
+              setSiteForm(toSiteForm(bundle.site.effective, makeRowKey))
               setSiteError('')
             }}
             onSave={handleSaveSite}
@@ -519,7 +610,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
 
         {/* Tab 2: 个人资料与关于页 */}
         <TabsContent value="profile" className="space-y-6">
-          <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-hair bg-card/75 px-4 py-3 text-xs text-muted-foreground">
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-hair bg-card/75 px-4 py-3 text-xs text-muted-foreground">
             <div className="flex flex-wrap items-center gap-2">
               <span>
                 当前状态：{bundle.profile.hasOverride ? '使用数据库覆盖配置' : '使用 src/profile.config.ts 默认值'}
@@ -536,7 +627,10 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                 variant="outline"
                 size="sm"
                 disabled={!bundle.profile.hasOverride || savingProfile}
-                onClick={() => setResetTarget('profile')}
+                onClick={(event) => {
+                  resetTriggerRef.current = event.currentTarget
+                  setResetTarget('profile')
+                }}
               >
                 <RotateCcw className="size-3.5" aria-hidden="true" />
                 <span>恢复默认</span>
@@ -554,7 +648,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
             </AdminCallout>
           )}
 
-          <div className="space-y-6 rounded-lg border border-hair bg-card/75 p-5">
+          <div className="space-y-6 rounded-xl border border-hair bg-card/75 p-5">
             {/* 头像编辑与实时预览 */}
             <div className="flex flex-col gap-4 border-b border-hair pb-5 sm:flex-row sm:items-start">
               <div className="flex size-16 shrink-0 items-center justify-center overflow-hidden rounded-xl border border-hair bg-muted/40">
@@ -666,7 +760,12 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                   variant="outline"
                   size="sm"
                   disabled={profileForm.about.length >= 20}
-                  onClick={() => setProfileForm((prev) => ({ ...prev, about: [...prev.about, ''] }))}
+                  onClick={() =>
+                    setProfileForm((prev) => ({
+                      ...prev,
+                      about: [...prev.about, { _key: makeRowKey('about'), text: '' }],
+                    }))
+                  }
                 >
                   <Plus className="size-3.5" aria-hidden="true" />
                   <span>添加段落</span>
@@ -680,53 +779,33 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
               ) : (
                 <div className="space-y-3">
                   {profileForm.about.map((paragraph, idx) => (
-                    <div key={idx} className="space-y-2 rounded-md border border-hair bg-background/60 p-3">
+                    <div key={paragraph._key} className="space-y-2 rounded-md border border-hair bg-background/60 p-3">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-mono text-xs text-muted-foreground">第 {idx + 1} 段</span>
                         <div className="flex items-center gap-1">
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`上移第 ${idx + 1} 段`}
-                            disabled={idx === 0}
-                            onClick={() =>
+                          <RowReorderButtons
+                            upLabel={`上移第 ${idx + 1} 段`}
+                            downLabel={`下移第 ${idx + 1} 段`}
+                            deleteLabel={`删除第 ${idx + 1} 段`}
+                            disableUp={idx === 0}
+                            disableDown={idx === profileForm.about.length - 1}
+                            onMoveUp={() =>
                               setProfileForm((prev) => ({ ...prev, about: moveItem(prev.about, idx, idx - 1) }))
                             }
-                          >
-                            <ArrowUp className="size-3.5" aria-hidden="true" />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`下移第 ${idx + 1} 段`}
-                            disabled={idx === profileForm.about.length - 1}
-                            onClick={() =>
+                            onMoveDown={() =>
                               setProfileForm((prev) => ({ ...prev, about: moveItem(prev.about, idx, idx + 1) }))
                             }
-                          >
-                            <ArrowDown className="size-3.5" aria-hidden="true" />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`删除第 ${idx + 1} 段`}
-                            className="text-muted-foreground hover:text-destructive"
-                            onClick={() =>
+                            onDelete={() =>
                               setProfileForm((prev) => ({
                                 ...prev,
                                 about: prev.about.filter((_, i) => i !== idx),
                               }))
                             }
-                          >
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                          </Button>
+                          />
                         </div>
                       </div>
                       <Textarea
-                        value={paragraph}
+                        value={paragraph.text}
                         maxLength={1000}
                         rows={2}
                         placeholder="输入一段个人简介…"
@@ -734,7 +813,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                         onChange={(e) =>
                           setProfileForm((prev) => ({
                             ...prev,
-                            about: prev.about.map((item, i) => (i === idx ? e.target.value : item)),
+                            about: prev.about.map((item, i) => (i === idx ? { ...item, text: e.target.value } : item)),
                           }))
                         }
                       />
@@ -759,7 +838,14 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                   onClick={() =>
                     setProfileForm((prev) => ({
                       ...prev,
-                      skills: [...prev.skills, { title: '', items: [{ name: '', href: '' }] }],
+                      skills: [
+                        ...prev.skills,
+                        {
+                          _key: makeRowKey('group'),
+                          title: '',
+                          items: [{ _key: makeRowKey('skill'), name: '', href: '' }],
+                        },
+                      ],
                     }))
                   }
                 >
@@ -775,7 +861,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
               ) : (
                 <div className="space-y-4">
                   {profileForm.skills.map((group, groupIdx) => (
-                    <div key={groupIdx} className="space-y-3 rounded-lg border border-hair bg-background/60 p-4">
+                    <div key={group._key} className="space-y-3 rounded-lg border border-hair bg-background/60 p-4">
                       <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
                         <Input
                           value={group.title}
@@ -800,7 +886,12 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                               setProfileForm((prev) => ({
                                 ...prev,
                                 skills: prev.skills.map((g, i) =>
-                                  i === groupIdx ? { ...g, items: [...g.items, { name: '', href: '' }] } : g,
+                                  i === groupIdx
+                                    ? {
+                                        ...g,
+                                        items: [...g.items, { _key: makeRowKey('skill'), name: '', href: '' }],
+                                      }
+                                    : g,
                                 ),
                               }))
                             }
@@ -808,51 +899,31 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                             <Plus className="size-3.5" aria-hidden="true" />
                             <span>添加技能</span>
                           </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`上移第 ${groupIdx + 1} 组`}
-                            disabled={groupIdx === 0}
-                            onClick={() =>
+                          <RowReorderButtons
+                            upLabel={`上移第 ${groupIdx + 1} 组`}
+                            downLabel={`下移第 ${groupIdx + 1} 组`}
+                            deleteLabel={`删除第 ${groupIdx + 1} 组`}
+                            disableUp={groupIdx === 0}
+                            disableDown={groupIdx === profileForm.skills.length - 1}
+                            onMoveUp={() =>
                               setProfileForm((prev) => ({
                                 ...prev,
                                 skills: moveItem(prev.skills, groupIdx, groupIdx - 1),
                               }))
                             }
-                          >
-                            <ArrowUp className="size-3.5" aria-hidden="true" />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`下移第 ${groupIdx + 1} 组`}
-                            disabled={groupIdx === profileForm.skills.length - 1}
-                            onClick={() =>
+                            onMoveDown={() =>
                               setProfileForm((prev) => ({
                                 ...prev,
                                 skills: moveItem(prev.skills, groupIdx, groupIdx + 1),
                               }))
                             }
-                          >
-                            <ArrowDown className="size-3.5" aria-hidden="true" />
-                          </Button>
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="icon-sm"
-                            aria-label={`删除第 ${groupIdx + 1} 组`}
-                            className="text-muted-foreground hover:text-destructive"
-                            onClick={() =>
+                            onDelete={() =>
                               setProfileForm((prev) => ({
                                 ...prev,
                                 skills: prev.skills.filter((_, i) => i !== groupIdx),
                               }))
                             }
-                          >
-                            <Trash2 className="size-3.5" aria-hidden="true" />
-                          </Button>
+                          />
                         </div>
                       </div>
 
@@ -861,7 +932,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                       ) : (
                         <div className="space-y-2 border-t border-hair pt-3">
                           {group.items.map((item, itemIdx) => (
-                            <div key={itemIdx} className="flex flex-col gap-2 sm:flex-row sm:items-center">
+                            <div key={item._key} className="flex flex-col gap-2 sm:flex-row sm:items-center">
                               <Input
                                 value={item.name}
                                 maxLength={60}
@@ -907,13 +978,13 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                                 }
                               />
                               <div className="flex shrink-0 items-center justify-end gap-1">
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  aria-label={`上移技能 ${item.name || itemIdx + 1}`}
-                                  disabled={itemIdx === 0}
-                                  onClick={() =>
+                                <RowReorderButtons
+                                  upLabel={`上移技能 ${item.name || itemIdx + 1}`}
+                                  downLabel={`下移技能 ${item.name || itemIdx + 1}`}
+                                  deleteLabel={`删除技能 ${item.name || itemIdx + 1}`}
+                                  disableUp={itemIdx === 0}
+                                  disableDown={itemIdx === group.items.length - 1}
+                                  onMoveUp={() =>
                                     setProfileForm((prev) => ({
                                       ...prev,
                                       skills: prev.skills.map((g, gi) =>
@@ -921,16 +992,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                                       ),
                                     }))
                                   }
-                                >
-                                  <ArrowUp className="size-3.5" aria-hidden="true" />
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  aria-label={`下移技能 ${item.name || itemIdx + 1}`}
-                                  disabled={itemIdx === group.items.length - 1}
-                                  onClick={() =>
+                                  onMoveDown={() =>
                                     setProfileForm((prev) => ({
                                       ...prev,
                                       skills: prev.skills.map((g, gi) =>
@@ -938,16 +1000,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                                       ),
                                     }))
                                   }
-                                >
-                                  <ArrowDown className="size-3.5" aria-hidden="true" />
-                                </Button>
-                                <Button
-                                  type="button"
-                                  variant="ghost"
-                                  size="icon-sm"
-                                  aria-label={`删除技能 ${item.name || itemIdx + 1}`}
-                                  className="text-muted-foreground hover:text-destructive"
-                                  onClick={() =>
+                                  onDelete={() =>
                                     setProfileForm((prev) => ({
                                       ...prev,
                                       skills: prev.skills.map((g, gi) =>
@@ -957,9 +1010,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
                                       ),
                                     }))
                                   }
-                                >
-                                  <Trash2 className="size-3.5" aria-hidden="true" />
-                                </Button>
+                                />
                               </div>
                             </div>
                           ))}
@@ -977,7 +1028,7 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
             message="「个人资料与关于页」有未保存的更改"
             pending={savingProfile}
             onDiscard={() => {
-              setProfileForm(toProfileForm(bundle.profile.effective))
+              setProfileForm(toProfileForm(bundle.profile.effective, makeRowKey))
               setProfileError('')
               setFailedAvatarUrl('')
             }}
@@ -988,12 +1039,13 @@ export function SettingsManager({ initialData }: { initialData: AdminSettingsBun
       </Tabs>
 
       <AlertDialog
+        triggerRef={resetTriggerRef}
         open={Boolean(resetTarget)}
         onOpenChange={(next) => {
           if (!next && !resetting) setResetTarget(null)
         }}
       >
-        <AlertDialogContent className="border-hair bg-card font-sans shadow-[var(--surface-shadow)]">
+        <AlertDialogContent className="font-sans">
           <AlertDialogHeader>
             <AlertDialogTitle>
               {resetTarget === 'site' ? '恢复「站点信息」默认配置' : '恢复「个人资料与关于页」默认配置'}

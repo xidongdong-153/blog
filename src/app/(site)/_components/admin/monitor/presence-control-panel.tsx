@@ -3,7 +3,7 @@
 import type { AdminPresenceMonitorData } from '@/server/modules/monitor/monitor.types'
 import { Laptop, RefreshCw, Terminal, Trash2 } from 'lucide-react'
 import Image from 'next/image'
-import { useId, useState } from 'react'
+import { useId, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -31,6 +31,21 @@ function formatRemaining(remainingMs: number): string {
   return `剩余 ${seconds}s`
 }
 
+function formatReadMode(mode: string): string {
+  switch (mode) {
+    case 'auto':
+      return '自动模式'
+    case 'push':
+      return '主动上报'
+    case 'pull':
+      return '定时拉取'
+    case 'mock':
+      return '模拟模式'
+    default:
+      return mode
+  }
+}
+
 export function PresenceControlPanel({ initialData }: PresenceControlPanelProps) {
   const switchId = useId()
   const [data, setData] = useState<AdminPresenceMonitorData>(initialData)
@@ -38,6 +53,7 @@ export function PresenceControlPanel({ initialData }: PresenceControlPanelProps)
   const [savingSwitch, setSavingSwitch] = useState(false)
   const [clearing, setClearing] = useState(false)
   const [clearDialogOpen, setClearDialogOpen] = useState(false)
+  const clearTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   const handleRefresh = async () => {
     setRefreshing(true)
@@ -93,7 +109,7 @@ export function PresenceControlPanel({ initialData }: PresenceControlPanelProps)
               <h2 className="text-sm font-semibold text-foreground">Mac 实时活动控制</h2>
               <div className="mt-0.5 flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <span>
-                  读取模式 <strong className="font-mono font-medium text-foreground">{data.readMode}</strong>
+                  采集模式 <strong className="font-medium text-foreground">{formatReadMode(data.readMode)}</strong>
                 </span>
                 <span aria-hidden="true" className="opacity-40">
                   ·
@@ -143,12 +159,13 @@ export function PresenceControlPanel({ initialData }: PresenceControlPanelProps)
           </label>
 
           <Button
+            ref={clearTriggerRef}
             type="button"
             variant="outline"
             size="sm"
             disabled={!data.hasSnapshot || clearing}
             onClick={() => setClearDialogOpen(true)}
-            className="text-destructive hover:text-destructive"
+            className="text-rose-600 hover:text-rose-600 dark:text-rose-400 dark:hover:text-rose-400"
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
             清除当前快照
@@ -219,10 +236,10 @@ export function PresenceControlPanel({ initialData }: PresenceControlPanelProps)
                 <dt className="text-xs text-muted-foreground">上报状态 / 终端探测</dt>
                 <dd className="mt-1.5 flex flex-wrap items-center gap-2">
                   <StatusPill tone={snapshot.availability === 'active' ? 'ok' : 'muted'}>
-                    {snapshot.availability === 'active' ? 'active' : 'hidden'}
+                    {snapshot.availability === 'active' ? '在线' : '隐藏'}
                   </StatusPill>
                   <StatusPill tone={snapshot.terminalDetection === 'known' ? 'primary' : 'muted'}>
-                    {snapshot.terminalDetection === 'known' ? 'terminal: known' : 'terminal: unknown'}
+                    {snapshot.terminalDetection === 'known' ? '终端已识别' : '终端未识别'}
                   </StatusPill>
                 </dd>
               </div>
@@ -245,20 +262,13 @@ export function PresenceControlPanel({ initialData }: PresenceControlPanelProps)
                 </dd>
               </div>
 
-              <div className="rounded-lg border border-hair bg-muted/20 p-3.5">
-                <dt className="text-xs text-muted-foreground">代次与序号 (generation / seq)</dt>
-                <dd className="mt-1.5 font-mono text-sm font-medium text-foreground tabular-nums">
-                  {snapshot.generation} / #{snapshot.seq}
-                </dd>
-              </div>
-
-              <div className="rounded-lg border border-hair bg-muted/20 p-3.5">
+              <div className="rounded-lg border border-hair bg-muted/20 p-3.5 sm:col-span-2 lg:col-span-2">
                 <dt className="text-xs text-muted-foreground">上报时间 / 过期时间</dt>
                 <dd className="mt-1.5 space-y-0.5 font-mono text-xs text-foreground tabular-nums">
-                  <div title={snapshot.receivedAt}>
+                  <div title={formatDate(snapshot.receivedAt)}>
                     上报：{formatRelativeTime(snapshot.receivedAt)}（{formatDate(snapshot.receivedAt)}）
                   </div>
-                  <div className="text-muted-foreground" title={snapshot.expiresAt}>
+                  <div className="text-muted-foreground" title={formatDate(snapshot.expiresAt)}>
                     过期：{formatDate(snapshot.expiresAt)}
                   </div>
                 </dd>
@@ -268,13 +278,13 @@ export function PresenceControlPanel({ initialData }: PresenceControlPanelProps)
         )}
       </section>
 
-      <AlertDialog open={clearDialogOpen} onOpenChange={setClearDialogOpen}>
+      <AlertDialog triggerRef={clearTriggerRef} open={clearDialogOpen} onOpenChange={setClearDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>确认清除当前活动快照？</AlertDialogTitle>
             <AlertDialogDescription>
-              将立即删除数据库中保存的 Mac 实时活动快照（generation {snapshot?.generation ?? '-'} / seq #
-              {snapshot?.seq ?? '-'}）。清除后前台将显示离线，直到采集器下一次上报新状态。此操作不可撤销。
+              将立即删除数据库中保存的 Mac
+              实时活动快照。清除后前台将显示离线，直到采集器下一次上报新状态。此操作不可撤销。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

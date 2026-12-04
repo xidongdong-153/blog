@@ -333,7 +333,7 @@ export function SystemLogsView({ initialPage }: { initialPage: SystemLogPage | n
           <div className="flex shrink-0 items-center gap-1">
             {hasCustomFilters && items.length > 0 ? (
               <Button variant="ghost" size="sm" onClick={resetFilters}>
-                恢复默认
+                清除筛选
               </Button>
             ) : null}
             <Button variant="ghost" size="sm" disabled={loading !== null} onClick={refresh}>
@@ -385,7 +385,7 @@ export function SystemLogsView({ initialPage }: { initialPage: SystemLogPage | n
             </p>
             {hasCustomFilters ? (
               <Button variant="outline" size="sm" className="mt-3" onClick={resetFilters}>
-                恢复默认筛选
+                清除筛选
               </Button>
             ) : null}
           </div>

@@ -101,7 +101,7 @@ export function PostGenerateDialog({
     >
       <AlertDialogContent
         role="dialog"
-        className="max-h-[calc(100dvh_-_2rem)] max-w-[calc(100vw_-_2rem)] overflow-y-auto border-hair bg-card font-sans shadow-[var(--surface-shadow)]"
+        className="max-h-[calc(100dvh_-_2rem)] max-w-[calc(100vw_-_2rem)] overflow-y-auto font-sans"
         onOpenAutoFocus={(event) => {
           event.preventDefault()
           requestAnimationFrame(() => overviewRef.current?.focus())

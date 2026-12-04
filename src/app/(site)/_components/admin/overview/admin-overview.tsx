@@ -1,7 +1,7 @@
 'use client'
 
 import type { AdminDashboardData, AdminPendingFriendLink, AdminRecentComment } from '@/server/modules/admin/admin.types'
-import { Activity, PenLine } from 'lucide-react'
+import { PenLine } from 'lucide-react'
 import Link from 'next/link'
 import { useEffect, useState } from 'react'
 import { Button } from '@/app/(site)/_components/admin/ui/button'
@@ -71,20 +71,12 @@ export function AdminOverview({ data }: AdminOverviewProps) {
           </>
         }
         actions={
-          <>
-            <Button asChild variant="outline" size="sm">
-              <Link href="/admin/monitor">
-                <Activity className="size-3.5" aria-hidden="true" />
-                查看实时监控
-              </Link>
-            </Button>
-            <Button asChild size="sm">
-              <Link href="/admin/posts/new">
-                <PenLine className="size-3.5" aria-hidden="true" />
-                新建文章
-              </Link>
-            </Button>
-          </>
+          <Button asChild size="sm">
+            <Link href="/admin/posts/new">
+              <PenLine className="size-3.5" aria-hidden="true" />
+              新建文章
+            </Link>
+          </Button>
         }
       />
 

@@ -619,7 +619,7 @@ export function NoteEditor({ initial, availableTags = [] }: { initial?: ManagedN
   )
 
   return (
-    <div className="flex h-[calc(100dvh-5.5rem)] min-h-[34rem] flex-col overflow-hidden rounded-xl border border-hair bg-background font-sans">
+    <div className="flex min-h-[34rem] flex-col rounded-xl border border-hair bg-background font-sans lg:h-[calc(100dvh-5.5rem)] lg:overflow-hidden">
       {/* 顶栏 */}
       <header className="flex h-11 shrink-0 items-center justify-between gap-2 border-b border-hair bg-muted/35 px-3 sm:px-4">
         <div className="flex min-w-0 items-center gap-2">
@@ -831,7 +831,7 @@ export function NoteEditor({ initial, availableTags = [] }: { initial?: ManagedN
           <span
             className={cn(
               telemetry.ratio > 1
-                ? 'font-medium text-rose-700 dark:text-rose-400'
+                ? 'font-medium text-rose-600 dark:text-rose-400'
                 : telemetry.ratio > 0.85
                   ? 'text-amber-700 dark:text-amber-400'
                   : 'hidden sm:inline',
@@ -857,14 +857,18 @@ export function NoteEditor({ initial, availableTags = [] }: { initial?: ManagedN
                 <span>同步滚动</span>
               </button>
 
-              <button
-                type="button"
-                onClick={resetSplitRatio}
-                title="点击重置分栏比例为 50:50"
-                className="hidden cursor-pointer rounded-sm px-1 py-0.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring lg:inline-flex"
-              >
-                {splitPercent}:{100 - splitPercent}
-              </button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={resetSplitRatio}
+                    className="hidden cursor-pointer rounded-sm px-1 py-0.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring lg:inline-flex"
+                  >
+                    {splitPercent}:{100 - splitPercent}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>点击重置分栏比例为 50:50</TooltipContent>
+              </Tooltip>
             </>
           )}
 

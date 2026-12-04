@@ -46,7 +46,7 @@ export function NoteConfirmDialog({
       }}
     >
       <AlertDialogContent
-        className="border-hair bg-card font-sans shadow-[var(--surface-shadow)]"
+        className="font-sans"
         onEscapeKeyDown={(event) => {
           if (busy) event.preventDefault()
         }}

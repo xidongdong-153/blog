@@ -667,6 +667,18 @@ html:has([data-writer-focus='true']) [data-slot='admin-topbar'] {
   display: none;
 }
 
+/* 后台侧栏折叠态首帧防闪跳（水合前由 (admin)/layout.tsx 预读 localStorage 同步宽度） */
+html[data-admin-sidebar='collapsed']
+  [data-slot='admin-sidebar'][data-hydrated='false']:not([data-auto-collapsed='true']) {
+  width: 3.5rem;
+}
+
+html[data-admin-sidebar='collapsed']
+  [data-slot='admin-sidebar'][data-hydrated='false']:not([data-auto-collapsed='true'])
+  [data-sidebar-expanded-only] {
+  display: none;
+}
+
 body {
   background-color: hsl(var(--background));
   color: hsl(var(--foreground));

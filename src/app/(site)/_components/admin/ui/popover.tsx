@@ -34,7 +34,7 @@ function PopoverContent({
         align={align}
         sideOffset={sideOffset}
         className={cn(
-          'admin-overlay-motion z-[80] w-72 rounded-md border border-border bg-popover p-4 text-popover-foreground shadow-md outline-hidden',
+          'admin-overlay-motion z-[80] w-72 rounded-md border border-hair bg-popover p-4 text-popover-foreground shadow-[var(--surface-shadow)] outline-hidden',
           className,
         )}
         {...props}

@@ -2,20 +2,7 @@
 
 import type { StatusPillTone } from '../ui/status-pill'
 import type { ManagedNote, ManagedNoteList, ManagedNoteListCounts, NoteStatus } from '@/lib/notes'
-import {
-  Check,
-  Copy,
-  Download,
-  Eye,
-  EyeOff,
-  LoaderCircle,
-  MoreHorizontal,
-  Plus,
-  Search,
-  Trash2,
-  Upload,
-  X,
-} from 'lucide-react'
+import { Check, Copy, Download, Eye, LoaderCircle, MoreHorizontal, Plus, Search, Trash2, Upload, X } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
 import { useEffect, useRef, useState, useTransition } from 'react'
@@ -37,6 +24,7 @@ import { AdminPageHeader } from '../ui/page-header'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { StatusPill } from '../ui/status-pill'
 import { Switch } from '../ui/switch'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { noteRequest } from './note-api'
 import { NoteConfirmDialog } from './note-confirm-dialog'
 import { NoteImportDrawer } from './note-import-drawer'
@@ -82,28 +70,31 @@ function buildNotesUrl({
 function NoteRowActions({
   note,
   busy,
-  onToggleVisibility,
   onRequestDelete,
 }: {
   note: ManagedNote
   busy: boolean
-  onToggleVisibility: (note: ManagedNote) => void
   onRequestDelete: (note: ManagedNote, trigger: HTMLButtonElement | null, origin?: DOMRect) => void
 }) {
   const trigger = useRef<HTMLButtonElement>(null)
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          ref={trigger}
-          variant="ghost"
-          size="icon-sm"
-          disabled={busy}
-          aria-label={`更多操作“${note.title || note.slug}”`}
-        >
-          <MoreHorizontal />
-        </Button>
-      </DropdownMenuTrigger>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <Button
+              ref={trigger}
+              variant="ghost"
+              size="icon-sm"
+              disabled={busy}
+              aria-label={`更多操作“${note.title || note.slug}”`}
+            >
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent>更多操作</TooltipContent>
+      </Tooltip>
       <DropdownMenuContent align="end" className="w-48">
         {!note.draft && (
           <DropdownMenuItem asChild>
@@ -113,10 +104,6 @@ function NoteRowActions({
             </Link>
           </DropdownMenuItem>
         )}
-        <DropdownMenuItem disabled={busy} onSelect={() => onToggleVisibility(note)}>
-          {note.draft ? <Eye /> : <EyeOff />}
-          {note.draft ? '设为公开' : '转为草稿'}
-        </DropdownMenuItem>
         <DropdownMenuItem asChild>
           <a download href={`/api/admin/notes/export?id=${encodeURIComponent(note.id)}`}>
             <Download />
@@ -464,7 +451,7 @@ export function NoteList({
                   setSearchValue('')
                 }}
               >
-                重置筛选
+                清除筛选
               </Link>
             </Button>
           )}
@@ -498,20 +485,11 @@ export function NoteList({
         {data.notes.length === 0 ? (
           <div className="flex flex-col items-center justify-center gap-3 px-5 py-14 text-center text-sm text-muted-foreground">
             <p>{hasFilters ? '没有匹配筛选条件的笔记。' : '还没有笔记，记录第一条想法或从 Markdown 导入。'}</p>
-            <div className="flex flex-wrap items-center gap-2">
-              {hasFilters && (
-                <Button asChild variant="outline" size="sm">
-                  <Link href="/admin/notes">查看全部</Link>
-                </Button>
-              )}
-              <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}>
-                <Upload />
-                导入笔记
+            {hasFilters && (
+              <Button asChild variant="outline" size="sm">
+                <Link href="/admin/notes">清除筛选</Link>
               </Button>
-              <Button asChild size="sm">
-                <Link href="/admin/notes/new">新建笔记</Link>
-              </Button>
-            </div>
+            )}
           </div>
         ) : (
           <ul className="divide-y divide-hair">
@@ -579,19 +557,22 @@ export function NoteList({
                     <Button asChild variant="ghost" size="sm" className="h-8 px-2.5 text-xs">
                       <Link href={`/admin/notes/${note.id}/edit`}>编辑</Link>
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      title={copied ? '已复制公开地址' : '复制公开地址'}
-                      aria-label={`复制“${note.title || note.slug}”的公开地址`}
-                      onClick={() => void copyPublicUrl(note)}
-                    >
-                      {copied ? <Check className="text-emerald-600 dark:text-emerald-400" /> : <Copy />}
-                    </Button>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`复制“${note.title || note.slug}”的公开地址`}
+                          onClick={() => void copyPublicUrl(note)}
+                        >
+                          {copied ? <Check className="text-emerald-700 dark:text-emerald-400" /> : <Copy />}
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>{copied ? '已复制公开地址' : '复制公开地址'}</TooltipContent>
+                    </Tooltip>
                     <NoteRowActions
                       note={note}
                       busy={rowBusy}
-                      onToggleVisibility={(selected) => void toggleVisibility(selected)}
                       onRequestDelete={(selected, trigger, origin) => {
                         actionTrigger.current = trigger
                         originRectRef.current = origin ?? null

@@ -48,6 +48,7 @@ import { AdminPageHeader } from '../ui/page-header'
 import { StatusPill } from '../ui/status-pill'
 import { Switch } from '../ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { linkAdminRequest } from './link-api'
 import { LinkFormDrawer } from './link-form-drawer'
 import { LinkReviewDialog } from './link-review-dialog'
@@ -87,14 +88,19 @@ function HealthBadge({ probe }: { probe: FriendLinkCheckResult }) {
     )
   }
   return (
-    <span
-      title={probe.error ?? '探测失败'}
-      className="inline-flex max-w-full items-center gap-1 rounded border border-rose-600/30 bg-rose-600/8 px-1.5 py-0.5 font-mono text-[11px] text-rose-700 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-400"
-    >
-      <span className="shrink-0">异常</span>
-      {probe.statusCode !== null && <span className="shrink-0">{probe.statusCode}</span>}
-      <span className="truncate">{probe.error || '无法访问'}</span>
-    </span>
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          tabIndex={0}
+          className="inline-flex max-w-full cursor-help items-center gap-1 rounded border border-rose-600/30 bg-rose-600/8 px-1.5 py-0.5 font-mono text-[11px] text-rose-600 focus-visible:outline-2 focus-visible:outline-ring dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-400"
+        >
+          <span className="shrink-0">异常</span>
+          {probe.statusCode !== null && <span className="shrink-0">{probe.statusCode}</span>}
+          <span className="truncate">{probe.error || '无法访问'}</span>
+        </span>
+      </TooltipTrigger>
+      <TooltipContent>{probe.error ?? '探测失败'}</TooltipContent>
+    </Tooltip>
   )
 }
 
@@ -394,7 +400,7 @@ export function LinksManager({
                   setSearchValue('')
                 }}
               >
-                重置筛选
+                清除筛选
               </Link>
             </Button>
           )}
@@ -429,7 +435,7 @@ export function LinksManager({
 
       {/* 友链台账 */}
       <div aria-busy={filtering || batchChecking} className="overflow-hidden rounded-xl border border-hair bg-card">
-        <div className="hidden grid-cols-[minmax(0,1.4fr)_8.5rem_5.5rem_6.5rem_11rem] gap-4 border-b border-hair bg-muted/30 px-5 py-2.5 text-xs font-medium text-muted-foreground lg:grid">
+        <div className="hidden grid-cols-[minmax(0,1fr)_8rem_4.5rem_5.5rem_auto] gap-4 border-b border-hair bg-muted/30 px-5 py-2.5 text-xs font-medium text-muted-foreground lg:grid">
           <span>站点</span>
           <span>状态与连通</span>
           <span>掉链隐藏</span>
@@ -443,7 +449,7 @@ export function LinksManager({
             <div className="flex flex-wrap items-center gap-2">
               {hasFilters && (
                 <Button asChild variant="outline" size="sm">
-                  <Link href="/admin/links">查看全部</Link>
+                  <Link href="/admin/links">清除筛选</Link>
                 </Button>
               )}
               <Button
@@ -468,7 +474,7 @@ export function LinksManager({
               return (
                 <li
                   key={item.id}
-                  className="grid min-w-0 gap-x-4 gap-y-3 px-5 py-3.5 transition-colors hover:bg-muted/25 lg:grid-cols-[minmax(0,1.4fr)_8.5rem_5.5rem_6.5rem_11rem] lg:items-center"
+                  className="grid min-w-0 gap-x-4 gap-y-3 px-5 py-3.5 transition-colors hover:bg-muted/25 lg:grid-cols-[minmax(0,1fr)_8rem_4.5rem_5.5rem_auto] lg:items-center"
                 >
                   <div className="min-w-0 space-y-1">
                     <div className="flex flex-wrap items-center gap-2">
@@ -476,9 +482,9 @@ export function LinksManager({
                         href={item.url}
                         target="_blank"
                         rel="noopener noreferrer"
-                        className="inline-flex max-w-full items-center gap-1 text-sm font-medium text-foreground transition-colors hover:text-primary"
+                        className="inline-flex min-w-0 max-w-full items-center gap-1 text-sm font-medium text-foreground transition-colors hover:text-primary"
                       >
-                        <span className="truncate">{item.name}</span>
+                        <span className="[overflow-wrap:anywhere]">{item.name}</span>
                         <ExternalLink className="size-3 shrink-0 text-muted-foreground" aria-hidden="true" />
                       </a>
                       {item.sortOrder !== 0 && (
@@ -539,7 +545,7 @@ export function LinksManager({
                     {formatRelativeTime(item.updatedAt)}
                   </time>
 
-                  <div className="flex flex-wrap items-center gap-1 lg:justify-end">
+                  <div className="flex flex-wrap items-center gap-1 lg:flex-nowrap lg:justify-end">
                     {item.status === 'pending' && (
                       <>
                         <Button
@@ -558,7 +564,7 @@ export function LinksManager({
                         <Button
                           variant="ghost"
                           size="sm"
-                          className="h-8 px-2 text-xs text-muted-foreground hover:text-destructive"
+                          className="h-8 px-2 text-xs text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400"
                           onClick={(event) => {
                             focusTriggerRef.current = event.currentTarget
                             originRectRef.current = event.currentTarget.getBoundingClientRect()
@@ -570,53 +576,52 @@ export function LinksManager({
                       </>
                     )}
 
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      title="检测连通性"
-                      aria-label={`检测「${item.name}」连通性`}
-                      pending={checking}
-                      onClick={() => void handleCheckOne(item)}
-                    >
-                      <Activity />
-                    </Button>
-
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      title="编辑"
-                      aria-label={`编辑「${item.name}」`}
-                      onClick={() => {
-                        setDrawerMode('edit')
-                        setEditingLink(item)
-                        setDrawerOpen(true)
-                      }}
-                    >
-                      <Pencil />
-                    </Button>
-
-                    <DropdownMenu>
-                      <DropdownMenuTrigger asChild>
-                        <Button variant="ghost" size="icon-sm" aria-label={`更多操作「${item.name}」`}>
-                          <MoreHorizontal />
-                        </Button>
-                      </DropdownMenuTrigger>
-                      <DropdownMenuContent align="end" className="w-44">
-                        <DropdownMenuItem onSelect={() => void handleCheckOne(item)}>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`检测「${item.name}」连通性`}
+                          pending={checking}
+                          onClick={() => void handleCheckOne(item)}
+                        >
                           <Activity />
-                          检测连通性
-                        </DropdownMenuItem>
-                        <DropdownMenuItem
-                          onSelect={() => {
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>检测连通性</TooltipContent>
+                    </Tooltip>
+
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`编辑「${item.name}」`}
+                          onClick={() => {
                             setDrawerMode('edit')
                             setEditingLink(item)
                             setDrawerOpen(true)
                           }}
                         >
                           <Pencil />
-                          编辑详情
-                        </DropdownMenuItem>
-                        {item.status !== 'approved' && (
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>编辑</TooltipContent>
+                    </Tooltip>
+
+                    <DropdownMenu>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <DropdownMenuTrigger asChild>
+                            <Button variant="ghost" size="icon-sm" aria-label={`更多操作「${item.name}」`}>
+                              <MoreHorizontal />
+                            </Button>
+                          </DropdownMenuTrigger>
+                        </TooltipTrigger>
+                        <TooltipContent>更多操作</TooltipContent>
+                      </Tooltip>
+                      <DropdownMenuContent align="end" className="w-40">
+                        {item.status === 'rejected' && (
                           <DropdownMenuItem
                             onSelect={(event) => {
                               originRectRef.current =
@@ -627,10 +632,10 @@ export function LinksManager({
                             }}
                           >
                             <Check />
-                            通过审核
+                            通过
                           </DropdownMenuItem>
                         )}
-                        {item.status !== 'rejected' && (
+                        {item.status === 'approved' && (
                           <DropdownMenuItem
                             onSelect={(event) => {
                               originRectRef.current =
@@ -641,10 +646,10 @@ export function LinksManager({
                             }}
                           >
                             <X />
-                            设为婉拒
+                            拒绝
                           </DropdownMenuItem>
                         )}
-                        <DropdownMenuSeparator />
+                        {item.status !== 'pending' && <DropdownMenuSeparator />}
                         <DropdownMenuItem
                           variant="destructive"
                           onSelect={(event) => {
@@ -715,7 +720,7 @@ export function LinksManager({
         }}
       >
         <AlertDialogContent
-          className="border-hair bg-card font-sans shadow-[var(--surface-shadow)]"
+          className="font-sans"
           onEscapeKeyDown={(event) => {
             if (deleting) event.preventDefault()
           }}

@@ -33,7 +33,7 @@ export function DatePicker({
           variant="ghost"
           disabled={disabled}
           aria-describedby={`${id}-value`}
-          className="w-full justify-between border border-hair bg-muted/45 font-normal hover:bg-muted/65 focus:border-primary/45 focus:bg-card/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:ring-0 focus-visible:ring-offset-0"
+          className="h-10 w-full justify-between border border-hair bg-muted/45 font-normal hover:bg-muted/65 focus:border-primary/45 focus:bg-card/90 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring focus-visible:ring-0 focus-visible:ring-offset-0"
         >
           <span id={`${id}-value`} className={`tabular-nums ${value ? '' : 'text-muted-foreground'}`}>
             {value ? formatDate(value) : '选择日期'}
@@ -54,9 +54,10 @@ export function DatePicker({
             setOpen(false)
           }}
         />
-        <div className="flex items-center justify-between gap-2 border-t border-border p-2">
+        <div className="flex items-center justify-between gap-2 border-t border-hair p-2">
           <Button
             variant="ghost"
+            size="sm"
             onClick={() => {
               onValueChange(format(new Date(), 'yyyy-MM-dd'))
               setOpen(false)
@@ -67,6 +68,7 @@ export function DatePicker({
           {!required && (
             <Button
               variant="ghost"
+              size="sm"
               disabled={!value}
               onClick={() => {
                 onValueChange('')

@@ -67,7 +67,7 @@ function CapabilityToolMessage({ part, active }: { part: DynamicToolUIPart; acti
       </StatusPill>
     </>
   )
-  const container = 'w-full min-w-0 rounded-lg border border-hair bg-card/88'
+  const container = 'w-full min-w-0 rounded-xl border border-hair bg-card/88'
 
   if (!result) {
     return (

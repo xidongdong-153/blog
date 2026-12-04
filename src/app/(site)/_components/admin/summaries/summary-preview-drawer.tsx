@@ -55,7 +55,6 @@ export function SummaryPreviewDrawer({
   const model = postItem ? postItem.cachedModel : orphanedItem ? orphanedItem.model : null
   const protocol = postItem ? postItem.cachedProtocol : orphanedItem ? orphanedItem.protocol : null
   const updatedAt = postItem ? postItem.cachedUpdatedAt : orphanedItem ? orphanedItem.updatedAt : null
-  const cachedHash = postItem ? postItem.cachedHash : orphanedItem ? orphanedItem.contentHash : null
 
   const canGenerate = Boolean(postItem && !postItem.disableAiSummary && modelReady)
   const isGenerating = Boolean(postItem && busyKey === `gen:${postItem.postId}`)
@@ -152,9 +151,9 @@ export function SummaryPreviewDrawer({
             <h3 className="text-xs font-semibold text-foreground">缓存元信息</h3>
             <dl className="grid grid-cols-1 gap-2 rounded-lg border border-hair bg-background/60 p-3.5 text-xs sm:grid-cols-2">
               <div>
-                <dt className="text-muted-foreground">文章地址 (slug)</dt>
+                <dt className="text-muted-foreground">文章路径</dt>
                 <dd className="mt-0.5 break-all font-mono text-foreground">
-                  {postItem ? postItem.slug : orphanedItem?.slug}
+                  /{postItem ? postItem.slug : orphanedItem?.slug}
                 </dd>
               </div>
               <div>
@@ -177,16 +176,13 @@ export function SummaryPreviewDrawer({
               )}
               {postItem && (
                 <div className="sm:col-span-2">
-                  <dt className="text-muted-foreground">当前正文哈希</dt>
-                  <dd className="mt-0.5 break-all font-mono text-[11px] text-muted-foreground">
-                    {postItem.contentHash}
+                  <dt className="text-muted-foreground">同步状态说明</dt>
+                  <dd className="mt-0.5 leading-relaxed text-muted-foreground">
+                    {postItem.status === 'fresh' && '当前缓存摘要与已发布正文内容一致，前台文章页可直接展示。'}
+                    {postItem.status === 'stale' && '文章正文在生成摘要后有过修改，建议重新生成或执行批量同步。'}
+                    {postItem.status === 'missing' && '尚无摘要缓存，点击「立即生成」后将自动同步至前台文章页。'}
+                    {postItem.status === 'disabled' && '该文章已关闭 AI 摘要展示，如需恢复请前往文章属性开启。'}
                   </dd>
-                </div>
-              )}
-              {cachedHash && (
-                <div className="sm:col-span-2">
-                  <dt className="text-muted-foreground">缓存正文哈希</dt>
-                  <dd className="mt-0.5 break-all font-mono text-[11px] text-muted-foreground">{cachedHash}</dd>
                 </div>
               )}
             </dl>

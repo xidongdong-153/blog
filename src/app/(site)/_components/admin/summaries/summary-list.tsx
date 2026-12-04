@@ -90,6 +90,7 @@ export function AdminSummaryListView({ data, status, query }: AdminSummaryListVi
   const [previewTarget, setPreviewTarget] = useState<SummaryPreviewTarget | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<{ slug: string; title: string; isOrphaned: boolean } | null>(null)
   const debounceRef = useRef<number | null>(null)
+  const deleteTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   useEffect(() => {
     setSearchValue(query)
@@ -249,7 +250,7 @@ export function AdminSummaryListView({ data, status, query }: AdminSummaryListVi
                 <span>新生成 {syncResult.generated}</span>
                 <span>跳过 {syncResult.skipped}</span>
                 <span>已禁用 {syncResult.disabled}</span>
-                <span className={cn(syncResult.failed > 0 && 'font-medium text-rose-700 dark:text-rose-400')}>
+                <span className={cn(syncResult.failed > 0 && 'font-medium text-rose-600 dark:text-rose-400')}>
                   失败 {syncResult.failed}
                 </span>
               </div>
@@ -273,14 +274,12 @@ export function AdminSummaryListView({ data, status, query }: AdminSummaryListVi
                         {OUTCOME_META[entry.outcome].label}
                       </StatusPill>
                       <span className="truncate font-medium text-foreground">{entry.title}</span>
-                      <span className="hidden truncate font-mono text-[11px] text-muted-foreground sm:inline">
+                      <span className="hidden truncate font-mono text-[11px] text-muted-foreground sm:inline [overflow-wrap:anywhere]">
                         /{entry.slug}
                       </span>
                     </div>
                     {entry.reason && (
-                      <span className="truncate text-[11px] text-muted-foreground" title={entry.reason}>
-                        {entry.reason}
-                      </span>
+                      <span className="text-[11px] text-muted-foreground [overflow-wrap:anywhere]">{entry.reason}</span>
                     )}
                   </li>
                 ))}
@@ -346,13 +345,13 @@ export function AdminSummaryListView({ data, status, query }: AdminSummaryListVi
       {status !== 'orphaned' && (
         <section className="space-y-2.5">
           {data.items.length === 0 ? (
-            <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-hair py-14 text-center">
+            <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-hair py-14 text-center">
               <FileText className="size-8 text-muted-foreground/50" aria-hidden="true" />
               <p className="text-sm font-medium text-foreground">没有匹配的已发布文章</p>
               <p className="text-xs text-muted-foreground">尝试切换状态筛选或清空搜索关键词</p>
             </div>
           ) : (
-            <div className="overflow-hidden rounded-lg border border-hair bg-card">
+            <div className="overflow-hidden rounded-xl border border-hair bg-card">
               <div className="divide-y divide-hair">
                 {data.items.map((item) => {
                   const statusMeta = STATUS_META[item.status]
@@ -377,7 +376,7 @@ export function AdminSummaryListView({ data, status, query }: AdminSummaryListVi
                         </div>
 
                         <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground tabular-nums">
-                          <span className="font-mono">/{item.slug}</span>
+                          <span className="font-mono [overflow-wrap:anywhere]">/{item.slug}</span>
                           <span>发布于 {formatDate(item.date)}</span>
                           {item.cachedModel && <span className="font-mono">模型 {item.cachedModel}</span>}
                           {item.cachedUpdatedAt && <span>更新于 {formatRelativeTime(item.cachedUpdatedAt)}</span>}
@@ -414,8 +413,11 @@ export function AdminSummaryListView({ data, status, query }: AdminSummaryListVi
                             variant="ghost"
                             size="sm"
                             disabled={busyKey !== null}
-                            onClick={() => setDeleteTarget({ slug: item.slug, title: item.title, isOrphaned: false })}
-                            className="text-muted-foreground hover:text-destructive"
+                            onClick={(event) => {
+                              deleteTriggerRef.current = event.currentTarget
+                              setDeleteTarget({ slug: item.slug, title: item.title, isOrphaned: false })
+                            }}
+                            className="text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400"
                           >
                             <Trash2 className="size-3.5" aria-hidden="true" />
                             清除
@@ -444,11 +446,11 @@ export function AdminSummaryListView({ data, status, query }: AdminSummaryListVi
           </div>
 
           {data.orphaned.length === 0 ? (
-            <div className="rounded-lg border border-dashed border-hair py-12 text-center text-xs text-muted-foreground">
+            <div className="rounded-xl border border-dashed border-hair py-12 text-center text-xs text-muted-foreground">
               当前没有孤立的摘要缓存记录
             </div>
           ) : (
-            <div className="overflow-hidden rounded-lg border border-hair bg-card">
+            <div className="overflow-hidden rounded-xl border border-hair bg-card">
               <div className="divide-y divide-hair">
                 {data.orphaned.map((item) => (
                   <div
@@ -457,7 +459,9 @@ export function AdminSummaryListView({ data, status, query }: AdminSummaryListVi
                   >
                     <div className="min-w-0 flex-1 space-y-1.5">
                       <div className="flex flex-wrap items-center gap-2">
-                        <span className="font-mono text-sm font-semibold text-foreground">/{item.slug}</span>
+                        <span className="font-mono text-sm font-semibold text-foreground [overflow-wrap:anywhere]">
+                          /{item.slug}
+                        </span>
                         <StatusPill tone="warn" dot>
                           孤立缓存
                         </StatusPill>
@@ -478,7 +482,10 @@ export function AdminSummaryListView({ data, status, query }: AdminSummaryListVi
                         variant="outline"
                         size="sm"
                         disabled={busyKey !== null}
-                        onClick={() => setDeleteTarget({ slug: item.slug, title: item.slug, isOrphaned: true })}
+                        onClick={(event) => {
+                          deleteTriggerRef.current = event.currentTarget
+                          setDeleteTarget({ slug: item.slug, title: item.slug, isOrphaned: true })
+                        }}
                       >
                         <Trash2 className="size-3.5" aria-hidden="true" />
                         清理缓存
@@ -502,6 +509,7 @@ export function AdminSummaryListView({ data, status, query }: AdminSummaryListVi
       />
 
       <AlertDialog
+        triggerRef={deleteTriggerRef}
         open={deleteTarget !== null}
         onOpenChange={(nextOpen) => {
           if (!nextOpen && busyKey === null) setDeleteTarget(null)
@@ -526,7 +534,7 @@ export function AdminSummaryListView({ data, status, query }: AdminSummaryListVi
                 void handleConfirmDelete()
               }}
             >
-              {busyKey !== null ? '处理中…' : '确认清除'}
+              {busyKey !== null ? '正在清除…' : '确认清除'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

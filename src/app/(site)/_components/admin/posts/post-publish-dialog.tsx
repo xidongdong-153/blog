@@ -38,7 +38,7 @@ function CheckIcon({ tone }: { tone: CheckTone }) {
     case 'warn':
       return <AlertTriangle className="mt-0.5 size-4 shrink-0 text-amber-700 dark:text-amber-400" aria-hidden="true" />
     case 'error':
-      return <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-700 dark:text-rose-400" aria-hidden="true" />
+      return <AlertCircle className="mt-0.5 size-4 shrink-0 text-rose-600 dark:text-rose-400" aria-hidden="true" />
     case 'muted':
       return <CircleDashed className="mt-0.5 size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
   }
@@ -143,7 +143,7 @@ export function PostPublishDialog({
       }}
     >
       <AlertDialogContent
-        className="border-hair bg-card font-sans shadow-[var(--surface-shadow)]"
+        className="font-sans"
         onEscapeKeyDown={(event) => {
           if (busy) event.preventDefault()
         }}
@@ -181,7 +181,7 @@ export function PostPublishDialog({
                       <span
                         className={`inline-flex shrink-0 items-center gap-0.5 text-[11px] ${
                           item.tone === 'error'
-                            ? 'font-medium text-rose-700 dark:text-rose-400'
+                            ? 'font-medium text-rose-600 dark:text-rose-400'
                             : 'text-muted-foreground'
                         }`}
                       >
@@ -192,7 +192,7 @@ export function PostPublishDialog({
                   </div>
                   <p
                     className={`mt-0.5 truncate text-xs ${
-                      item.tone === 'error' ? 'text-rose-700 dark:text-rose-400' : 'text-muted-foreground'
+                      item.tone === 'error' ? 'text-rose-600 dark:text-rose-400' : 'text-muted-foreground'
                     } ${item.mono ? 'font-mono' : ''}`}
                   >
                     {item.detail}

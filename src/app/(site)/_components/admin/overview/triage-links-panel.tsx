@@ -96,7 +96,7 @@ export function TriageLinksPanel({ links, totalPendingCount, onReviewed }: Triag
               <div className="flex flex-wrap items-start justify-between gap-2">
                 <div className="min-w-0 space-y-1">
                   <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold text-foreground">{item.name}</span>
+                    <span className="text-sm font-semibold text-foreground [overflow-wrap:anywhere]">{item.name}</span>
                     <span className="text-xs text-muted-foreground">{item.ownerName}</span>
                     <StatusPill tone={item.hasAddedUs ? 'ok' : 'muted'}>
                       {item.hasAddedUs ? '已加互链' : '未加互链'}
@@ -202,7 +202,7 @@ export function TriageLinksPanel({ links, totalPendingCount, onReviewed }: Triag
                 pending={submitting?.id === detailItem.id && submitting.action === 'reject'}
                 onClick={() => handleReview(detailItem, 'reject')}
               >
-                拒绝申请
+                拒绝
               </Button>
               <Button
                 type="button"
@@ -211,7 +211,7 @@ export function TriageLinksPanel({ links, totalPendingCount, onReviewed }: Triag
                 pending={submitting?.id === detailItem.id && submitting.action === 'approve'}
                 onClick={() => handleReview(detailItem, 'approve')}
               >
-                通过申请
+                通过
               </Button>
             </>
           ) : undefined

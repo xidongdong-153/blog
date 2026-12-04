@@ -18,6 +18,7 @@ import {
 import { Button } from '../ui/button'
 import { AdminCallout } from '../ui/callout'
 import { StatusPill } from '../ui/status-pill'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 
 function scopeTone(scope: McpAuthorization['scopes'][number]) {
   if (scope === 'posts:delete') return 'warn'
@@ -80,9 +81,18 @@ export function McpAuthorizations({ authorizations }: { authorizations: McpAutho
 
                 <div className="flex flex-wrap items-center gap-1.5" aria-label="已授予权限">
                   {authorization.scopes.map((scope) => (
-                    <StatusPill key={scope} tone={scopeTone(scope)} title={MCP_SCOPE_DETAILS[scope].description}>
-                      {MCP_SCOPE_DETAILS[scope].label}
-                    </StatusPill>
+                    <Tooltip key={scope}>
+                      <TooltipTrigger asChild>
+                        <StatusPill
+                          tone={scopeTone(scope)}
+                          tabIndex={0}
+                          className="cursor-help focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                        >
+                          {MCP_SCOPE_DETAILS[scope].label}
+                        </StatusPill>
+                      </TooltipTrigger>
+                      <TooltipContent>{MCP_SCOPE_DETAILS[scope].description}</TooltipContent>
+                    </Tooltip>
                   ))}
                 </div>
 

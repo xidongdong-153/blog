@@ -14,7 +14,6 @@ import { ApiRequestError } from '@/lib/api-error'
 import { cn } from '@/lib/utils'
 import {
   AlertDialog,
-  AlertDialogAction,
   AlertDialogCancel,
   AlertDialogContent,
   AlertDialogDescription,
@@ -373,15 +372,18 @@ export function AiAgentManagement({
   function performAction(action: AgentAction) {
     switch (action.kind) {
       case 'select':
+        setConfirmation(null)
         clearDraft()
         onSelect(action.id)
         return
       case 'create':
+        setConfirmation(null)
         clearDraft()
         setEdit({ kind: 'create', returnId: agent?.id ?? null, draft: EMPTY_DRAFT })
         onSelect(null)
         return
       case 'discard':
+        setConfirmation(null)
         clearDraft()
         if (creating) onSelect(edit.returnId)
         return
@@ -394,6 +396,7 @@ export function AiAgentManagement({
             ),
           )
           clearDraft()
+          setConfirmation(null)
           if (agent && !saved.some((item) => item.id === agent.id)) onSelect(saved[0]?.id ?? null)
         })
         return
@@ -406,6 +409,7 @@ export function AiAgentManagement({
         await aiRequest<{ id: string }>(path, 'DELETE', { revision })
         onAgentsChange((previous) => previous.filter((item) => item.id !== id))
         clearDraft()
+        setConfirmation(null)
         onSelect(agents.find((item) => item.id !== id)?.id ?? null)
         setFeedback({ tone: 'ok', text: `已删除「${agent.name}」。` })
       })
@@ -414,6 +418,7 @@ export function AiAgentManagement({
     void runOperation(action.kind, async () => {
       const saved = await aiRequest<SiteAiAgentDto>(`${path}/${action.kind}`, 'POST', { revision })
       applySavedAgent(saved)
+      setConfirmation(null)
       setFeedback({ tone: 'ok', text: action.kind === 'reset' ? '已恢复默认配置。' : `已创建「${saved.name}」。` })
     })
   }
@@ -661,25 +666,34 @@ export function AiAgentManagement({
         open={active && dialog !== null}
         triggerRef={dialogOrigin}
         onOpenChange={(open) => {
-          if (!open && !(switchDestination && operationLock.current)) setConfirmation(null)
+          if (!open && !operationLock.current) setConfirmation(null)
         }}
       >
         {dialog && confirmation ? (
-          <AlertDialogContent>
+          <AlertDialogContent
+            onEscapeKeyDown={(event) => {
+              if (operationLock.current) event.preventDefault()
+            }}
+          >
             <AlertDialogHeader>
               <AlertDialogTitle>{dialog.title}</AlertDialogTitle>
               <AlertDialogDescription className="[overflow-wrap:anywhere]">{dialog.description}</AlertDialogDescription>
             </AlertDialogHeader>
-            {switchDestination && switchError ? <AdminCallout tone="error">{switchError}</AdminCallout> : null}
+            {switchDestination && switchError ? (
+              <AdminCallout tone="error">{switchError}</AdminCallout>
+            ) : !switchDestination && feedback?.tone === 'error' ? (
+              <AdminCallout tone="error">{feedback.text}</AdminCallout>
+            ) : null}
             <AlertDialogFooter>
               <AlertDialogCancel disabled={pending}>{switchDestination ? '留在此页' : '取消'}</AlertDialogCancel>
-              <AlertDialogAction
+              <Button
                 variant={switchDestination ? 'outline' : confirmation.kind === 'delete' ? 'destructive' : 'default'}
                 disabled={pending}
+                pending={pending && operation !== 'save'}
                 onClick={() => performAction(confirmation)}
               >
                 {dialog.label}
-              </AlertDialogAction>
+              </Button>
               {switchDestination ? (
                 <Button
                   disabled={pending || revisionChanged}

@@ -2,7 +2,7 @@
 
 import type { HealthCheckHistoryData, HealthHistoryDays } from '@/server/modules/monitor/monitor.types'
 import { Activity, Play, RefreshCw, Trash2 } from 'lucide-react'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -40,6 +40,7 @@ export function HealthHistoryPanel({ initialData }: HealthHistoryPanelProps) {
   const [purging, setPurging] = useState(false)
   const [purgeDays, setPurgeDays] = useState('30')
   const [purgeDialogOpen, setPurgeDialogOpen] = useState(false)
+  const purgeTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   const loadHistory = async (nextDays: HealthHistoryDays, notify: boolean) => {
     setLoading(true)
@@ -219,12 +220,13 @@ export function HealthHistoryPanel({ initialData }: HealthHistoryPanelProps) {
             </Select>
 
             <Button
+              ref={purgeTriggerRef}
               type="button"
               variant="outline"
               size="sm"
               disabled={purging}
               onClick={() => setPurgeDialogOpen(true)}
-              className="text-destructive hover:text-destructive"
+              className="text-rose-600 hover:text-rose-600 dark:text-rose-400 dark:hover:text-rose-400"
             >
               <Trash2 className="size-3.5" aria-hidden="true" />
               清理历史日志
@@ -238,7 +240,12 @@ export function HealthHistoryPanel({ initialData }: HealthHistoryPanelProps) {
             近 {days} 天暂无健康检查落库记录，可点击上方「立即探测并落库」生成首条样本。
           </div>
         ) : (
-          <div className="overflow-x-auto rounded-lg border border-hair">
+          <div
+            role="region"
+            aria-label="健康检查历史记录"
+            tabIndex={0}
+            className="overflow-x-auto rounded-lg border border-hair"
+          >
             <table className="w-full min-w-[600px] border-collapse text-left text-xs">
               <thead>
                 <tr className="border-b border-hair bg-muted/30 text-muted-foreground">
@@ -265,7 +272,7 @@ export function HealthHistoryPanel({ initialData }: HealthHistoryPanelProps) {
                   return (
                     <tr key={record.id}>
                       <td className="px-4 py-2.5 font-mono text-muted-foreground tabular-nums">
-                        <time dateTime={record.checkedAt} title={record.checkedAt}>
+                        <time dateTime={record.checkedAt} title={formatDate(record.checkedAt)}>
                           {formatRelativeTime(record.checkedAt)}
                         </time>
                         <span className="ml-1.5 text-[11px] opacity-70">{formatDate(record.checkedAt)}</span>
@@ -289,13 +296,12 @@ export function HealthHistoryPanel({ initialData }: HealthHistoryPanelProps) {
         )}
       </section>
 
-      <AlertDialog open={purgeDialogOpen} onOpenChange={setPurgeDialogOpen}>
+      <AlertDialog triggerRef={purgeTriggerRef} open={purgeDialogOpen} onOpenChange={setPurgeDialogOpen}>
         <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>确认清理 {purgeDays} 天前的健康检查日志？</AlertDialogTitle>
             <AlertDialogDescription>
-              将永久删除 system_health_checks 表中早于 {purgeDays}{' '}
-              天前的所有历史探活记录，不影响近期统计与其他业务数据。此操作不可撤销。
+              将永久删除早于 {purgeDays} 天前的所有历史探活记录，不影响近期统计与其他业务数据。此操作不可撤销。
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>

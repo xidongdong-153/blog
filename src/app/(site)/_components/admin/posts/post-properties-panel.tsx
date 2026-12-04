@@ -432,7 +432,6 @@ export function PostPropertiesPanel({
                         key={preset.label}
                         type="button"
                         disabled={busy}
-                        title={preset.label}
                         aria-label={preset.label}
                         aria-pressed={selected}
                         onClick={() => onDocumentChange('heroColor', preset.value)}

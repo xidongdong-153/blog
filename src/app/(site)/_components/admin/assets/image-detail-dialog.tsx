@@ -252,7 +252,7 @@ export function ImageDetailDialog({
       >
         <div className="space-y-5">
           {/* 顶部状态与相邻素材快速切换栏 */}
-          <div className="-mx-5 -mt-4 flex flex-wrap items-center justify-between gap-2 border-b border-hair bg-muted/25 px-5 py-2.5">
+          <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hair bg-muted/25 px-3.5 py-2">
             <div className="flex items-center gap-2">
               <StatusPill tone={image.shared ? 'primary' : 'muted'} dot>
                 {image.shared ? '已公开' : '仅自己'}

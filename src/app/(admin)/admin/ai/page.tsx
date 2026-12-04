@@ -9,7 +9,7 @@ import { getAiImageConfig } from '@/server/modules/ai/images/images.service'
 import { listAiTextModels } from '@/server/modules/ai/text-model/summary-config.service'
 import { requireSiteAdmin } from '@/server/modules/auth/admin-page'
 
-export const metadata: Metadata = { title: 'AI' }
+export const metadata: Metadata = { title: 'AI 工作台' }
 
 export default async function AiPage() {
   await requireSiteAdmin()

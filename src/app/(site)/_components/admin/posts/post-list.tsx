@@ -36,6 +36,7 @@ import { Input } from '../ui/input'
 import { AdminPageHeader } from '../ui/page-header'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { StatusPill } from '../ui/status-pill'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { postRequest } from './post-api'
 import { PostConfirmDialog } from './post-confirm-dialog'
 
@@ -46,7 +47,7 @@ const STATUS_TABS: { value: PostStatusFilter; label: string; countKey: keyof Man
   { value: 'all', label: '全部', countKey: 'all' },
   { value: 'published', label: '已发布', countKey: 'published' },
   { value: 'draft', label: '草稿', countKey: 'draft' },
-  { value: 'unpublished_changes', label: '待发布更新', countKey: 'unpublishedChanges' },
+  { value: 'unpublished_changes', label: '未发布修改', countKey: 'unpublishedChanges' },
 ]
 
 function buildPostsUrl({
@@ -81,17 +82,22 @@ function PostActions({
   const trigger = useRef<HTMLButtonElement>(null)
   return (
     <DropdownMenu>
-      <DropdownMenuTrigger asChild>
-        <Button
-          ref={trigger}
-          variant="ghost"
-          size="icon-sm"
-          disabled={busy}
-          aria-label={`更多操作“${post.document.title || post.slug}”`}
-        >
-          <MoreHorizontal />
-        </Button>
-      </DropdownMenuTrigger>
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <DropdownMenuTrigger asChild>
+            <Button
+              ref={trigger}
+              variant="ghost"
+              size="icon-sm"
+              disabled={busy}
+              aria-label={`更多操作“${post.document.title || post.slug}”`}
+            >
+              <MoreHorizontal />
+            </Button>
+          </DropdownMenuTrigger>
+        </TooltipTrigger>
+        <TooltipContent>更多操作</TooltipContent>
+      </Tooltip>
       <DropdownMenuContent align="end" className="w-52">
         {post.published && (
           <DropdownMenuItem asChild>
@@ -443,7 +449,7 @@ export function PostList({
                   setSearchValue('')
                 }}
               >
-                重置筛选
+                清除筛选
               </Link>
             </Button>
           )}
@@ -477,7 +483,7 @@ export function PostList({
             <div className="flex flex-wrap items-center gap-2">
               {hasFilters && (
                 <Button asChild variant="outline" size="sm">
-                  <Link href="/admin/posts">查看全部</Link>
+                  <Link href="/admin/posts">清除筛选</Link>
                 </Button>
               )}
               <Button asChild size="sm">
@@ -534,7 +540,7 @@ export function PostList({
                     <StatusPill tone={post.published ? 'ok' : 'muted'} dot>
                       {post.published ? '已发布' : '草稿'}
                     </StatusPill>
-                    {post.published && post.hasUnpublishedChanges && <StatusPill tone="warn">待发布更新</StatusPill>}
+                    {post.published && post.hasUnpublishedChanges && <StatusPill tone="warn">未发布修改</StatusPill>}
                   </div>
 
                   <span className="text-xs text-muted-foreground">{BLOG_CATEGORY_LABELS[post.document.category]}</span>
@@ -547,15 +553,19 @@ export function PostList({
                     <Button asChild variant="ghost" size="sm" className="h-8 px-2.5 text-xs">
                       <Link href={`/admin/posts/${post.id}/edit`}>编辑</Link>
                     </Button>
-                    <Button
-                      variant="ghost"
-                      size="icon-sm"
-                      title={copied ? '已复制公开地址' : '复制公开地址'}
-                      aria-label={`复制“${post.document.title || post.slug}”的公开地址`}
-                      onClick={() => void copyPublicUrl(post)}
-                    >
-                      {copied ? <Check className="text-emerald-600 dark:text-emerald-400" /> : <Copy />}
-                    </Button>
+                    <Tooltip>
+                      <TooltipTrigger asChild>
+                        <Button
+                          variant="ghost"
+                          size="icon-sm"
+                          aria-label={`复制“${post.document.title || post.slug}”的公开地址`}
+                          onClick={() => void copyPublicUrl(post)}
+                        >
+                          {copied ? <Check className="text-emerald-700 dark:text-emerald-400" /> : <Copy />}
+                        </Button>
+                      </TooltipTrigger>
+                      <TooltipContent>{copied ? '已复制公开地址' : '复制公开地址'}</TooltipContent>
+                    </Tooltip>
                     <PostActions
                       post={post}
                       busy={busy || filtering}

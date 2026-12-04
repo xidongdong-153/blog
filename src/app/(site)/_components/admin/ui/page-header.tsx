@@ -9,7 +9,7 @@ export interface AdminPageHeaderProps {
 }
 
 /**
- * 后台 Operate 单行紧凑页头，无眉标装饰。
+ * 后台管理页单行紧凑页头，无眉标装饰。
  */
 export function AdminPageHeader({ title, meta, actions, className }: AdminPageHeaderProps) {
   return (

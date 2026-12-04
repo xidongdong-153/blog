@@ -41,6 +41,7 @@ import { Input } from '../ui/input'
 import { AdminPageHeader } from '../ui/page-header'
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '../ui/select'
 import { StatusPill } from '../ui/status-pill'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { commentAdminRequest } from './comment-api'
 import { CommentConfirmDialog } from './comment-confirm-dialog'
 import { CommentThreadDrawer } from './comment-thread-drawer'
@@ -150,6 +151,8 @@ export function AdminCommentListView({ data, status, targetKey, type, query }: A
   const [drawerRefreshKey, setDrawerRefreshKey] = useState(0)
 
   const debounceTimerRef = useRef<number | null>(null)
+  const confirmTriggerRef = useRef<HTMLElement | null>(null)
+  const confirmOriginRef = useRef<DOMRect | null>(null)
 
   useEffect(() => {
     setSearchValue(query)
@@ -336,7 +339,10 @@ export function AdminCommentListView({ data, status, targetKey, type, query }: A
     }
   }
 
-  function requestDelete(comment: AdminCommentItem, mode: AdminCommentDeleteMode) {
+  function requestDelete(comment: AdminCommentItem, mode: AdminCommentDeleteMode, trigger?: HTMLElement | null) {
+    const activeTrigger = trigger ?? (document.activeElement instanceof HTMLElement ? document.activeElement : null)
+    confirmTriggerRef.current = activeTrigger
+    confirmOriginRef.current = activeTrigger ? activeTrigger.getBoundingClientRect() : null
     setConfirmState({ kind: 'single', mode, comment })
   }
 
@@ -402,11 +408,13 @@ export function AdminCommentListView({ data, status, targetKey, type, query }: A
             <SelectTrigger size="sm" aria-label="按文章筛选" className="h-9 max-w-[14rem] min-w-[9rem] bg-card">
               <SelectValue placeholder="全部文章" />
             </SelectTrigger>
-            <SelectContent align="end">
+            <SelectContent align="end" className="max-w-[calc(100vw-2rem)] sm:max-w-sm">
               <SelectItem value="__all__">全部文章</SelectItem>
               {data.posts.map((post) => (
                 <SelectItem key={post.targetKey} value={post.targetKey}>
-                  {post.title} ({post.count})
+                  <span className="block max-w-[16rem] truncate sm:max-w-[20rem]">
+                    {post.title} ({post.count})
+                  </span>
                 </SelectItem>
               ))}
             </SelectContent>
@@ -508,7 +516,11 @@ export function AdminCommentListView({ data, status, targetKey, type, query }: A
                   variant="outline"
                   size="sm"
                   disabled={!hasActiveSelected || confirmBusy}
-                  onClick={() => setConfirmState({ kind: 'batch', mode: 'soft', items: selectedItems })}
+                  onClick={(event) => {
+                    confirmTriggerRef.current = event.currentTarget
+                    confirmOriginRef.current = event.currentTarget.getBoundingClientRect()
+                    setConfirmState({ kind: 'batch', mode: 'soft', items: selectedItems })
+                  }}
                 >
                   批量软删除
                 </Button>
@@ -517,7 +529,11 @@ export function AdminCommentListView({ data, status, targetKey, type, query }: A
                   variant="destructive"
                   size="sm"
                   disabled={confirmBusy}
-                  onClick={() => setConfirmState({ kind: 'batch', mode: 'hard', items: selectedItems })}
+                  onClick={(event) => {
+                    confirmTriggerRef.current = event.currentTarget
+                    confirmOriginRef.current = event.currentTarget.getBoundingClientRect()
+                    setConfirmState({ kind: 'batch', mode: 'hard', items: selectedItems })
+                  }}
                 >
                   批量彻底删除
                 </Button>
@@ -541,7 +557,7 @@ export function AdminCommentListView({ data, status, targetKey, type, query }: A
             </div>
             {hasFilters && (
               <Button asChild variant="outline" size="sm">
-                <Link href="/admin/comments">重置筛选</Link>
+                <Link href="/admin/comments">清除筛选</Link>
               </Button>
             )}
           </div>
@@ -710,26 +726,37 @@ export function AdminCommentListView({ data, status, targetKey, type, query }: A
                         )}
 
                         {item.deleted ? (
-                          <Button
-                            type="button"
-                            variant="ghost"
-                            size="sm"
-                            disabled={rowBusy || !item.canRestore}
-                            pending={busyId === item.id}
-                            title={item.canRestore ? '恢复这条评论' : '历史删除已清空正文，无法恢复'}
-                            onClick={() => void handleRestore(item)}
-                            className="h-8 px-2.5 text-xs text-emerald-700 hover:bg-emerald-700/10 hover:text-emerald-700 dark:text-emerald-400 dark:hover:bg-emerald-400/10 dark:hover:text-emerald-400"
-                          >
-                            <RotateCcw className="size-3.5" aria-hidden="true" />
-                            恢复
-                          </Button>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span
+                                tabIndex={rowBusy || !item.canRestore ? 0 : undefined}
+                                className="inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-ring"
+                              >
+                                <Button
+                                  type="button"
+                                  variant="ghost"
+                                  size="sm"
+                                  disabled={rowBusy || !item.canRestore}
+                                  pending={busyId === item.id}
+                                  onClick={() => void handleRestore(item)}
+                                  className="h-8 px-2.5 text-xs text-emerald-700 hover:bg-emerald-700/10 hover:text-emerald-700 dark:text-emerald-400 dark:hover:bg-emerald-400/10 dark:hover:text-emerald-400"
+                                >
+                                  <RotateCcw className="size-3.5" aria-hidden="true" />
+                                  恢复
+                                </Button>
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              {item.canRestore ? '恢复这条评论' : '历史删除已清空正文，无法恢复'}
+                            </TooltipContent>
+                          </Tooltip>
                         ) : (
                           <Button
                             type="button"
                             variant="ghost"
                             size="sm"
                             disabled={rowBusy}
-                            onClick={() => requestDelete(item, 'soft')}
+                            onClick={(event) => requestDelete(item, 'soft', event.currentTarget)}
                             className="h-8 px-2.5 text-xs text-amber-700 hover:bg-amber-700/10 hover:text-amber-700 dark:text-amber-400 dark:hover:bg-amber-400/10 dark:hover:text-amber-400"
                           >
                             <Trash2 className="size-3.5" aria-hidden="true" />
@@ -742,8 +769,8 @@ export function AdminCommentListView({ data, status, targetKey, type, query }: A
                           variant="ghost"
                           size="sm"
                           disabled={rowBusy}
-                          onClick={() => requestDelete(item, 'hard')}
-                          className="h-8 px-2.5 text-xs text-rose-700 hover:bg-rose-600/10 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-400/10 dark:hover:text-rose-400"
+                          onClick={(event) => requestDelete(item, 'hard', event.currentTarget)}
+                          className="h-8 px-2.5 text-xs text-rose-600 hover:bg-rose-600/10 hover:text-rose-600 dark:text-rose-400 dark:hover:bg-rose-400/10 dark:hover:text-rose-400"
                         >
                           <Trash2 className="size-3.5" aria-hidden="true" />
                           彻底删除
@@ -789,6 +816,7 @@ export function AdminCommentListView({ data, status, targetKey, type, query }: A
         refreshKey={drawerRefreshKey}
         busyId={busyId}
         onOpenChange={(open) => {
+          if (!open && (confirmState !== null || confirmBusy)) return
           setDrawerOpen(open)
           if (!open) {
             setDrawerReplyMode(false)
@@ -803,6 +831,8 @@ export function AdminCommentListView({ data, status, targetKey, type, query }: A
       <CommentConfirmDialog
         state={confirmState}
         busy={confirmBusy}
+        triggerRef={confirmTriggerRef}
+        originRectRef={confirmOriginRef}
         onConfirm={() => void handleConfirmDelete()}
         onClose={() => setConfirmState(null)}
       />

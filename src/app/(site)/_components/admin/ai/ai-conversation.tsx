@@ -110,7 +110,7 @@ export function AiConversation({
 
   return (
     <div className="flex min-h-0 min-w-0 flex-1 flex-col">
-      <div className="grid min-w-0 grid-cols-2 items-center gap-x-2 gap-y-1.5 border-b border-hair pb-2.5 sm:flex">
+      <div className="grid min-w-0 grid-cols-1 items-center gap-x-2 gap-y-1.5 border-b border-hair pb-2.5 min-[480px]:grid-cols-2 sm:flex">
         <Select
           value={agentId}
           disabled={session.cannotReset || !agents.length}
@@ -119,12 +119,7 @@ export function AiConversation({
             if (next) onSelectAgent(next, agentSelect.current)
           }}
         >
-          <SelectTrigger
-            ref={agentSelect}
-            aria-label="会话 Agent"
-            title={agentName}
-            className="w-full min-w-0 sm:max-w-56 sm:flex-1"
-          >
+          <SelectTrigger ref={agentSelect} aria-label="会话 Agent" className="w-full min-w-0 sm:max-w-56 sm:flex-1">
             <SelectValue placeholder="选择 Agent">{agentName}</SelectValue>
           </SelectTrigger>
           <SelectContent>
@@ -145,11 +140,7 @@ export function AiConversation({
           disabled={running || !agent}
           onValueChange={(value) => session.selectModel(value === 'follow' ? null : value.slice('model:'.length))}
         >
-          <SelectTrigger
-            aria-label="会话模型"
-            title={model ? `${modelName} (${model.modelId})` : modelName}
-            className="w-full min-w-0 sm:max-w-72 sm:flex-[1.3]"
-          >
+          <SelectTrigger aria-label="会话模型" className="w-full min-w-0 sm:max-w-72 sm:flex-[1.3]">
             <SelectValue>{modelName}</SelectValue>
           </SelectTrigger>
           <SelectContent>
@@ -162,46 +153,41 @@ export function AiConversation({
               </SelectItem>
             )}
             {models.filter(isReadyTextModel).map((item) => (
-              <SelectItem
-                key={item.id}
-                value={`model:${item.id}`}
-                title={item.modelId}
-                className="[overflow-wrap:anywhere]"
-              >
+              <SelectItem key={item.id} value={`model:${item.id}`} className="[overflow-wrap:anywhere]">
                 {item.name}
               </SelectItem>
             ))}
           </SelectContent>
         </Select>
-        {agent && (
-          <Button
-            variant="ghost"
-            onClick={() => onOpenAgent(agent.id)}
-            className="min-h-11 shrink-0 justify-self-start px-2.5"
-          >
-            编辑 Agent
-          </Button>
-        )}
-        <div className="col-start-2 flex shrink-0 items-center justify-end gap-1.5 sm:ml-auto sm:gap-2">
-          <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
-            {messages.length > 0 && (
-              <span
-                className="font-mono tabular-nums"
-                aria-label={`${messages.length} 条消息，最多 ${MAX_AI_MESSAGES} 条`}
-              >
-                {messages.length}/{MAX_AI_MESSAGES}
-              </span>
-            )}
-            <span>刷新即清空</span>
-          </p>
-          <Button
-            variant="ghost"
-            disabled={!session.hasContent || session.cannotReset}
-            onClick={(event) => onClear(event.currentTarget)}
-            className="min-h-11 shrink-0 px-2.5 text-muted-foreground"
-          >
-            清空
-          </Button>
+        <div className="flex items-center justify-between gap-2 min-[480px]:col-span-2 sm:contents">
+          {agent ? (
+            <Button variant="ghost" onClick={() => onOpenAgent(agent.id)} className="min-h-11 shrink-0 px-2.5">
+              编辑 Agent
+            </Button>
+          ) : (
+            <span className="sm:hidden" />
+          )}
+          <div className="flex shrink-0 items-center justify-end gap-1.5 sm:ml-auto sm:gap-2">
+            <p className="flex min-w-0 flex-wrap items-center gap-x-2 text-xs text-muted-foreground">
+              {messages.length > 0 && (
+                <span
+                  className="font-mono tabular-nums"
+                  aria-label={`${messages.length} 条消息，最多 ${MAX_AI_MESSAGES} 条`}
+                >
+                  {messages.length}/{MAX_AI_MESSAGES}
+                </span>
+              )}
+              <span>刷新即清空</span>
+            </p>
+            <Button
+              variant="ghost"
+              disabled={!session.hasContent || session.cannotReset}
+              onClick={(event) => onClear(event.currentTarget)}
+              className="min-h-11 shrink-0 px-2.5 text-muted-foreground"
+            >
+              清空
+            </Button>
+          </div>
         </div>
       </div>
 

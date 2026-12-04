@@ -222,6 +222,22 @@ const SHORTCUTS = [
   { keys: '⌘ / Ctrl + E', action: '行内代码' },
 ]
 
+function ToolbarTooltip({ label, disabled, children }: { label: string; disabled?: boolean; children: ReactNode }) {
+  return (
+    <Tooltip>
+      <TooltipTrigger asChild>
+        <span
+          tabIndex={disabled ? 0 : undefined}
+          className="inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-ring"
+        >
+          {children}
+        </span>
+      </TooltipTrigger>
+      <TooltipContent sideOffset={8}>{label}</TooltipContent>
+    </Tooltip>
+  )
+}
+
 /** 基于 Tiptap 纯源码块的 MDX 编辑器，支持题头同纸滚动、大纲定位与精简排版工具栏。 */
 export function MarkdownEditor({
   value,
@@ -358,33 +374,32 @@ export function MarkdownEditor({
     }
   }, [editor, editorHandleRef])
 
+  const toolbarDisabled = disabled || !editor
+
   return (
     <div data-mdx-editor="true" className="flex h-full min-h-0 min-w-0 flex-1 flex-col bg-background">
       <Toolbar.Root
         aria-label="正文格式"
-        className="flex h-10 shrink-0 items-center gap-0.5 overflow-x-auto border-b border-hair bg-muted/20 px-2 [scrollbar-width:none] sm:px-3 [&::-webkit-scrollbar]:hidden"
+        className="flex min-h-10 shrink-0 flex-wrap items-center gap-0.5 border-b border-hair bg-muted/20 px-2 py-1 sm:px-3"
       >
         {/* 组 1：结构与行内格式 */}
         <DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger asChild>
+          <ToolbarTooltip label="标题级别" disabled={toolbarDisabled}>
+            <DropdownMenuTrigger asChild>
               <Toolbar.Button asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label="标题级别"
-                    disabled={disabled || !editor}
-                    className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
-                  >
-                    <Heading2 className="size-3.5" />
-                    <ChevronDown className="size-3 opacity-60" />
-                  </Button>
-                </DropdownMenuTrigger>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label="标题级别"
+                  disabled={toolbarDisabled}
+                  className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
+                >
+                  <Heading2 className="size-3.5" />
+                  <ChevronDown className="size-3 opacity-60" />
+                </Button>
               </Toolbar.Button>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={8}>标题级别</TooltipContent>
-          </Tooltip>
+            </DropdownMenuTrigger>
+          </ToolbarTooltip>
           <DropdownMenuContent align="start">
             <DropdownMenuLabel className="font-mono text-xs text-muted-foreground">标题</DropdownMenuLabel>
             {HEADING_ITEMS.map((item) => (
@@ -399,97 +414,88 @@ export function MarkdownEditor({
         </DropdownMenu>
 
         {INLINE_ITEMS.map(({ label, shortcut, icon: Icon, before, after }) => (
-          <Tooltip key={label}>
-            <TooltipTrigger asChild>
-              <Toolbar.Button asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={label}
-                  disabled={disabled || !editor}
-                  onClick={() => insertSnippet(editor, before, after)}
-                  className="size-8 text-muted-foreground hover:text-foreground"
-                >
-                  <Icon className="size-3.5" />
-                </Button>
-              </Toolbar.Button>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={8}>
-              {label} ({shortcut})
-            </TooltipContent>
-          </Tooltip>
+          <ToolbarTooltip key={label} label={`${label} (${shortcut})`} disabled={toolbarDisabled}>
+            <Toolbar.Button asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={label}
+                disabled={toolbarDisabled}
+                onClick={() => insertSnippet(editor, before, after)}
+                className="size-8 text-muted-foreground hover:text-foreground"
+              >
+                <Icon className="size-3.5" />
+              </Button>
+            </Toolbar.Button>
+          </ToolbarTooltip>
         ))}
 
-        <Toolbar.Separator className="mx-1 h-4 w-px shrink-0 bg-hair" />
+        <Toolbar.Separator className="mx-0.5 h-4 w-px shrink-0 bg-hair" />
 
         {/* 组 2：段落与插图 */}
-        <AiImagePicker
-          label="从素材库插入正文"
-          disabled={disabled || !editor}
-          onPick={(image) => {
-            if (!editor?.isEditable) return
-            editor.commands.setTextSelection(editor.state.selection.to)
-            insertSnippet(editor, `\n\n${imageMarkdown(image)}\n\n`, '', true)
-          }}
-          focusAfterPick={() => editor?.commands.focus()}
-        >
-          <Toolbar.Button asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              disabled={disabled || !editor}
-              aria-label="从素材库插入正文"
-              className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-            >
-              <ImageIcon className="size-3.5" aria-hidden="true" />
-              <span>插图</span>
-            </Button>
-          </Toolbar.Button>
-        </AiImagePicker>
+        <ToolbarTooltip label="从素材库插入正文" disabled={toolbarDisabled}>
+          <AiImagePicker
+            label="从素材库插入正文"
+            disabled={toolbarDisabled}
+            onPick={(image) => {
+              if (!editor?.isEditable) return
+              editor.commands.setTextSelection(editor.state.selection.to)
+              insertSnippet(editor, `\n\n${imageMarkdown(image)}\n\n`, '', true)
+            }}
+            focusAfterPick={() => editor?.commands.focus()}
+          >
+            <Toolbar.Button asChild>
+              <Button
+                variant="ghost"
+                size="sm"
+                disabled={toolbarDisabled}
+                aria-label="从素材库插入正文"
+                className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+              >
+                <ImageIcon className="size-3.5" aria-hidden="true" />
+                <span>插图</span>
+              </Button>
+            </Toolbar.Button>
+          </AiImagePicker>
+        </ToolbarTooltip>
 
         {BLOCK_ITEMS.map(({ label, icon: Icon, before, after, block }) => (
-          <Tooltip key={label}>
-            <TooltipTrigger asChild>
-              <Toolbar.Button asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label={label}
-                  disabled={disabled || !editor}
-                  onClick={() => insertSnippet(editor, before, after, block)}
-                  className="size-8 text-muted-foreground hover:text-foreground"
-                >
-                  <Icon className="size-3.5" />
-                </Button>
-              </Toolbar.Button>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={8}>{label}</TooltipContent>
-          </Tooltip>
+          <ToolbarTooltip key={label} label={label} disabled={toolbarDisabled}>
+            <Toolbar.Button asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label={label}
+                disabled={toolbarDisabled}
+                onClick={() => insertSnippet(editor, before, after, block)}
+                className="size-8 text-muted-foreground hover:text-foreground"
+              >
+                <Icon className="size-3.5" />
+              </Button>
+            </Toolbar.Button>
+          </ToolbarTooltip>
         ))}
 
-        <Toolbar.Separator className="mx-1 h-4 w-px shrink-0 bg-hair" />
+        <Toolbar.Separator className="mx-0.5 h-4 w-px shrink-0 bg-hair" />
 
         {/* 组 3：代码块、公式与 MDX 组件 */}
         <DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger asChild>
+          <ToolbarTooltip label="代码块" disabled={toolbarDisabled}>
+            <DropdownMenuTrigger asChild>
               <Toolbar.Button asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label="代码块模板"
-                    disabled={disabled || !editor}
-                    className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
-                  >
-                    <FileCode className="size-3.5" />
-                    <ChevronDown className="size-3 opacity-60" />
-                  </Button>
-                </DropdownMenuTrigger>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label="代码块模板"
+                  disabled={toolbarDisabled}
+                  className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
+                >
+                  <FileCode className="size-3.5" />
+                  <ChevronDown className="size-3 opacity-60" />
+                </Button>
               </Toolbar.Button>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={8}>代码块</TooltipContent>
-          </Tooltip>
+            </DropdownMenuTrigger>
+          </ToolbarTooltip>
           <DropdownMenuContent align="start">
             <DropdownMenuLabel className="font-mono text-xs text-muted-foreground">代码块</DropdownMenuLabel>
             {CODE_ITEMS.map((item) => (
@@ -504,25 +510,22 @@ export function MarkdownEditor({
         </DropdownMenu>
 
         <DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger asChild>
+          <ToolbarTooltip label="数学公式 (KaTeX)" disabled={toolbarDisabled}>
+            <DropdownMenuTrigger asChild>
               <Toolbar.Button asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label="数学公式"
-                    disabled={disabled || !editor}
-                    className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
-                  >
-                    <Sigma className="size-3.5" />
-                    <ChevronDown className="size-3 opacity-60" />
-                  </Button>
-                </DropdownMenuTrigger>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label="数学公式"
+                  disabled={toolbarDisabled}
+                  className="h-8 gap-1 px-2 text-muted-foreground hover:text-foreground"
+                >
+                  <Sigma className="size-3.5" />
+                  <ChevronDown className="size-3 opacity-60" />
+                </Button>
               </Toolbar.Button>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={8}>数学公式 (KaTeX)</TooltipContent>
-          </Tooltip>
+            </DropdownMenuTrigger>
+          </ToolbarTooltip>
           <DropdownMenuContent align="start">
             <DropdownMenuLabel className="font-mono text-xs text-muted-foreground">KaTeX 公式</DropdownMenuLabel>
             {MATH_ITEMS.map((item) => (
@@ -537,26 +540,23 @@ export function MarkdownEditor({
         </DropdownMenu>
 
         <DropdownMenu>
-          <Tooltip>
-            <TooltipTrigger asChild>
+          <ToolbarTooltip label="插入 Callout / Collapse 组件" disabled={toolbarDisabled}>
+            <DropdownMenuTrigger asChild>
               <Toolbar.Button asChild>
-                <DropdownMenuTrigger asChild>
-                  <Button
-                    variant="ghost"
-                    size="sm"
-                    aria-label="MDX 组件"
-                    disabled={disabled || !editor}
-                    className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
-                  >
-                    <MessageSquareText className="size-3.5" />
-                    <span className="hidden sm:inline">组件</span>
-                    <ChevronDown className="size-3 opacity-60" />
-                  </Button>
-                </DropdownMenuTrigger>
+                <Button
+                  variant="ghost"
+                  size="sm"
+                  aria-label="MDX 组件"
+                  disabled={toolbarDisabled}
+                  className="h-8 gap-1 px-2 text-xs text-muted-foreground hover:text-foreground"
+                >
+                  <MessageSquareText className="size-3.5" />
+                  <span className="hidden sm:inline">组件</span>
+                  <ChevronDown className="size-3 opacity-60" />
+                </Button>
               </Toolbar.Button>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={8}>插入 Callout / Collapse 组件</TooltipContent>
-          </Tooltip>
+            </DropdownMenuTrigger>
+          </ToolbarTooltip>
           <DropdownMenuContent align="start" className="w-56">
             <DropdownMenuLabel className="font-mono text-xs text-muted-foreground">MDX 提示与折叠</DropdownMenuLabel>
             {COMPONENT_ITEMS.slice(0, 4).map((item) => (
@@ -580,44 +580,38 @@ export function MarkdownEditor({
         </DropdownMenu>
 
         {/* 组 4：撤销、重做与快捷键参考 */}
-        <div className="ml-auto flex shrink-0 items-center gap-0.5 pl-2">
+        <div className="ml-auto flex shrink-0 items-center gap-0.5 pl-1">
           <Toolbar.Separator className="mr-1 h-4 w-px shrink-0 bg-hair" />
 
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Toolbar.Button asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="撤销"
-                  disabled={disabled || !editor}
-                  onClick={() => editor?.chain().focus().undo().run()}
-                  className="size-8 text-muted-foreground hover:text-foreground"
-                >
-                  <Undo2 className="size-3.5" />
-                </Button>
-              </Toolbar.Button>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={8}>撤销</TooltipContent>
-          </Tooltip>
+          <ToolbarTooltip label="撤销" disabled={toolbarDisabled}>
+            <Toolbar.Button asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="撤销"
+                disabled={toolbarDisabled}
+                onClick={() => editor?.chain().focus().undo().run()}
+                className="size-8 text-muted-foreground hover:text-foreground"
+              >
+                <Undo2 className="size-3.5" />
+              </Button>
+            </Toolbar.Button>
+          </ToolbarTooltip>
 
-          <Tooltip>
-            <TooltipTrigger asChild>
-              <Toolbar.Button asChild>
-                <Button
-                  variant="ghost"
-                  size="icon-sm"
-                  aria-label="重做"
-                  disabled={disabled || !editor}
-                  onClick={() => editor?.chain().focus().redo().run()}
-                  className="size-8 text-muted-foreground hover:text-foreground"
-                >
-                  <Redo2 className="size-3.5" />
-                </Button>
-              </Toolbar.Button>
-            </TooltipTrigger>
-            <TooltipContent sideOffset={8}>重做</TooltipContent>
-          </Tooltip>
+          <ToolbarTooltip label="重做" disabled={toolbarDisabled}>
+            <Toolbar.Button asChild>
+              <Button
+                variant="ghost"
+                size="icon-sm"
+                aria-label="重做"
+                disabled={toolbarDisabled}
+                onClick={() => editor?.chain().focus().redo().run()}
+                className="size-8 text-muted-foreground hover:text-foreground"
+              >
+                <Redo2 className="size-3.5" />
+              </Button>
+            </Toolbar.Button>
+          </ToolbarTooltip>
 
           <Popover>
             <Tooltip>
@@ -635,7 +629,7 @@ export function MarkdownEditor({
               </TooltipTrigger>
               <TooltipContent sideOffset={8}>快捷键参考</TooltipContent>
             </Tooltip>
-            <PopoverContent align="end" className="w-72 border-hair shadow-[var(--surface-shadow)]">
+            <PopoverContent align="end" className="w-72">
               <p className="mb-2.5 font-mono text-xs font-medium text-foreground">编辑器快捷键</p>
               <dl className="flex flex-col gap-2 text-xs">
                 {SHORTCUTS.map((item) => (

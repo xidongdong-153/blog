@@ -650,7 +650,7 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
           ? '发布中…'
           : operation === 'generate'
             ? '生成中…'
-            : '处理中…'}
+            : '预览中…'}
     </span>
   ) : dirty || !record ? (
     <span className="inline-flex items-center gap-1.5 font-mono text-xs text-amber-700 dark:text-amber-400">
@@ -900,7 +900,9 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
                     )}
                   </Button>
                 </TooltipTrigger>
-                <TooltipContent sideOffset={8}>文章属性</TooltipContent>
+                <TooltipContent sideOffset={8}>
+                  {slugMissing ? '文章属性（待补全文章地址）' : '文章属性'}
+                </TooltipContent>
               </Tooltip>
 
               <Tooltip>
@@ -983,31 +985,41 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
         {!writerFocus && (
           <div className="flex shrink-0 items-center gap-0.5">
             <PostAiMenu layout="mobile" disabled={busy} onOpen={captureWritingSource} onSelect={openAiAction} />
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              disabled={busy}
-              pending={operation === 'preview'}
-              onClick={() => {
-                void perform('preview')
-              }}
-              aria-label="保存并外部预览"
-              className="size-8 text-muted-foreground hover:text-foreground"
-            >
-              <ExternalLink className="size-3.5" aria-hidden="true" />
-            </Button>
-            <Button
-              variant="ghost"
-              size="icon-sm"
-              onClick={() => {
-                setInspectorOpen(false)
-                setWriterFocus(true)
-              }}
-              aria-label="专注写作"
-              className="size-8 text-muted-foreground hover:text-foreground"
-            >
-              <Maximize2 className="size-3.5" aria-hidden="true" />
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  disabled={busy}
+                  pending={operation === 'preview'}
+                  onClick={() => {
+                    void perform('preview')
+                  }}
+                  aria-label="保存并外部预览"
+                  className="size-8 text-muted-foreground hover:text-foreground"
+                >
+                  <ExternalLink className="size-3.5" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>保存并外部预览</TooltipContent>
+            </Tooltip>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <Button
+                  variant="ghost"
+                  size="icon-sm"
+                  onClick={() => {
+                    setInspectorOpen(false)
+                    setWriterFocus(true)
+                  }}
+                  aria-label="专注写作"
+                  className="size-8 text-muted-foreground hover:text-foreground"
+                >
+                  <Maximize2 className="size-3.5" aria-hidden="true" />
+                </Button>
+              </TooltipTrigger>
+              <TooltipContent>专注写作</TooltipContent>
+            </Tooltip>
           </div>
         )}
       </div>
@@ -1145,7 +1157,7 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
           <span
             className={cn(
               telemetry.ratio > 1
-                ? 'font-medium text-rose-700 dark:text-rose-400'
+                ? 'font-medium text-rose-600 dark:text-rose-400'
                 : telemetry.ratio > 0.85
                   ? 'text-amber-700 dark:text-amber-400'
                   : 'hidden sm:inline',
@@ -1171,14 +1183,18 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
                 <span>同步滚动</span>
               </button>
 
-              <button
-                type="button"
-                onClick={resetSplitRatio}
-                title="点击重置分栏比例为 50:50"
-                className="hidden cursor-pointer rounded-sm px-1 py-0.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring lg:inline-flex"
-              >
-                {splitPercent}:{100 - splitPercent}
-              </button>
+              <Tooltip>
+                <TooltipTrigger asChild>
+                  <button
+                    type="button"
+                    onClick={resetSplitRatio}
+                    className="hidden cursor-pointer rounded-sm px-1 py-0.5 text-muted-foreground transition-colors hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring lg:inline-flex"
+                  >
+                    {splitPercent}:{100 - splitPercent}
+                  </button>
+                </TooltipTrigger>
+                <TooltipContent>点击重置分栏比例为 50:50</TooltipContent>
+              </Tooltip>
             </>
           )}
 

@@ -31,7 +31,7 @@ const NESTED_OVERLAY_SELECTOR = [
   '[role="listbox"]:not([data-state="closed"]):not([data-state="closed"] *)',
   '[role="menu"]:not([data-state="closed"]):not([data-state="closed"] *)',
   '[role="alertdialog"]:not([data-state="closed"]):not([data-state="closed"] *)',
-  '[data-slot="admin-command-palette"]',
+  '[data-slot="admin-command-palette"][data-open="true"]',
 ].join(', ')
 
 /**
@@ -180,7 +180,7 @@ export function SideDrawer({
         aria-describedby={description ? descriptionId : undefined}
         tabIndex={-1}
         className={cn(
-          'relative z-10 flex h-full w-full flex-col border-l border-hair bg-card text-card-foreground shadow-[var(--surface-shadow)] outline-none transition-[transform,opacity] duration-[180ms] ease-out motion-reduce:transition-none',
+          'relative z-10 flex h-full w-full flex-col border-l border-hair bg-popover text-popover-foreground shadow-[var(--surface-shadow)] outline-none transition-[transform,opacity] duration-[180ms] ease-out motion-reduce:transition-none',
           WIDTH_CLASSES[width],
           entered ? 'translate-x-0 opacity-100' : 'translate-x-full opacity-0',
           className,
@@ -203,7 +203,7 @@ export function SideDrawer({
             data-drawer-close="true"
             onClick={close}
             aria-label="关闭抽屉"
-            className="inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+            className="hit-expand inline-flex size-8 shrink-0 cursor-pointer items-center justify-center rounded-md text-muted-foreground transition-colors hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             <X className="size-4" aria-hidden="true" />
           </button>

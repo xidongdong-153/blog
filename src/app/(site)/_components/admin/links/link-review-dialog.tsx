@@ -98,7 +98,7 @@ export function LinkReviewDialog({
       }}
     >
       <AlertDialogContent
-        className="border-hair bg-card font-sans shadow-[var(--surface-shadow)]"
+        className="font-sans"
         onEscapeKeyDown={(event) => {
           if (busy) event.preventDefault()
         }}
@@ -111,11 +111,11 @@ export function LinkReviewDialog({
         }}
       >
         <AlertDialogHeader>
-          <AlertDialogTitle>{isApprove ? `通过「${link.name}」` : `婉拒「${link.name}」`}</AlertDialogTitle>
+          <AlertDialogTitle>{isApprove ? `通过「${link.name}」` : `拒绝「${link.name}」`}</AlertDialogTitle>
           <AlertDialogDescription className="break-words leading-relaxed">
             {isApprove
               ? `确认通过「${link.name}」（${link.url}）的友链申请？通过后将立即展示在公开友链页。`
-              : `确认将「${link.name}」（${link.url}）标记为未通过？该站点不会在前台公开展示。`}
+              : `确认拒绝「${link.name}」（${link.url}）？该站点不会在前台公开展示。`}
           </AlertDialogDescription>
         </AlertDialogHeader>
 
@@ -130,7 +130,7 @@ export function LinkReviewDialog({
           )}
 
           {!isApprove && (
-            <FormField label="婉拒原因" htmlFor="link-reject-reason" hint="可选，勾选发送结果邮件时将一并展示给申请者">
+            <FormField label="拒绝原因" htmlFor="link-reject-reason" hint="可选，勾选发送结果邮件时将一并展示给申请者">
               <Textarea
                 id="link-reject-reason"
                 value={reason}
@@ -163,7 +163,7 @@ export function LinkReviewDialog({
         <AlertDialogFooter>
           <AlertDialogCancel disabled={busy}>取消</AlertDialogCancel>
           <Button variant={isApprove ? 'default' : 'destructive'} pending={busy} onClick={handleConfirm}>
-            {isApprove ? '确认通过' : '确认婉拒'}
+            {isApprove ? '确认通过' : '确认拒绝'}
           </Button>
         </AlertDialogFooter>
       </AlertDialogContent>

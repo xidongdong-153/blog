@@ -3,48 +3,51 @@
 import * as TooltipPrimitive from '@radix-ui/react-tooltip'
 import * as React from 'react'
 import { cn } from '@/lib/utils'
-import { OverlayMotionRoot, useOverlayContent, useOverlayTrigger } from './overlay-motion'
+import './overlay-motion.css'
 
-function TooltipProvider({ delayDuration = 0, ...props }: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
-  return <TooltipPrimitive.Provider data-slot="tooltip-provider" delayDuration={delayDuration} {...props} />
-}
-
-function Tooltip({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Root>) {
+function TooltipProvider({
+  delayDuration = 250,
+  skipDelayDuration = 300,
+  ...props
+}: React.ComponentProps<typeof TooltipPrimitive.Provider>) {
   return (
-    <OverlayMotionRoot>
-      <TooltipPrimitive.Root data-slot="tooltip" {...props} />
-    </OverlayMotionRoot>
+    <TooltipPrimitive.Provider
+      data-slot="tooltip-provider"
+      delayDuration={delayDuration}
+      skipDelayDuration={skipDelayDuration}
+      {...props}
+    />
   )
 }
 
+function Tooltip({ ...props }: React.ComponentProps<typeof TooltipPrimitive.Root>) {
+  return <TooltipPrimitive.Root data-slot="tooltip" {...props} />
+}
+
 function TooltipTrigger({ ref, ...props }: React.ComponentProps<typeof TooltipPrimitive.Trigger>) {
-  const motionRef = useOverlayTrigger(ref)
-  return <TooltipPrimitive.Trigger ref={motionRef} data-slot="tooltip-trigger" {...props} />
+  return <TooltipPrimitive.Trigger ref={ref} data-slot="tooltip-trigger" {...props} />
 }
 
 function TooltipContent({
   className,
-  sideOffset = 0,
-  children,
+  sideOffset = 6,
+  collisionPadding = 8,
   ref,
   ...props
 }: React.ComponentProps<typeof TooltipPrimitive.Content>) {
-  const motionRef = useOverlayContent(ref)
   return (
     <TooltipPrimitive.Portal>
       <TooltipPrimitive.Content
         data-slot="tooltip-content"
-        ref={motionRef}
+        ref={ref}
         sideOffset={sideOffset}
+        collisionPadding={collisionPadding}
         className={cn(
-          'admin-overlay-motion z-[80] w-fit rounded-md bg-foreground px-3 py-1.5 text-xs text-balance text-background',
+          'admin-tooltip-motion z-[110] w-fit max-w-xs origin-(--radix-tooltip-content-transform-origin) rounded-lg border border-hair bg-popover/95 px-2.5 py-1.5 text-xs leading-snug text-balance text-popover-foreground backdrop-blur-md shadow-[var(--surface-shadow)]',
           className,
         )}
         {...props}
-      >
-        {children}
-        <TooltipPrimitive.Arrow className="z-[80] size-2.5 translate-y-[calc(-50%_-_2px)] rotate-45 rounded-[2px] bg-foreground fill-foreground" />
-      </TooltipPrimitive.Content>
+      />
     </TooltipPrimitive.Portal>
   )
 }

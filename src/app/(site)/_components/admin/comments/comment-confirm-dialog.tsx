@@ -92,7 +92,7 @@ export function CommentConfirmDialog({
       }}
     >
       <AlertDialogContent
-        className="border-hair bg-card font-sans shadow-[var(--surface-shadow)]"
+        className="font-sans"
         onEscapeKeyDown={(event) => {
           if (busy) event.preventDefault()
         }}
@@ -128,7 +128,7 @@ export function CommentConfirmDialog({
                     的这条评论，该操作不可恢复。
                   </p>
                   {state.comment.parentId === null && state.comment.replyCount > 0 ? (
-                    <div className="rounded-lg border border-rose-600/30 bg-rose-600/8 p-3 text-rose-700 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-400">
+                    <div className="rounded-lg border border-rose-600/30 bg-rose-600/8 p-3 text-rose-600 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-400">
                       这是一条顶级评论，其下还包含{' '}
                       <strong className="font-semibold tabular-nums">{state.comment.replyCount}</strong>{' '}
                       条子回复。彻底删除后将一并级联删除全部子回复（合计{' '}
@@ -169,7 +169,7 @@ export function CommentConfirmDialog({
                     条评论记录，操作不可恢复。
                   </p>
                   {batchSummary.extraCascadedCount > 0 ? (
-                    <div className="rounded-lg border border-rose-600/30 bg-rose-600/8 p-3 text-rose-700 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-400">
+                    <div className="rounded-lg border border-rose-600/30 bg-rose-600/8 p-3 text-rose-600 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-400">
                       所选评论包含{' '}
                       <strong className="font-semibold tabular-nums">{batchSummary.selectedTopCount}</strong>{' '}
                       条顶级评论，还将额外级联彻底删除{' '}
@@ -178,7 +178,7 @@ export function CommentConfirmDialog({
                       <strong className="font-semibold tabular-nums">{batchSummary.totalAffectedCount}</strong> 条记录。
                     </div>
                   ) : batchSummary.totalRepliesUnderTop > 0 ? (
-                    <div className="rounded-lg border border-rose-600/30 bg-rose-600/8 p-3 text-rose-700 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-400">
+                    <div className="rounded-lg border border-rose-600/30 bg-rose-600/8 p-3 text-rose-600 dark:border-rose-400/30 dark:bg-rose-400/10 dark:text-rose-400">
                       所选包含 <strong className="font-semibold tabular-nums">{batchSummary.selectedTopCount}</strong>{' '}
                       条顶级评论，其下{' '}
                       <strong className="font-semibold tabular-nums">{batchSummary.totalRepliesUnderTop}</strong>{' '}
@@ -202,7 +202,7 @@ export function CommentConfirmDialog({
               onConfirm()
             }}
           >
-            {busy ? '正在处理…' : confirmLabel}
+            {busy ? (isHard ? '正在彻底删除…' : '正在软删除…') : confirmLabel}
           </AlertDialogAction>
         </AlertDialogFooter>
       </AlertDialogContent>

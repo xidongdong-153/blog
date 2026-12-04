@@ -119,6 +119,7 @@ export function AiWorkspace({
   const [capabilityDirty, setCapabilityDirty] = useState(false)
   const [pendingSession, setPendingSession] = useState<SessionChange | null>(null)
   const [pendingLeave, setPendingLeave] = useState<(LeaveTarget & { description: string }) | null>(null)
+  const [leaving, setLeaving] = useState(false)
   const sessionTrigger = useRef<HTMLElement>(null)
   const leaveTrigger = useRef<HTMLElement>(null)
   const requestedFocus = useRef<WorkspaceTab | null>(null)
@@ -147,19 +148,26 @@ export function AiWorkspace({
 
   async function confirmLeave(target: LeaveTarget) {
     if (!target.historyKey) {
+      setPendingLeave(null)
       navigateAway(target.href)
       return
     }
     const navigation = getHistoryNavigation()
-    if (!navigation) return
+    if (!navigation) {
+      setPendingLeave(null)
+      return
+    }
+    setLeaving(true)
     approvedHistoryKey.current = target.historyKey
     try {
       const { committed, finished } = navigation.traverseTo(target.historyKey)
       await Promise.all([committed, finished])
+      setPendingLeave(null)
     } catch {
       toast.error('无法返回该历史页面，请重试。')
     } finally {
       approvedHistoryKey.current = null
+      setLeaving(false)
     }
   }
 
@@ -365,10 +373,13 @@ export function AiWorkspace({
         value={activeTab}
         activationMode="manual"
         onValueChange={(value) => switchTab(getWorkspaceTab(value))}
-        className={cn('min-w-0 gap-3', activeTab === 'chat' ? 'h-[max(33rem,calc(100dvh-5.25rem))] min-h-0' : 'pb-10')}
+        className={cn(
+          'min-w-0 gap-3',
+          activeTab === 'chat' ? 'min-h-[33rem] lg:h-[max(33rem,calc(100dvh-5.25rem))] lg:min-h-0' : 'pb-10',
+        )}
       >
         <AdminPageHeader
-          title="AI"
+          title="AI 工作台"
           className="shrink-0 gap-x-4 gap-y-0 pb-0 sm:justify-start [&>div:last-child]:min-w-0 [&>div:last-child]:shrink"
           actions={
             <>
@@ -508,18 +519,28 @@ export function AiWorkspace({
       <AlertDialog
         triggerRef={leaveTrigger}
         open={pendingLeave !== null}
-        onOpenChange={(open) => !open && setPendingLeave(null)}
+        onOpenChange={(open) => {
+          if (!open && !leaving) setPendingLeave(null)
+        }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent
+          onEscapeKeyDown={(event) => {
+            if (leaving) event.preventDefault()
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>离开 AI 工作台？</AlertDialogTitle>
             <AlertDialogDescription>{pendingLeave?.description}</AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
-            <AlertDialogCancel>留在此页</AlertDialogCancel>
-            <AlertDialogAction variant="destructive" onClick={() => pendingLeave && void confirmLeave(pendingLeave)}>
+            <AlertDialogCancel disabled={leaving}>留在此页</AlertDialogCancel>
+            <Button
+              variant="destructive"
+              pending={leaving}
+              onClick={() => pendingLeave && void confirmLeave(pendingLeave)}
+            >
               确认离开
-            </AlertDialogAction>
+            </Button>
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>

@@ -1,5 +1,6 @@
 'use client'
 
+import type { LucideIcon } from 'lucide-react'
 import type { AdminShellData } from '@/server/modules/admin/admin.types'
 import {
   Activity,
@@ -15,6 +16,7 @@ import {
   Link2,
   ListFilter,
   MessageSquare,
+  Monitor,
   Moon,
   NotebookPen,
   Search,
@@ -26,7 +28,7 @@ import {
   X,
 } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { lockOverlayScroll } from '@/app/(site)/_components/site/overlay-scroll-lock'
 import { cn } from '@/lib/utils'
@@ -50,49 +52,134 @@ interface PaletteItem {
   onSelect: () => void
 }
 
-const PAGE_ROUTES = [
+interface PageRouteOption {
+  id: string
+  label: string
+  href: string
+  hint: string
+  keywords?: string
+  icon: LucideIcon
+}
+
+const PAGE_ROUTES: PageRouteOption[] = [
   { id: 'page-overview', label: '总览', href: '/admin', hint: '/admin', icon: LayoutDashboard },
   { id: 'page-monitor', label: '实时监控', href: '/admin/monitor', hint: '/admin/monitor', icon: Activity },
   { id: 'page-logs', label: '系统日志', href: '/admin/logs', hint: '/admin/logs', icon: ListFilter },
-  { id: 'page-posts', label: '文章管理', href: '/admin/posts', hint: '/admin/posts', icon: FileText },
-  { id: 'page-notes', label: '笔记管理', href: '/admin/notes', hint: '/admin/notes', icon: NotebookPen },
-  { id: 'page-projects', label: '项目管理', href: '/admin/projects', hint: '/admin/projects', icon: Briefcase },
+  {
+    id: 'page-posts',
+    label: '文章',
+    href: '/admin/posts',
+    hint: '/admin/posts',
+    keywords: '文章管理 posts',
+    icon: FileText,
+  },
+  {
+    id: 'page-notes',
+    label: '笔记',
+    href: '/admin/notes',
+    hint: '/admin/notes',
+    keywords: '笔记管理 notes',
+    icon: NotebookPen,
+  },
+  {
+    id: 'page-projects',
+    label: '项目',
+    href: '/admin/projects',
+    hint: '/admin/projects',
+    keywords: '项目管理 projects',
+    icon: Briefcase,
+  },
   { id: 'page-assets', label: '素材库', href: '/admin/assets', hint: '/admin/assets', icon: FolderOpen },
-  { id: 'page-comments', label: '评论管理', href: '/admin/comments', hint: '/admin/comments', icon: MessageSquare },
-  { id: 'page-links', label: '友链管理', href: '/admin/links', hint: '/admin/links', icon: Link2 },
-  { id: 'page-users', label: '用户与会话', href: '/admin/users', hint: '/admin/users', icon: Users },
+  {
+    id: 'page-comments',
+    label: '评论',
+    href: '/admin/comments',
+    hint: '/admin/comments',
+    keywords: '评论管理 comments',
+    icon: MessageSquare,
+  },
+  {
+    id: 'page-links',
+    label: '友链',
+    href: '/admin/links',
+    hint: '/admin/links',
+    keywords: '友链管理 links',
+    icon: Link2,
+  },
+  {
+    id: 'page-users',
+    label: '用户',
+    href: '/admin/users',
+    hint: '/admin/users',
+    keywords: '用户与会话 账号 users',
+    icon: Users,
+  },
   { id: 'page-ai', label: 'AI 工作台', href: '/admin/ai', hint: '/admin/ai', icon: Bot },
   { id: 'page-summaries', label: '摘要缓存', href: '/admin/summaries', hint: '/admin/summaries', icon: Sparkles },
   { id: 'page-mcp', label: 'MCP 授权', href: '/admin/mcp', hint: '/admin/mcp', icon: KeyRound },
   { id: 'page-settings', label: '站点设置', href: '/admin/settings', hint: '/admin/settings', icon: Settings },
   { id: 'page-import', label: '导入文章', href: '/admin/posts/import', hint: '/admin/posts/import', icon: Upload },
-] as const
+]
+
+const FOCUSABLE_SELECTOR =
+  'input:not([disabled]), select:not([disabled]), textarea:not([disabled]), button:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
 
 /**
- * 后台全局命令面板（⌘K / Ctrl+K，正文编辑内 ⌘⇧K）：支持页面直达、文章按标题或 Slug 检索跳转以及快捷操作。
+ * 后台全局命令面板（⌘K / Ctrl+K，正文编辑内 ⌘⇧K）：
+ * 支持页面直达、文章按标题或 Slug 检索跳转以及快捷操作；
+ * 具备 180ms 显隐过渡、捕获阶段 Esc 拦截、Tab 焦点陷阱、ARIA Listbox 语义与键盘滚动跟随。
  */
 export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandPaletteProps) {
   const router = useRouter()
-  const { toggleLightDark } = useAdminTheme()
+  const { theme, applyTheme, toggleLightDark } = useAdminTheme()
   const [mounted, setMounted] = useState(false)
+  const [present, setPresent] = useState(open)
+  const [entered, setEntered] = useState(false)
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
+  const listboxId = useId()
   const inputRef = useRef<HTMLInputElement>(null)
   const dialogRef = useRef<HTMLDivElement>(null)
   const previousFocusRef = useRef<HTMLElement | null>(null)
+  const optionRefs = useRef<Map<string, HTMLButtonElement>>(new Map())
+  const shouldScrollActiveRef = useRef(false)
 
   useEffect(() => {
     setMounted(true)
   }, [])
 
   useEffect(() => {
-    if (!open) {
+    if (!mounted) return
+
+    if (open) {
+      setPresent(true)
+      const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+      if (reducedMotion) {
+        setEntered(true)
+        return
+      }
+      const frame = requestAnimationFrame(() => setEntered(true))
+      return () => cancelAnimationFrame(frame)
+    }
+
+    setEntered(false)
+    const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
+    if (reducedMotion) {
+      setPresent(false)
+      return
+    }
+    const timer = window.setTimeout(setPresent, 180, false)
+    return () => window.clearTimeout(timer)
+  }, [open, mounted])
+
+  useEffect(() => {
+    if (!present) {
       setQuery('')
       setActiveIndex(0)
       return
     }
     return lockOverlayScroll()
-  }, [open])
+  }, [present])
 
   useEffect(() => {
     if (!mounted) return
@@ -129,6 +216,8 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
     [close, router],
   )
 
+  const isVisualDark = mounted ? document.documentElement.classList.contains('dark') : false
+
   const items = useMemo<PaletteItem[]>(() => {
     const q = query.trim().toLowerCase()
     const tokens = q ? q.split(/\s+/).filter(Boolean) : []
@@ -160,7 +249,7 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
           id: 'action-new-project',
           group: 'actions',
           label: '新增项目',
-          hint: '添加项目展示',
+          hint: '添加项目',
           keywords: '新增项目 create project new 项目',
           onSelect: () => navigateTo('/admin/projects?action=new'),
         },
@@ -176,13 +265,28 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
           id: 'action-toggle-theme',
           group: 'actions',
           label: '切换深浅色',
-          hint: '明暗主题',
+          hint: isVisualDark ? '切至浅色' : '切至深色',
           keywords: '切换深浅色 theme dark light 主题 夜间 浅色',
           onSelect: () => {
             toggleLightDark()
             close()
           },
         },
+        ...(theme !== 'system'
+          ? [
+              {
+                id: 'action-theme-system',
+                group: 'actions' as const,
+                label: '恢复跟随系统主题',
+                hint: '随系统',
+                keywords: '恢复跟随系统主题 随系统 system theme auto',
+                onSelect: () => {
+                  applyTheme('system')
+                  close()
+                },
+              },
+            ]
+          : []),
         {
           id: 'action-open-site',
           group: 'actions',
@@ -194,16 +298,16 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
       ] satisfies PaletteItem[]
     ).filter((item) => matches(`${item.label} ${item.hint} ${item.keywords}`))
 
-    const pageItems: PaletteItem[] = PAGE_ROUTES.filter((route) => matches(`${route.label} ${route.href}`)).map(
-      (route) => ({
-        id: route.id,
-        group: 'pages',
-        label: route.label,
-        hint: route.hint,
-        keywords: `${route.label} ${route.href}`,
-        onSelect: () => navigateTo(route.href),
-      }),
-    )
+    const pageItems: PaletteItem[] = PAGE_ROUTES.filter((route) =>
+      matches(`${route.label} ${route.href} ${route.keywords ?? ''}`),
+    ).map((route) => ({
+      id: route.id,
+      group: 'pages',
+      label: route.label,
+      hint: route.hint,
+      keywords: `${route.label} ${route.href} ${route.keywords ?? ''}`,
+      onSelect: () => navigateTo(route.href),
+    }))
 
     const postItems: PaletteItem[] = posts
       .filter((post) => matches(`${post.title} ${post.slug}`))
@@ -219,13 +323,21 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
       }))
 
     return [...actionItems, ...pageItems, ...postItems]
-  }, [query, posts, navigateTo, toggleLightDark, close])
+  }, [query, posts, navigateTo, toggleLightDark, applyTheme, theme, isVisualDark, close])
 
   const safeActiveIndex = items.length > 0 ? Math.min(activeIndex, items.length - 1) : 0
+  const activeItem = items[safeActiveIndex]
 
   useEffect(() => {
     setActiveIndex(0)
   }, [query])
+
+  useEffect(() => {
+    if (!open || !shouldScrollActiveRef.current) return
+    shouldScrollActiveRef.current = false
+    if (!activeItem) return
+    optionRefs.current.get(activeItem.id)?.scrollIntoView({ block: 'nearest' })
+  }, [open, activeItem])
 
   useEffect(() => {
     if (!open) return
@@ -236,18 +348,44 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
       if (event.key === 'Escape') {
         event.preventDefault()
         event.stopPropagation()
+        event.stopImmediatePropagation()
         close()
+        return
+      }
+
+      if (event.key === 'Tab' && dialogRef.current) {
+        const focusables = Array.from(dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE_SELECTOR)).filter(
+          (el) => el.tabIndex !== -1 && el.offsetParent !== null,
+        )
+        if (focusables.length === 0) return
+        const first = focusables[0]
+        const last = focusables[focusables.length - 1]
+        const active = document.activeElement
+        if (!dialogRef.current.contains(active)) {
+          event.preventDefault()
+          first.focus()
+          return
+        }
+        if (event.shiftKey && active === first) {
+          event.preventDefault()
+          last.focus()
+        } else if (!event.shiftKey && active === last) {
+          event.preventDefault()
+          first.focus()
+        }
         return
       }
 
       if (event.key === 'ArrowDown') {
         event.preventDefault()
+        shouldScrollActiveRef.current = true
         setActiveIndex((prev) => (items.length > 0 ? (Math.min(prev, items.length - 1) + 1) % items.length : 0))
         return
       }
 
       if (event.key === 'ArrowUp') {
         event.preventDefault()
+        shouldScrollActiveRef.current = true
         setActiveIndex((prev) =>
           items.length > 0 ? (Math.min(prev, items.length - 1) - 1 + items.length) % items.length : 0,
         )
@@ -260,11 +398,11 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
       }
     }
 
-    window.addEventListener('keydown', handleKeyDown)
-    return () => window.removeEventListener('keydown', handleKeyDown)
+    window.addEventListener('keydown', handleKeyDown, true)
+    return () => window.removeEventListener('keydown', handleKeyDown, true)
   }, [open, items, safeActiveIndex, close])
 
-  if (!mounted || !open) return null
+  if (!mounted || !present) return null
 
   const actionsGroup = items.filter((item) => item.group === 'actions')
   const pagesGroup = items.filter((item) => item.group === 'pages')
@@ -275,6 +413,8 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
     if (item.id === 'action-new-note') return <NotebookPen className="size-4 text-primary" aria-hidden="true" />
     if (item.id === 'action-new-project') return <Briefcase className="size-4 text-primary" aria-hidden="true" />
     if (item.id === 'action-new-link') return <Link2 className="size-4 text-primary" aria-hidden="true" />
+    if (item.id === 'action-theme-system')
+      return <Monitor className="size-4 text-muted-foreground" aria-hidden="true" />
     if (item.id === 'action-toggle-theme') {
       return (
         <>
@@ -296,8 +436,13 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
   return createPortal(
     <div
       data-slot="admin-command-palette"
+      data-open={open ? 'true' : 'false'}
+      data-state={entered ? 'open' : 'closed'}
       onClick={close}
-      className="fixed inset-0 z-[100] flex items-start justify-center bg-background/60 px-4 pt-[12dvh] pb-4 backdrop-blur-sm"
+      className={cn(
+        'fixed inset-0 z-[100] flex items-start justify-center bg-background/60 px-4 pt-[12dvh] pb-4 backdrop-blur-[2px] transition-opacity duration-[180ms] ease-out motion-reduce:transition-none',
+        entered ? 'opacity-100' : 'opacity-0',
+      )}
     >
       <div
         ref={dialogRef}
@@ -305,13 +450,21 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
         aria-modal="true"
         aria-label="后台命令面板"
         onClick={(event) => event.stopPropagation()}
-        className="w-full max-w-xl overflow-hidden rounded-lg border border-hair bg-card text-card-foreground shadow-[var(--surface-shadow)]"
+        className={cn(
+          'w-full max-w-xl overflow-hidden rounded-xl border border-hair bg-popover text-popover-foreground shadow-[var(--surface-shadow)] transition-[transform,opacity] duration-[180ms] ease-out motion-reduce:transition-none',
+          entered ? 'translate-y-0 scale-100 opacity-100' : '-translate-y-2 scale-[0.98] opacity-0',
+        )}
       >
         <div className="flex items-center gap-2.5 border-b border-hair px-3.5 py-2.5">
           <Search className="size-4 shrink-0 text-muted-foreground" aria-hidden="true" />
           <input
             ref={inputRef}
             type="text"
+            role="combobox"
+            aria-expanded={open}
+            aria-controls={listboxId}
+            aria-activedescendant={activeItem ? `${listboxId}-${activeItem.id}` : undefined}
+            aria-autocomplete="list"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             placeholder="跳转页面、按标题或 Slug 搜文章、执行操作..."
@@ -323,7 +476,7 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
               type="button"
               onClick={() => setQuery('')}
               aria-label="清空输入"
-              className="rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+              className="hit-expand cursor-pointer rounded p-1 text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <X className="size-3.5" aria-hidden="true" />
             </button>
@@ -332,13 +485,18 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
             type="button"
             onClick={close}
             aria-label="关闭命令面板"
-            className="rounded border border-hair bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+            className="hit-expand cursor-pointer rounded border border-hair bg-muted/60 px-1.5 py-0.5 font-mono text-[11px] text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
           >
             ESC
           </button>
         </div>
 
-        <div className="max-h-[58dvh] overflow-y-auto overscroll-contain p-2">
+        <div
+          id={listboxId}
+          role="listbox"
+          aria-label="命令与搜索结果"
+          className="max-h-[58dvh] overflow-y-auto overscroll-contain p-2"
+        >
           {items.length === 0 ? (
             <div className="py-10 text-center text-xs text-muted-foreground">
               未找到匹配「{query.trim()}」的页面、文章或操作
@@ -351,16 +509,27 @@ export function AdminCommandPalette({ open, onOpenChange, posts }: AdminCommandP
                 { key: 'posts', title: '文章直达编辑', list: postsGroup },
               ].map((section) => {
                 if (section.list.length === 0) return null
+                const groupLabelId = `${listboxId}-group-${section.key}`
                 return (
-                  <div key={section.key} className="space-y-1">
-                    <div className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">{section.title}</div>
+                  <div key={section.key} role="group" aria-labelledby={groupLabelId} className="space-y-1">
+                    <div id={groupLabelId} className="px-2.5 py-1 text-[11px] font-medium text-muted-foreground">
+                      {section.title}
+                    </div>
                     {section.list.map((item) => {
                       const flatIndex = items.findIndex((candidate) => candidate.id === item.id)
                       const selected = flatIndex === safeActiveIndex
                       return (
                         <button
                           key={item.id}
+                          id={`${listboxId}-${item.id}`}
+                          ref={(node) => {
+                            if (node) optionRefs.current.set(item.id, node)
+                            else optionRefs.current.delete(item.id)
+                          }}
                           type="button"
+                          role="option"
+                          aria-selected={selected}
+                          tabIndex={-1}
                           onMouseEnter={() => setActiveIndex(flatIndex)}
                           onClick={item.onSelect}
                           className={cn(

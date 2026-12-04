@@ -16,7 +16,7 @@ export function AdminUiProvider({ children }: { children: ReactNode }) {
     return () => observer.disconnect()
   }, [])
   return (
-    <TooltipProvider delayDuration={350} skipDelayDuration={100}>
+    <TooltipProvider delayDuration={250} skipDelayDuration={300}>
       {children}
       <Toaster
         theme={theme}
@@ -32,13 +32,14 @@ export function AdminUiProvider({ children }: { children: ReactNode }) {
           style: {
             background: 'hsl(var(--popover))',
             color: 'hsl(var(--popover-foreground))',
-            borderColor: 'hsl(var(--border))',
+            borderColor: 'var(--surface-hairline)',
+            boxShadow: 'var(--surface-shadow)',
             fontFamily: 'inherit',
           },
           classNames: {
             toast: 'admin-toast-motion',
             actionButton: '!bg-primary !text-primary-foreground',
-            closeButton: '!border-border !bg-popover !text-popover-foreground',
+            closeButton: '!border-hair !bg-popover !text-popover-foreground',
           },
         }}
       />

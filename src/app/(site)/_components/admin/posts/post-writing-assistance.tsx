@@ -137,7 +137,7 @@ export function PostWritingDialog({
           requestAnimationFrame(() => cancelRef.current?.focus({ preventScroll: true }))
         }}
         className={cn(
-          'flex max-h-[calc(100dvh_-_2rem)] min-w-0 flex-col gap-4 overflow-hidden border-hair bg-card p-4 font-sans shadow-[var(--surface-shadow)] sm:p-6',
+          'flex max-h-[calc(100dvh_-_2rem)] min-w-0 flex-col gap-4 overflow-hidden p-4 font-sans sm:p-6',
           summary ? 'sm:max-w-xl' : 'sm:max-w-3xl',
         )}
       >

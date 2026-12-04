@@ -101,7 +101,7 @@ export function AdminUserListView({ data, role, provider, query }: AdminUserList
   return (
     <div className="space-y-5">
       <AdminPageHeader
-        title="用户管理"
+        title="用户"
         meta={
           <>
             <span className="tabular-nums">共 {data.counts.all} 位用户</span>
@@ -153,7 +153,7 @@ export function AdminUserListView({ data, role, provider, query }: AdminUserList
             </Select>
           </div>
 
-          <div className="relative min-w-[220px] flex-1 sm:max-w-xs">
+          <div className="relative w-full min-w-0 flex-1 sm:max-w-xs">
             <Search
               className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground"
               aria-hidden="true"
@@ -185,13 +185,13 @@ export function AdminUserListView({ data, role, provider, query }: AdminUserList
       </div>
 
       {data.items.length === 0 ? (
-        <div className="flex flex-col items-center justify-center gap-2 rounded-lg border border-dashed border-hair py-16 text-center">
+        <div className="flex flex-col items-center justify-center gap-2 rounded-xl border border-dashed border-hair py-16 text-center">
           <Users className="size-8 text-muted-foreground/50" aria-hidden="true" />
           <p className="text-sm font-medium text-foreground">没有匹配的用户</p>
           <p className="text-xs text-muted-foreground">尝试调整搜索关键词或身份/登录渠道筛选条件</p>
         </div>
       ) : (
-        <div className="overflow-hidden rounded-lg border border-hair bg-card">
+        <div className="overflow-hidden rounded-xl border border-hair bg-card">
           <div className="divide-y divide-hair">
             {data.items.map((item) => {
               const initial = (item.name || item.email || '?').charAt(0).toUpperCase()
@@ -233,23 +233,20 @@ export function AdminUserListView({ data, role, provider, query }: AdminUserList
 
                   <div className="flex shrink-0 flex-wrap items-center justify-between gap-4 pl-12 sm:justify-end sm:pl-0">
                     <div className="flex items-center gap-4 text-xs text-muted-foreground tabular-nums">
-                      <span className="inline-flex items-center gap-1" title="评论数">
+                      <span className="inline-flex items-center gap-1">
                         <MessageSquare className="size-3.5" aria-hidden="true" />
-                        {item.commentCount}
+                        {item.commentCount} 评论
                       </span>
                       <span
                         className={cn(
                           'inline-flex items-center gap-1',
                           item.activeSessionCount > 0 && 'text-foreground',
                         )}
-                        title="活跃会话数"
                       >
                         <Monitor className="size-3.5" aria-hidden="true" />
-                        {item.activeSessionCount} 活跃
+                        {item.activeSessionCount} 活跃会话
                       </span>
-                      <span className="hidden md:inline" title="注册时间">
-                        {formatDate(item.createdAt)}
-                      </span>
+                      <span className="hidden md:inline">注册于 {formatDate(item.createdAt)}</span>
                     </div>
 
                     <Button variant="ghost" size="sm" onClick={() => openUserDetail(item)}>

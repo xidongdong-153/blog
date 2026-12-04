@@ -4,7 +4,7 @@ import type { StatusPillTone } from '../ui/status-pill'
 import type { AdminProjectListResult, ManagedProject, ProjectStatus } from '@/lib/projects'
 import { ArrowDown, ArrowUp, Database, ExternalLink, Pencil, Plus, Search, Trash2, X } from 'lucide-react'
 import { useRouter } from 'next/navigation'
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { formatDate } from '@/lib/date'
 import { PROJECT_STATUS_LABELS, PROJECT_STATUSES } from '@/lib/projects'
@@ -25,6 +25,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '.
 import { StatusPill } from '../ui/status-pill'
 import { Switch } from '../ui/switch'
 import { Tabs, TabsList, TabsTrigger } from '../ui/tabs'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { projectAdminRequest } from './project-api'
 import { ProjectFormDrawer } from './project-form-drawer'
 
@@ -58,14 +59,20 @@ function recomputeData(items: ManagedProject[]): AdminProjectListResult {
   }
 }
 
-export function ProjectsManager({ initialData }: { initialData: AdminProjectListResult }) {
+export function ProjectsManager({
+  initialData,
+  initialActionNew = false,
+}: {
+  initialData: AdminProjectListResult
+  initialActionNew?: boolean
+}) {
   const router = useRouter()
   const [data, setData] = useState<AdminProjectListResult>(initialData)
   const [statusFilter, setStatusFilter] = useState<StatusFilter>('all')
   const [searchQuery, setSearchQuery] = useState('')
   const [error, setError] = useState('')
 
-  const [drawerOpen, setDrawerOpen] = useState(false)
+  const [drawerOpen, setDrawerOpen] = useState(initialActionNew)
   const [drawerMode, setDrawerMode] = useState<'create' | 'edit'>('create')
   const [editingProject, setEditingProject] = useState<ManagedProject | null>(null)
 
@@ -73,6 +80,22 @@ export function ProjectsManager({ initialData }: { initialData: AdminProjectList
   const [deleting, setDeleting] = useState(false)
   const [seeding, setSeeding] = useState(false)
   const [busyIds, setBusyIds] = useState<Record<string, boolean>>({})
+  const deleteTriggerRef = useRef<HTMLButtonElement | null>(null)
+
+  useEffect(() => {
+    if (initialActionNew) {
+      setDrawerMode('create')
+      setEditingProject(null)
+      setDrawerOpen(true)
+    }
+  }, [initialActionNew])
+
+  function handleDrawerOpenChange(nextOpen: boolean) {
+    setDrawerOpen(nextOpen)
+    if (!nextOpen && initialActionNew) {
+      router.replace('/admin/projects')
+    }
+  }
 
   const filteredProjects = useMemo(() => {
     const q = searchQuery.trim().toLowerCase()
@@ -240,7 +263,7 @@ export function ProjectsManager({ initialData }: { initialData: AdminProjectList
   return (
     <div className="space-y-6">
       <AdminPageHeader
-        title="项目管理"
+        title="项目"
         meta={
           <>
             <span className="tabular-nums">共 {data.counts.all} 项</span>
@@ -283,10 +306,6 @@ export function ProjectsManager({ initialData }: { initialData: AdminProjectList
               <Button variant="outline" size="sm" onClick={handleSeedDefaults} pending={seeding}>
                 <Database className="size-3.5" aria-hidden="true" />
                 <span>一键导入默认种子</span>
-              </Button>
-              <Button size="sm" onClick={openCreateDrawer}>
-                <Plus className="size-3.5" aria-hidden="true" />
-                <span>新建项目</span>
               </Button>
             </div>
           </div>
@@ -335,7 +354,7 @@ export function ProjectsManager({ initialData }: { initialData: AdminProjectList
           </div>
 
           {filteredProjects.length === 0 ? (
-            <div className="rounded-lg border border-hair bg-card/70 px-6 py-10 text-center text-sm text-muted-foreground">
+            <div className="rounded-xl border border-hair bg-card/70 px-6 py-10 text-center text-sm text-muted-foreground">
               <p>没有符合筛选条件的项目。</p>
               {isFiltered && (
                 <Button
@@ -347,12 +366,12 @@ export function ProjectsManager({ initialData }: { initialData: AdminProjectList
                     setSearchQuery('')
                   }}
                 >
-                  清除筛选条件
+                  清除筛选
                 </Button>
               )}
             </div>
           ) : (
-            <div className="divide-y divide-hair rounded-lg border border-hair bg-card/75">
+            <div className="divide-y divide-hair rounded-xl border border-hair bg-card/75">
               {filteredProjects.map((project) => {
                 const fullIndex = data.projects.findIndex((item) => item.id === project.id)
                 const isBusy = Boolean(busyIds[project.id])
@@ -458,28 +477,58 @@ export function ProjectsManager({ initialData }: { initialData: AdminProjectList
                         />
                       </div>
 
-                      <div
-                        className="flex items-center gap-1"
-                        title={isFiltered ? '筛选状态下请先清空筛选再调整排序' : undefined}
-                      >
-                        <Button
-                          variant="outline"
-                          size="icon-sm"
-                          aria-label={`上移 ${project.title}`}
-                          disabled={!canMoveUp || isBusy}
-                          onClick={() => handleMoveOrder(fullIndex, 'up')}
-                        >
-                          <ArrowUp className="size-3.5" aria-hidden="true" />
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="icon-sm"
-                          aria-label={`下移 ${project.title}`}
-                          disabled={!canMoveDown || isBusy}
-                          onClick={() => handleMoveOrder(fullIndex, 'down')}
-                        >
-                          <ArrowDown className="size-3.5" aria-hidden="true" />
-                        </Button>
+                      <div className="flex items-center gap-1">
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span
+                              tabIndex={!canMoveUp || isBusy ? 0 : undefined}
+                              className="inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                            >
+                              <Button
+                                variant="outline"
+                                size="icon-sm"
+                                aria-label={`上移 ${project.title}`}
+                                disabled={!canMoveUp || isBusy}
+                                onClick={() => handleMoveOrder(fullIndex, 'up')}
+                              >
+                                <ArrowUp className="size-3.5" aria-hidden="true" />
+                              </Button>
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {isFiltered
+                              ? '筛选状态下请先清除筛选再调整排序'
+                              : fullIndex === 0
+                                ? '已在第一位'
+                                : '上移一位'}
+                          </TooltipContent>
+                        </Tooltip>
+
+                        <Tooltip>
+                          <TooltipTrigger asChild>
+                            <span
+                              tabIndex={!canMoveDown || isBusy ? 0 : undefined}
+                              className="inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+                            >
+                              <Button
+                                variant="outline"
+                                size="icon-sm"
+                                aria-label={`下移 ${project.title}`}
+                                disabled={!canMoveDown || isBusy}
+                                onClick={() => handleMoveOrder(fullIndex, 'down')}
+                              >
+                                <ArrowDown className="size-3.5" aria-hidden="true" />
+                              </Button>
+                            </span>
+                          </TooltipTrigger>
+                          <TooltipContent>
+                            {isFiltered
+                              ? '筛选状态下请先清除筛选再调整排序'
+                              : fullIndex === data.projects.length - 1
+                                ? '已在最后一位'
+                                : '下移一位'}
+                          </TooltipContent>
+                        </Tooltip>
                       </div>
 
                       <Button variant="outline" size="sm" disabled={isBusy} onClick={() => openEditDrawer(project)}>
@@ -487,16 +536,24 @@ export function ProjectsManager({ initialData }: { initialData: AdminProjectList
                         <span>编辑</span>
                       </Button>
 
-                      <Button
-                        variant="ghost"
-                        size="icon-sm"
-                        aria-label={`删除 ${project.title}`}
-                        disabled={isBusy}
-                        className="text-muted-foreground hover:text-destructive"
-                        onClick={() => setDeleteTarget(project)}
-                      >
-                        <Trash2 className="size-4" aria-hidden="true" />
-                      </Button>
+                      <Tooltip>
+                        <TooltipTrigger asChild>
+                          <Button
+                            variant="ghost"
+                            size="icon-sm"
+                            aria-label={`删除 ${project.title}`}
+                            disabled={isBusy}
+                            className="text-muted-foreground hover:text-rose-600 dark:hover:text-rose-400"
+                            onClick={(event) => {
+                              deleteTriggerRef.current = event.currentTarget
+                              setDeleteTarget(project)
+                            }}
+                          >
+                            <Trash2 className="size-4" aria-hidden="true" />
+                          </Button>
+                        </TooltipTrigger>
+                        <TooltipContent>删除项目</TooltipContent>
+                      </Tooltip>
                     </div>
                   </article>
                 )
@@ -510,17 +567,18 @@ export function ProjectsManager({ initialData }: { initialData: AdminProjectList
         open={drawerOpen}
         mode={drawerMode}
         project={editingProject}
-        onOpenChange={setDrawerOpen}
+        onOpenChange={handleDrawerOpenChange}
         onSaved={handleSaved}
       />
 
       <AlertDialog
+        triggerRef={deleteTriggerRef}
         open={Boolean(deleteTarget)}
         onOpenChange={(next) => {
           if (!next && !deleting) setDeleteTarget(null)
         }}
       >
-        <AlertDialogContent className="border-hair bg-card font-sans shadow-[var(--surface-shadow)]">
+        <AlertDialogContent>
           <AlertDialogHeader>
             <AlertDialogTitle>删除项目「{deleteTarget?.title ?? ''}」</AlertDialogTitle>
             <AlertDialogDescription className="break-words leading-relaxed">

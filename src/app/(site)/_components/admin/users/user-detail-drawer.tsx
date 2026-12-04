@@ -9,7 +9,7 @@ import type {
   RevokeSessionResult,
 } from '@/server/modules/users/users.types'
 import { KeyRound, LoaderCircle, LogOut, Monitor, ShieldAlert, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { toast } from 'sonner'
 import { formatDate, formatRelativeTime } from '@/lib/date'
 import { cn } from '@/lib/utils'
@@ -27,6 +27,7 @@ import { Button } from '../ui/button'
 import { AdminCallout } from '../ui/callout'
 import { SideDrawer } from '../ui/side-drawer'
 import { StatusPill } from '../ui/status-pill'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { formatProviderLabel, userAdminRequest } from './users-api'
 
 interface UserDetailDrawerProps {
@@ -54,6 +55,21 @@ export function UserDetailDrawer({
   const [error, setError] = useState('')
   const [busyKey, setBusyKey] = useState<string | null>(null)
   const [confirmAction, setConfirmAction] = useState<ConfirmAction | null>(null)
+  const confirmTriggerRef = useRef<HTMLButtonElement | null>(null)
+
+  // 内层确认弹窗打开时隔离 Escape / Tab，避免底层抽屉提前关闭或抢焦点。
+  useEffect(() => {
+    if (!open || confirmAction === null) return
+
+    function handleDocumentKeyDown(event: KeyboardEvent) {
+      if (event.key === 'Escape' || event.key === 'Tab') {
+        event.stopPropagation()
+      }
+    }
+
+    document.addEventListener('keydown', handleDocumentKeyDown)
+    return () => document.removeEventListener('keydown', handleDocumentKeyDown)
+  }, [open, confirmAction])
 
   useEffect(() => {
     if (!open || !userId) return
@@ -162,7 +178,10 @@ export function UserDetailDrawer({
     <>
       <SideDrawer
         open={open}
-        onOpenChange={onOpenChange}
+        onOpenChange={(next) => {
+          if (!next && (busyKey !== null || confirmAction !== null)) return
+          onOpenChange(next)
+        }}
         title={targetUser ? targetUser.name : '用户详情'}
         description={targetUser ? targetUser.email : '查看登录渠道绑定与会话记录'}
         width="lg"
@@ -179,7 +198,10 @@ export function UserDetailDrawer({
                   variant="destructive"
                   size="sm"
                   disabled={busyKey !== null}
-                  onClick={() => setConfirmAction({ kind: 'delete-user' })}
+                  onClick={(event) => {
+                    confirmTriggerRef.current = event.currentTarget
+                    setConfirmAction({ kind: 'delete-user' })
+                  }}
                 >
                   <Trash2 className="size-3.5" aria-hidden="true" />
                   删除用户
@@ -266,14 +288,14 @@ export function UserDetailDrawer({
                       className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-hair bg-background/60 px-3.5 py-2.5"
                     >
                       <div className="min-w-0 space-y-0.5">
-                        <div className="flex items-center gap-2">
+                        <div className="flex flex-wrap items-center gap-2">
                           <StatusPill tone="primary">{formatProviderLabel(acc.providerId)}</StatusPill>
-                          <span className="truncate font-mono text-xs text-muted-foreground" title={acc.accountId}>
+                          <span className="font-mono text-xs text-muted-foreground [overflow-wrap:anywhere]">
                             账号 ID: {acc.accountId}
                           </span>
                         </div>
                         {acc.scope && (
-                          <p className="truncate text-[11px] text-muted-foreground" title={acc.scope}>
+                          <p className="text-[11px] text-muted-foreground [overflow-wrap:anywhere]">
                             授权范围: {acc.scope}
                           </p>
                         )}
@@ -297,16 +319,33 @@ export function UserDetailDrawer({
                   </span>
                 </h3>
                 {detail.sessions.length > 0 && (
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={busyKey !== null || revocableSessionCount === 0}
-                    pending={busyKey === 'revoke-all'}
-                    onClick={() => setConfirmAction({ kind: 'revoke-all' })}
-                  >
-                    <LogOut className="size-3.5" aria-hidden="true" />
-                    {isProtectedAdmin ? '吊销全部其他会话' : '吊销全部会话'}
-                  </Button>
+                  <Tooltip>
+                    <TooltipTrigger asChild>
+                      <span
+                        tabIndex={busyKey !== null || revocableSessionCount === 0 ? 0 : undefined}
+                        className="inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-ring"
+                      >
+                        <Button
+                          variant="outline"
+                          size="sm"
+                          disabled={busyKey !== null || revocableSessionCount === 0}
+                          pending={busyKey === 'revoke-all'}
+                          onClick={(event) => {
+                            confirmTriggerRef.current = event.currentTarget
+                            setConfirmAction({ kind: 'revoke-all' })
+                          }}
+                        >
+                          <LogOut className="size-3.5" aria-hidden="true" />
+                          {isProtectedAdmin ? '吊销全部其他会话' : '吊销全部会话'}
+                        </Button>
+                      </span>
+                    </TooltipTrigger>
+                    <TooltipContent>
+                      {revocableSessionCount === 0
+                        ? '暂无可吊销的其他会话（当前会话不可吊销）'
+                        : '保留当前会话并结束其他登录会话'}
+                    </TooltipContent>
+                  </Tooltip>
                 )}
               </div>
 
@@ -341,25 +380,36 @@ export function UserDetailDrawer({
                               <span>过期于 {formatDate(sess.expiresAt)}</span>
                             </div>
                             {sess.userAgent && (
-                              <p
-                                className="truncate font-mono text-[11px] text-muted-foreground/80"
-                                title={sess.userAgent}
-                              >
+                              <p className="font-mono text-[11px] text-muted-foreground/80 [overflow-wrap:anywhere]">
                                 {sess.userAgent}
                               </p>
                             )}
                           </div>
 
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            disabled={sess.isCurrent || busyKey !== null}
-                            pending={isRevoking}
-                            title={sess.isCurrent ? '当前正在使用的站长会话不可吊销' : '吊销此会话'}
-                            onClick={() => setConfirmAction({ kind: 'revoke-one', session: sess })}
-                          >
-                            {sess.isCurrent ? '使用中' : '吊销'}
-                          </Button>
+                          <Tooltip>
+                            <TooltipTrigger asChild>
+                              <span
+                                tabIndex={sess.isCurrent || busyKey !== null ? 0 : undefined}
+                                className="inline-flex shrink-0 rounded-md focus-visible:outline-2 focus-visible:outline-ring"
+                              >
+                                <Button
+                                  variant="outline"
+                                  size="sm"
+                                  disabled={sess.isCurrent || busyKey !== null}
+                                  pending={isRevoking}
+                                  onClick={(event) => {
+                                    confirmTriggerRef.current = event.currentTarget
+                                    setConfirmAction({ kind: 'revoke-one', session: sess })
+                                  }}
+                                >
+                                  {sess.isCurrent ? '使用中' : '吊销'}
+                                </Button>
+                              </span>
+                            </TooltipTrigger>
+                            <TooltipContent>
+                              {sess.isCurrent ? '当前正在使用的站长会话不可吊销' : '吊销此会话'}
+                            </TooltipContent>
+                          </Tooltip>
                         </div>
                       </li>
                     )
@@ -372,12 +422,20 @@ export function UserDetailDrawer({
       </SideDrawer>
 
       <AlertDialog
+        triggerRef={confirmTriggerRef}
         open={confirmAction !== null}
         onOpenChange={(nextOpen) => {
           if (!nextOpen && busyKey === null) setConfirmAction(null)
         }}
       >
-        <AlertDialogContent>
+        <AlertDialogContent
+          className="z-[100]"
+          overlayClassName="z-[100]"
+          onClick={(event) => event.stopPropagation()}
+          onEscapeKeyDown={(event) => {
+            if (busyKey !== null) event.preventDefault()
+          }}
+        >
           <AlertDialogHeader>
             <AlertDialogTitle>
               {confirmAction?.kind === 'revoke-one'
@@ -433,7 +491,13 @@ export function UserDetailDrawer({
                 void handleConfirm()
               }}
             >
-              {busyKey !== null ? '处理中…' : confirmAction?.kind === 'delete-user' ? '确认永久删除' : '确认吊销'}
+              {busyKey !== null
+                ? confirmAction?.kind === 'delete-user'
+                  ? '正在删除…'
+                  : '正在吊销…'
+                : confirmAction?.kind === 'delete-user'
+                  ? '确认永久删除'
+                  : '确认吊销'}
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>

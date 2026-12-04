@@ -88,17 +88,9 @@ export function AdminHealthPopover({ initialHealth }: AdminHealthPopoverProps) {
         <button
           type="button"
           aria-label="查看系统健康与遥测"
-          className="inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-hair bg-background/80 px-2.5 text-xs text-foreground transition-colors hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
+          className="hit-expand inline-flex h-8 cursor-pointer items-center gap-2 rounded-md border border-hair bg-background/80 px-2.5 text-xs text-foreground transition-colors hover:bg-card focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
         >
-          <span className="relative flex size-2 shrink-0 items-center justify-center">
-            {overall === 'ok' && (
-              <span
-                aria-hidden="true"
-                className="absolute inline-flex size-full animate-ping rounded-full bg-emerald-500/45 motion-reduce:hidden"
-              />
-            )}
-            <span aria-hidden="true" className={cn('relative size-2 rounded-full', DOT_CLASS[overall])} />
-          </span>
+          <span aria-hidden="true" className={cn('size-2 shrink-0 rounded-full', DOT_CLASS[overall])} />
           <span className="hidden font-medium sm:inline">{LABEL_MAP[overall]}</span>
           <span className="font-mono text-[11px] text-muted-foreground tabular-nums">
             {dbLatencyMs >= 0 ? `${dbLatencyMs}ms` : '--'}
@@ -109,7 +101,7 @@ export function AdminHealthPopover({ initialHealth }: AdminHealthPopoverProps) {
       <PopoverContent
         align="end"
         sideOffset={6}
-        className="w-80 border-hair bg-card p-3.5 shadow-[var(--surface-shadow)]"
+        className="w-80 border-hair bg-popover p-3.5 text-popover-foreground shadow-[var(--surface-shadow)]"
       >
         <div className="space-y-3">
           <div className="flex items-center justify-between gap-2 border-b border-hair pb-2.5">
@@ -184,7 +176,7 @@ export function AdminHealthPopover({ initialHealth }: AdminHealthPopoverProps) {
             <Link
               href="/admin/monitor"
               onClick={() => setOpen(false)}
-              className="inline-flex items-center gap-1 text-xs font-medium text-primary underline-offset-4 hover:underline"
+              className="hit-expand inline-flex items-center gap-1 rounded-sm text-xs font-medium text-primary underline-offset-4 hover:underline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-ring"
             >
               <span>打开实时监控</span>
               <ArrowRight className="size-3.5" aria-hidden="true" />

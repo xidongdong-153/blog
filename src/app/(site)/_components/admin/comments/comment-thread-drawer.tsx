@@ -28,6 +28,7 @@ import { AdminCallout } from '../ui/callout'
 import { SideDrawer } from '../ui/side-drawer'
 import { StatusPill } from '../ui/status-pill'
 import { Textarea } from '../ui/textarea'
+import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { commentAdminRequest } from './comment-api'
 
 interface CommentThreadDrawerProps {
@@ -39,7 +40,7 @@ interface CommentThreadDrawerProps {
   onOpenChange: (open: boolean) => void
   onTogglePin: (comment: AdminCommentItem) => Promise<void>
   onRestore: (comment: AdminCommentItem) => Promise<void>
-  onRequestDelete: (comment: AdminCommentItem, mode: AdminCommentDeleteMode) => void
+  onRequestDelete: (comment: AdminCommentItem, mode: AdminCommentDeleteMode, trigger?: HTMLElement | null) => void
   onReplied: () => void
 }
 
@@ -73,7 +74,7 @@ function ThreadCommentCard({
   onSelectReply: (comment: AdminCommentItem) => void
   onTogglePin: (comment: AdminCommentItem) => void
   onRestore: (comment: AdminCommentItem) => void
-  onRequestDelete: (comment: AdminCommentItem, mode: AdminCommentDeleteMode) => void
+  onRequestDelete: (comment: AdminCommentItem, mode: AdminCommentDeleteMode, trigger?: HTMLElement | null) => void
 }) {
   const fallbackInitial = (item.author.name || '访客').charAt(0).toUpperCase()
   const hasContent = item.content.trim().length > 0
@@ -195,25 +196,36 @@ function ThreadCommentCard({
           )}
 
           {item.deleted ? (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              disabled={busy || !item.canRestore}
-              title={item.canRestore ? '恢复这条评论到公开评论区' : '历史删除已清空正文，无法恢复'}
-              onClick={() => onRestore(item)}
-              className="h-7 px-2 text-xs text-emerald-700 hover:bg-emerald-700/10 hover:text-emerald-700 dark:text-emerald-400 dark:hover:bg-emerald-400/10 dark:hover:text-emerald-400"
-            >
-              <RotateCcw className="size-3.5" aria-hidden="true" />
-              恢复
-            </Button>
+            <Tooltip>
+              <TooltipTrigger asChild>
+                <span
+                  tabIndex={busy || !item.canRestore ? 0 : undefined}
+                  className="inline-flex rounded-md focus-visible:outline-2 focus-visible:outline-ring"
+                >
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="sm"
+                    disabled={busy || !item.canRestore}
+                    onClick={() => onRestore(item)}
+                    className="h-7 px-2 text-xs text-emerald-700 hover:bg-emerald-700/10 hover:text-emerald-700 dark:text-emerald-400 dark:hover:bg-emerald-400/10 dark:hover:text-emerald-400"
+                  >
+                    <RotateCcw className="size-3.5" aria-hidden="true" />
+                    恢复
+                  </Button>
+                </span>
+              </TooltipTrigger>
+              <TooltipContent>
+                {item.canRestore ? '恢复这条评论到公开评论区' : '历史删除已清空正文，无法恢复'}
+              </TooltipContent>
+            </Tooltip>
           ) : (
             <Button
               type="button"
               variant="ghost"
               size="sm"
               disabled={busy}
-              onClick={() => onRequestDelete(item, 'soft')}
+              onClick={(event) => onRequestDelete(item, 'soft', event.currentTarget)}
               className="h-7 px-2 text-xs text-amber-700 hover:bg-amber-700/10 hover:text-amber-700 dark:text-amber-400 dark:hover:bg-amber-400/10 dark:hover:text-amber-400"
             >
               <Trash2 className="size-3.5" aria-hidden="true" />
@@ -226,8 +238,8 @@ function ThreadCommentCard({
             variant="ghost"
             size="sm"
             disabled={busy}
-            onClick={() => onRequestDelete(item, 'hard')}
-            className="h-7 px-2 text-xs text-rose-700 hover:bg-rose-600/10 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-400/10 dark:hover:text-rose-400"
+            onClick={(event) => onRequestDelete(item, 'hard', event.currentTarget)}
+            className="h-7 px-2 text-xs text-rose-600 hover:bg-rose-600/10 hover:text-rose-600 dark:text-rose-400 dark:hover:bg-rose-400/10 dark:hover:text-rose-400"
           >
             <Trash2 className="size-3.5" aria-hidden="true" />
             彻底删除
@@ -460,7 +472,7 @@ export function CommentThreadDrawer({
           />
 
           {thread.replies.length > 0 ? (
-            <div className="space-y-2.5 border-l-2 border-hair pl-3.5">
+            <div className="space-y-2.5 border-l border-hair pl-3.5">
               {thread.replies.map((reply) => (
                 <ThreadCommentCard
                   key={reply.id}

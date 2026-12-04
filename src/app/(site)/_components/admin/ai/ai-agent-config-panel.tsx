@@ -340,7 +340,7 @@ export function AiAgentConfigPanel({
                   </div>
                   {unavailable ? (
                     <div className="flex flex-wrap items-center gap-x-2.5">
-                      <p id={dependencyId} className="text-xs text-amber-800 dark:text-amber-400">
+                      <p id={dependencyId} className="text-xs text-amber-700 dark:text-amber-400">
                         使用前需配置生图模型
                       </p>
                       <Button variant="link" size="sm" className="h-11 px-0" onClick={() => onOpenModel('images')}>

@@ -20,7 +20,7 @@ function getPostStatusMeta(post: AdminRecentPostItem): {
     return { tone: 'muted', label: '草稿' }
   }
   if (post.hasUnpublishedChanges) {
-    return { tone: 'warn', label: '待发布更新', dot: true }
+    return { tone: 'warn', label: '未发布修改', dot: true }
   }
   return { tone: 'ok', label: '已发布' }
 }
@@ -86,7 +86,6 @@ export function RecentPostsPanel({ posts }: RecentPostsPanelProps) {
                   <StatusPill tone={status.tone} dot={status.dot}>
                     {status.label}
                   </StatusPill>
-                  <span className="font-mono text-xs text-muted-foreground tabular-nums">r{post.revision}</span>
                   <time
                     dateTime={post.updatedAt}
                     title={formatDate(post.updatedAt)}

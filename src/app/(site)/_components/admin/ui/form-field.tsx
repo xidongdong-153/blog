@@ -95,7 +95,7 @@ export function DirtyBar({
       role="region"
       aria-label="未保存操作栏"
       className={cn(
-        'sticky bottom-3 z-30 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-hair bg-card/95 px-4 py-2.5 shadow-[var(--surface-shadow)] backdrop-blur-md',
+        'sticky bottom-3 z-20 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-hair bg-card/95 px-4 py-2.5 shadow-[var(--surface-shadow)] backdrop-blur-md',
         className,
       )}
     >

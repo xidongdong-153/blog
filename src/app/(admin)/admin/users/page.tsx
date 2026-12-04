@@ -7,7 +7,7 @@ import { getSession } from '@/server/modules/auth/auth.service'
 import { getAdminUserList } from '@/server/modules/users/users.service'
 
 export const dynamic = 'force-dynamic'
-export const metadata: Metadata = { title: '用户管理' }
+export const metadata: Metadata = { title: '用户' }
 
 const VALID_ROLES = new Set<AdminUserRoleFilter>(['all', 'admin', 'member'])
 

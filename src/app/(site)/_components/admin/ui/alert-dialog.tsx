@@ -35,7 +35,7 @@ function AlertDialogOverlay({ className, ...props }: React.ComponentProps<typeof
   return (
     <AlertDialogPrimitive.Overlay
       data-slot="alert-dialog-overlay"
-      className={cn('admin-overlay-backdrop fixed inset-0 z-[80] bg-black/50', className)}
+      className={cn('admin-overlay-backdrop fixed inset-0 z-[80] bg-background/60 backdrop-blur-[2px]', className)}
       {...props}
     />
   )
@@ -63,7 +63,7 @@ function AlertDialogContent({
         onCloseAutoFocus={returnFocus}
         data-size={size}
         className={cn(
-          'admin-overlay-motion group/alert-dialog-content fixed top-[50%] left-[50%] z-[80] grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-lg border border-border bg-background p-6 shadow-lg data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-lg',
+          'admin-overlay-motion group/alert-dialog-content fixed top-[50%] left-[50%] z-[80] grid w-full max-w-[calc(100%-2rem)] translate-x-[-50%] translate-y-[-50%] gap-4 rounded-xl border border-hair bg-popover p-6 text-popover-foreground shadow-[var(--surface-shadow)] data-[size=sm]:max-w-xs data-[size=default]:sm:max-w-lg',
           className,
         )}
         {...props}

@@ -6,7 +6,7 @@ import type { ApiResponse } from '@/server/shared/response'
 import { ArrowUpRight, MessageSquare, Pin, PinOff, Trash2 } from 'lucide-react'
 import Link from 'next/link'
 import { useRouter } from 'next/navigation'
-import { useState } from 'react'
+import { useRef, useState } from 'react'
 import { toast } from 'sonner'
 import {
   AlertDialog,
@@ -36,6 +36,7 @@ export function TriageCommentsPanel({ comments, onTogglePinned, onDeleted }: Tri
   const [pinningId, setPinningId] = useState<number | null>(null)
   const [deleteTarget, setDeleteTarget] = useState<AdminRecentComment | null>(null)
   const [deleting, setDeleting] = useState(false)
+  const deleteTriggerRef = useRef<HTMLButtonElement | null>(null)
 
   const handleTogglePin = async (comment: AdminRecentComment) => {
     if (!comment.isTopLevel || pinningId === comment.id || deleting) return
@@ -192,8 +193,11 @@ export function TriageCommentsPanel({ comments, onTogglePinned, onDeleted }: Tri
                     variant="ghost"
                     size="sm"
                     disabled={isPinning || deleting}
-                    onClick={() => setDeleteTarget(comment)}
-                    className="h-7 px-2 text-xs text-rose-700 hover:bg-rose-600/10 hover:text-rose-700 dark:text-rose-400 dark:hover:bg-rose-400/10 dark:hover:text-rose-400"
+                    onClick={(event) => {
+                      deleteTriggerRef.current = event.currentTarget
+                      setDeleteTarget(comment)
+                    }}
+                    className="h-7 px-2 text-xs text-rose-600 hover:bg-rose-600/10 hover:text-rose-600 dark:text-rose-400 dark:hover:bg-rose-400/10 dark:hover:text-rose-400"
                   >
                     <Trash2 className="size-3.5" aria-hidden="true" />
                     删除
@@ -206,6 +210,7 @@ export function TriageCommentsPanel({ comments, onTogglePinned, onDeleted }: Tri
       </div>
 
       <AlertDialog
+        triggerRef={deleteTriggerRef}
         open={deleteTarget !== null}
         onOpenChange={(open) => {
           if (!open && !deleting) setDeleteTarget(null)

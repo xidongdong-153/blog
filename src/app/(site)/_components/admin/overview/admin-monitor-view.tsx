@@ -173,21 +173,21 @@ export function AdminMonitorView({
       )}
 
       <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as MonitorTab)} className="space-y-6">
-        <div className="overflow-x-auto pb-1">
-          <TabsList>
-            <TabsTrigger value="realtime">
+        <div className="w-full max-w-full overflow-x-auto no-scrollbar pb-1">
+          <TabsList className="flex h-auto w-full flex-wrap justify-start gap-1 sm:inline-flex sm:w-fit sm:flex-nowrap">
+            <TabsTrigger value="realtime" className="flex-none sm:flex-1">
               <Radio className="size-3.5" aria-hidden="true" />
               实时探活与管道
             </TabsTrigger>
-            <TabsTrigger value="presence">
+            <TabsTrigger value="presence" className="flex-none sm:flex-1">
               <Laptop className="size-3.5" aria-hidden="true" />
               Mac 实时活动
             </TabsTrigger>
-            <TabsTrigger value="visitors">
+            <TabsTrigger value="visitors" className="flex-none sm:flex-1">
               <TrendingUp className="size-3.5" aria-hidden="true" />
               访客趋势
             </TabsTrigger>
-            <TabsTrigger value="health">
+            <TabsTrigger value="health" className="flex-none sm:flex-1">
               <Activity className="size-3.5" aria-hidden="true" />
               健康历史
             </TabsTrigger>
@@ -244,9 +244,6 @@ export function AdminMonitorView({
                     <p className="text-xs text-muted-foreground">Node.js 运行时与进程内存驻留水位</p>
                   </div>
                 </div>
-                <StatusPill tone="muted">
-                  <span className="font-mono">{telemetry.process.nodeVersion}</span>
-                </StatusPill>
               </div>
 
               <dl className="grid grid-cols-1 gap-3 border-y border-hair py-3 text-xs sm:grid-cols-3">
@@ -291,11 +288,6 @@ export function AdminMonitorView({
                     style={{ width: `${memoryRatio}%` }}
                   />
                 </div>
-
-                <div className="flex items-center justify-between text-[11px] text-muted-foreground">
-                  <span className="font-mono tabular-nums">Heap Used: {telemetry.process.memory.heapUsedMb} MB</span>
-                  <span className="font-mono tabular-nums">Resident Set Size: {telemetry.process.memory.rssMb} MB</span>
-                </div>
               </div>
             </section>
           </div>
@@ -306,36 +298,36 @@ export function AdminMonitorView({
               <h2 className="text-sm font-semibold text-foreground">外部集成管道诊断</h2>
             </div>
 
-            <div className="overflow-x-auto">
+            <div role="region" aria-label="外部集成管道诊断" tabIndex={0} className="overflow-x-auto">
               <table className="w-full min-w-[680px] border-collapse text-left text-xs">
                 <thead>
                   <tr className="border-b border-hair bg-muted/30 text-muted-foreground">
-                    <th scope="col" className="px-5 py-2.5 font-medium">
+                    <th scope="col" className="px-5 py-2.5 font-medium whitespace-nowrap">
                       管道名称
                     </th>
-                    <th scope="col" className="px-4 py-2.5 font-medium">
+                    <th scope="col" className="px-4 py-2.5 font-medium whitespace-nowrap">
                       状态
                     </th>
-                    <th scope="col" className="px-4 py-2.5 font-medium">
+                    <th scope="col" className="px-4 py-2.5 font-medium whitespace-nowrap">
                       端点 / 协议
                     </th>
                     <th scope="col" className="px-4 py-2.5 font-medium">
                       核心配置与明细
                     </th>
-                    <th scope="col" className="px-5 py-2.5 text-right font-medium">
+                    <th scope="col" className="px-5 py-2.5 text-right font-medium whitespace-nowrap">
                       配置入口
                     </th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-hair">
                   <tr>
-                    <td className="px-5 py-3 font-medium text-foreground">AI 文本模型</td>
-                    <td className="px-4 py-3">
+                    <td className="px-5 py-3 font-medium whitespace-nowrap text-foreground">AI 文本模型</td>
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <StatusPill tone={aiTextMeta.tone} dot>
                         {aiTextMeta.label}
                       </StatusPill>
                     </td>
-                    <td className="px-4 py-3 font-mono text-muted-foreground">
+                    <td className="px-4 py-3 font-mono whitespace-nowrap text-muted-foreground">
                       {telemetry.pipelines.aiText.protocol} · {extractHostname(telemetry.pipelines.aiText.baseUrl)}
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">
@@ -360,10 +352,10 @@ export function AdminMonitorView({
                         </span>
                       </div>
                     </td>
-                    <td className="px-5 py-3 text-right">
+                    <td className="px-5 py-3 text-right whitespace-nowrap">
                       <Link
                         href="/admin/ai?tab=models"
-                        className="font-medium text-primary underline-offset-4 hover:underline"
+                        className="inline-flex items-center whitespace-nowrap font-medium text-primary underline-offset-4 hover:underline"
                       >
                         前往配置 →
                       </Link>
@@ -371,13 +363,13 @@ export function AdminMonitorView({
                   </tr>
 
                   <tr>
-                    <td className="px-5 py-3 font-medium text-foreground">AI 生图模型</td>
-                    <td className="px-4 py-3">
+                    <td className="px-5 py-3 font-medium whitespace-nowrap text-foreground">AI 生图模型</td>
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <StatusPill tone={telemetry.pipelines.aiImage.configured ? 'ok' : 'muted'} dot>
                         {telemetry.pipelines.aiImage.configured ? '已配置' : '未配置'}
                       </StatusPill>
                     </td>
-                    <td className="px-4 py-3 font-mono text-muted-foreground">
+                    <td className="px-4 py-3 font-mono whitespace-nowrap text-muted-foreground">
                       {extractHostname(telemetry.pipelines.aiImage.baseUrl)}
                     </td>
                     <td className="px-4 py-3 text-muted-foreground">
@@ -386,10 +378,10 @@ export function AdminMonitorView({
                         {telemetry.pipelines.aiImage.modelId || '未配置'}
                       </strong>
                     </td>
-                    <td className="px-5 py-3 text-right">
+                    <td className="px-5 py-3 text-right whitespace-nowrap">
                       <Link
                         href="/admin/ai?tab=images"
-                        className="font-medium text-primary underline-offset-4 hover:underline"
+                        className="inline-flex items-center whitespace-nowrap font-medium text-primary underline-offset-4 hover:underline"
                       >
                         前往配置 →
                       </Link>
@@ -397,31 +389,31 @@ export function AdminMonitorView({
                   </tr>
 
                   <tr>
-                    <td className="px-5 py-3 font-medium text-foreground">Resend 邮件通知</td>
-                    <td className="px-4 py-3">
+                    <td className="px-5 py-3 font-medium whitespace-nowrap text-foreground">Resend 邮件通知</td>
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <StatusPill tone={telemetry.pipelines.email.status === 'ready' ? 'ok' : 'warn'} dot>
-                        {telemetry.pipelines.email.status === 'ready' ? 'ready' : 'mock'}
+                        {telemetry.pipelines.email.status === 'ready' ? '已启用' : '模拟模式'}
                       </StatusPill>
                     </td>
-                    <td className="px-4 py-3 font-mono text-muted-foreground">RESEND_API_KEY</td>
+                    <td className="px-4 py-3 font-mono whitespace-nowrap text-muted-foreground">RESEND_API_KEY</td>
                     <td className="px-4 py-3 text-muted-foreground">{telemetry.pipelines.email.label}</td>
-                    <td className="px-5 py-3 text-right text-muted-foreground">环境变量托管</td>
+                    <td className="px-5 py-3 text-right whitespace-nowrap text-muted-foreground">环境变量托管</td>
                   </tr>
 
                   <tr>
-                    <td className="px-5 py-3 font-medium text-foreground">Mac 工位采集</td>
-                    <td className="px-4 py-3">
+                    <td className="px-5 py-3 font-medium whitespace-nowrap text-foreground">Mac 工位采集</td>
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <StatusPill tone={telemetry.pipelines.presence.status === 'online' ? 'ok' : 'muted'} dot>
-                        {telemetry.pipelines.presence.status === 'online' ? 'online' : 'standby'}
+                        {telemetry.pipelines.presence.status === 'online' ? '在线' : '待机'}
                       </StatusPill>
                     </td>
-                    <td className="px-4 py-3 font-mono text-muted-foreground">/api/presence</td>
+                    <td className="px-4 py-3 font-mono whitespace-nowrap text-muted-foreground">/api/presence</td>
                     <td className="px-4 py-3 text-muted-foreground">{telemetry.pipelines.presence.label}</td>
-                    <td className="px-5 py-3 text-right">
+                    <td className="px-5 py-3 text-right whitespace-nowrap">
                       <button
                         type="button"
                         onClick={() => setActiveTab('presence')}
-                        className="cursor-pointer font-medium text-primary underline-offset-4 hover:underline"
+                        className="inline-flex cursor-pointer items-center whitespace-nowrap font-medium text-primary underline-offset-4 hover:underline"
                       >
                         活动控制 →
                       </button>
@@ -429,13 +421,13 @@ export function AdminMonitorView({
                   </tr>
 
                   <tr>
-                    <td className="px-5 py-3 font-medium text-foreground">MCP OAuth 客户端</td>
-                    <td className="px-4 py-3">
+                    <td className="px-5 py-3 font-medium whitespace-nowrap text-foreground">MCP OAuth 客户端</td>
+                    <td className="px-4 py-3 whitespace-nowrap">
                       <StatusPill tone={telemetry.pipelines.mcp.authorizedClientsCount > 0 ? 'primary' : 'muted'} dot>
                         {telemetry.pipelines.mcp.authorizedClientsCount > 0 ? '已授权' : '无授权'}
                       </StatusPill>
                     </td>
-                    <td className="px-4 py-3 font-mono text-muted-foreground">/api/mcp</td>
+                    <td className="px-4 py-3 font-mono whitespace-nowrap text-muted-foreground">/api/mcp</td>
                     <td className="px-4 py-3 text-muted-foreground">
                       已授权客户端{' '}
                       <strong className="font-mono font-medium text-foreground tabular-nums">
@@ -443,8 +435,11 @@ export function AdminMonitorView({
                       </strong>{' '}
                       个
                     </td>
-                    <td className="px-5 py-3 text-right">
-                      <Link href="/admin/mcp" className="font-medium text-primary underline-offset-4 hover:underline">
+                    <td className="px-5 py-3 text-right whitespace-nowrap">
+                      <Link
+                        href="/admin/mcp"
+                        className="inline-flex items-center whitespace-nowrap font-medium text-primary underline-offset-4 hover:underline"
+                      >
                         管理授权 →
                       </Link>
                     </td>
