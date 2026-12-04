@@ -45,10 +45,12 @@ paths:
 | schema/ai.ts        | 文本模型与全局默认、生图模型、Agent 配置、MCP 连接与 Skills，见 [AI 工作台](ai.md#工具与技能)                         |
 | schema/assets.ts    | site_ai_image_assets：素材类型、图片描述、可见性与删除状态                                                            |
 | schema/visitors.ts  | `site_visitor_records`：匿名访客首次访问时间戳及趋势查询索引                                                          |
-| schema/system.ts    | `system_health_checks`：数据库健康检查历史记录（状态、耗时、可选诊断消息与时间索引）                                  |
+| schema/system.ts    | `system_health_checks` 保存数据库健康历史。`system_log_events` 保存脱敏系统事件，按 ISO 时间和事件编号索引。          |
 | schema/presence.ts  | site_presence_latest：单台 Mac 的最新活动、启动代次、序号与过期时间                                                   |
 
 现有带域前缀的表使用 snake_case，导出名用 camelCase，列名用 snake_case；Better Auth 等既有命名例外保留。新数据时间存 ISO 字符串，已有毫秒时间戳列不随文档迁移改动。表定义存在不证明已有数据或业务正在写入。
+
+应用启动与每日清理会分批删除超过 7 天的系统日志，查询同时按保留期截断。事件写入独立于业务事务，最多同时处理 8 条。写入和清理使用单独连接，本地 SQLite 文件的锁等待上限为 25 毫秒，远程请求在 2 秒后取消并关闭连接。内存数据库使用其原连接。写入故障会限频输出安全的事件编号与事件码。[系统日志](api.md#后台系统日志)
 
 ## 迁移与维护命令
 

@@ -20,6 +20,7 @@ import { postsRoute } from './modules/posts/posts.route'
 import { presenceRoute } from './modules/presence/presence.route'
 import { adminProjectsRoute } from './modules/projects/projects.admin.route'
 import { adminSettingsRoute } from './modules/settings/settings.admin.route'
+import { adminSystemLogRoute } from './modules/system/system-log.admin.route'
 import { systemRoute } from './modules/system/system.route'
 import { adminUsersRoute } from './modules/users/users.admin.route'
 import { visitorsRoute } from './modules/visitors/visitors.route'
@@ -35,6 +36,7 @@ export function createApp() {
     .route('/admin/users', adminUsersRoute)
     .route('/admin/summaries', adminSummariesRoute)
     .route('/admin/monitor', adminMonitorRoute)
+    .route('/admin/logs', adminSystemLogRoute)
     .route('/admin/links', adminLinksRoute)
     .route('/admin/comments', adminCommentsRoute)
     .route('/admin', adminRoute)

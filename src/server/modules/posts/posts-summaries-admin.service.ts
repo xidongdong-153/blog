@@ -3,6 +3,7 @@ import { desc, eq } from 'drizzle-orm'
 import { db as defaultDb } from '@/server/infra/db/client'
 import { articleSummaries } from '@/server/infra/db/schema/posts'
 import { classifyAiError, getReadySummaryConfig } from '@/server/modules/ai/text-model/text-model.service'
+import { recordSystemLog } from '@/server/modules/system/system-log.service'
 import { computeArticleContentHash, getArticleSummaryBySlug } from './posts-summary-cache'
 import { generateSummaryForPost } from './posts-summary.service'
 import { getManagedPost, listPublishedPosts, PostServiceError } from './posts.service'
@@ -245,6 +246,7 @@ export async function syncAdminSummaries(
         })
       }
     }
+    recordSystemLog({ kind: 'summary-sync-result', result, cancelled: options.signal?.aborted ?? false }, database)
     return result
   }
 
@@ -310,6 +312,7 @@ export async function syncAdminSummaries(
     }
   }
 
+  recordSystemLog({ kind: 'summary-sync-result', result, cancelled: options.signal?.aborted ?? false }, database)
   return result
 }
 

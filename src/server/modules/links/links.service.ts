@@ -23,6 +23,7 @@ import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm'
 import { db } from '@/server/infra/db/client'
 import { friendLinks } from '@/server/infra/db/schema'
 import { sendFriendApplyEmail, sendFriendReviewResultEmail } from '@/server/infra/email'
+import { recordSystemLog } from '@/server/modules/system/system-log.service'
 import { checkFriendLinkHealth, checkFriendLinksBatch } from './links-health'
 
 export class LinksServiceError extends Error {
@@ -114,7 +115,11 @@ export async function applyFriendLink(input: ApplyFriendLinkInput) {
       .returning({ id: friendLinks.id })
     applicationId = inserted.id
   } catch (error) {
-    console.error('[LinksService] 友链申请写入失败', error instanceof Error ? error.name : 'UnknownError')
+    const eventId = recordSystemLog({ kind: 'link-write-failed' })
+    console.error('[LinksService] 友链申请写入失败', {
+      eventId,
+      error: error instanceof Error ? error.name : 'UnknownError',
+    })
     throw new LinksServiceError(500, '系统数据写入失败，请稍后重试')
   }
 
@@ -131,7 +136,13 @@ export async function applyFriendLink(input: ApplyFriendLinkInput) {
         reviewToken,
       })
       if (result.mocked || !result.success) {
+        const eventId = recordSystemLog({
+          kind: 'link-notification-failed',
+          applicationId,
+          mailConfigured: !result.mocked,
+        })
         console.warn('[LinksService] 待审友链通知未发送', {
+          eventId,
           id: applicationId,
           reason: result.mocked ? '未配置邮件发送服务' : result.error,
         })

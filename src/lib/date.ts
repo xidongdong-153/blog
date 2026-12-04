@@ -12,6 +12,23 @@ export function formatDate(iso: string): string {
   }).format(date)
 }
 
+const dateTimeFormatter = new Intl.DateTimeFormat('zh-CN', {
+  year: 'numeric',
+  month: '2-digit',
+  day: '2-digit',
+  hour: '2-digit',
+  minute: '2-digit',
+  second: '2-digit',
+  hourCycle: 'h23',
+  timeZone: 'UTC',
+})
+
+/** 将 ISO 时刻格式化为 UTC 日期与时分秒，时区标签由使用处提供。 */
+export function formatDateTime(iso: string): string {
+  const timestamp = Date.parse(iso)
+  return Number.isNaN(timestamp) ? iso : dateTimeFormatter.format(timestamp)
+}
+
 /** 将 ISO 日期格式化为相对时间（如“10 分钟前”），超过 7 天或异常日期则回退为标准日期。 */
 export function formatRelativeTime(iso: string): string {
   const date = new Date(iso)

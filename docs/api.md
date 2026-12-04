@@ -31,6 +31,7 @@ paths:
 | `/api/admin/users`     | users/users.admin.route.ts                                       | /admin/users                         |
 | `/api/admin/summaries` | posts/posts-summaries.admin.route.ts                             | /admin/summaries                     |
 | `/api/admin/monitor`   | monitor/monitor.admin.route.ts                                   | /admin/monitor                       |
+| `/api/admin/logs`      | system/system-log.admin.route.ts                                 | /admin/logs                          |
 | `/api/admin/links`     | links/links.admin.route.ts                                       | /admin/links                         |
 | `/api/admin/comments`  | comments/comments.admin.route.ts                                 | /admin/comments                      |
 | `/api/admin`           | admin/admin.route.ts                                             | /admin                               |
@@ -108,6 +109,12 @@ export function createFailureResponse(error: string, requestId?: string, code?: 
 `GET /api/presence` 直接返回 `PublicPresence`，活动订阅使用 SSE。认证由 Better Auth 原生 Handler 处理，AI 对话使用 SDK 原生 UI message SSE，图片生成成功时返回图片字节。
 
 route 捕获 Service 的领域错误并映射状态码；文章版本冲突、评论、友链与 AI 的错误范围以各 route 和公共 Schema 为准。不把数据库异常或上游敏感响应原样透传给浏览器。AI 的稳定错误码见[AI 文档](ai.md)。
+
+## 后台系统日志
+
+从后台「工作台 → 系统日志」进入 `/admin/logs`。默认查最近 24 小时的错误与警告，时间按 UTC 显示。首期采集从 Next 请求处理器抛到 Node HTTP 外层的异常、友链写入或通知失败、后台手动批量摘要结果。上线后开始记录，有效查询窗口最长 7 天。数据库健康历史从 `/admin/monitor?tab=health` 查。启动、原始运行输出和部署任务可分别在 blog 容器日志和 GitHub Actions 查看。
+
+`GET /api/admin/logs` 仅供站长读，响应使用 `private, no-store`。`period` 支持 `24h` 和 `7d`，`level` 支持 `attention`（错误与警告）、`error`、`warn`、`info` 和 `all`，`source` 支持 `all`、`application`、`links` 和 `summaries`。`q` 最多 100 字符，可查摘要、事件码、事件编号或申请编号。每页最多 50 条，下一页沿用相同筛选和返回的 `nextCursor` 作为 `before`。处理器返回 `400` 表示筛选无效，`503` 表示读取失败，`data.status` 为 `not-ready` 表示事件表尚未迁移。[查询实现](../src/server/modules/system/system-log.service.ts) · [日志接口](../src/server/modules/system/system-log.admin.route.ts)
 
 ## 友链申请与审批
 

@@ -5,6 +5,7 @@ import { Hono } from 'hono'
 import { z } from 'zod/v3'
 import { SummaryModelError } from '@/server/modules/ai/text-model/text-model.service'
 import { requireSiteAdmin } from '@/server/modules/auth/admin-middleware'
+import { recordSystemLog } from '@/server/modules/system/system-log.service'
 import { PayloadTooLargeError } from '@/server/shared/http'
 import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
 import {
@@ -72,7 +73,12 @@ export function createAdminSummariesRoute(
   })
 
   route.post('/sync', async (c) => {
-    return c.json(createSuccessResponse(await syncAdminSummaries({ database, signal: c.req.raw.signal })))
+    try {
+      return c.json(createSuccessResponse(await syncAdminSummaries({ database, signal: c.req.raw.signal })))
+    } catch (error) {
+      recordSystemLog({ kind: 'summary-sync-error' }, database)
+      throw error
+    }
   })
 
   route.post('/:postId/generate', async (c) => {

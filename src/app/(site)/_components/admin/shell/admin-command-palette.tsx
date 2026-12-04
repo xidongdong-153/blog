@@ -13,6 +13,7 @@ import {
   KeyRound,
   LayoutDashboard,
   Link2,
+  ListFilter,
   MessageSquare,
   Moon,
   NotebookPen,
@@ -52,6 +53,7 @@ interface PaletteItem {
 const PAGE_ROUTES = [
   { id: 'page-overview', label: '总览', href: '/admin', hint: '/admin', icon: LayoutDashboard },
   { id: 'page-monitor', label: '实时监控', href: '/admin/monitor', hint: '/admin/monitor', icon: Activity },
+  { id: 'page-logs', label: '系统日志', href: '/admin/logs', hint: '/admin/logs', icon: ListFilter },
   { id: 'page-posts', label: '文章管理', href: '/admin/posts', hint: '/admin/posts', icon: FileText },
   { id: 'page-notes', label: '笔记管理', href: '/admin/notes', hint: '/admin/notes', icon: NotebookPen },
   { id: 'page-projects', label: '项目管理', href: '/admin/projects', hint: '/admin/projects', icon: Briefcase },

@@ -36,6 +36,7 @@ async function main() {
   await app.prepare()
 
   // 动态导入 WebSocket Hub，确保 db 实例在环境变量就绪后初始化
+  const { recordSystemLog, startSystemLogRetention } = await import('./src/server/modules/system/system-log.service')
   const { visitorWebSocketHub } = await import('./src/server/modules/visitors/visitors.websocket')
 
   const handle = app.getRequestHandler()
@@ -68,8 +69,10 @@ async function main() {
     try {
       await handle(req, res)
     } catch (err) {
-      console.error('[Server] 请求处理异常:', err)
-      if (!res.headersSent) {
+      const headersSent = res.headersSent
+      const eventId = recordSystemLog({ kind: 'request-error', method: req.method, headersSent })
+      console.error('[Server] 请求处理异常:', { eventId }, err)
+      if (!headersSent) {
         res.statusCode = 500
         res.end('Internal Server Error')
       }
@@ -93,6 +96,7 @@ async function main() {
     }
   })
 
+  const stopSystemLogRetention = startSystemLogRetention()
   const shutdown = async (signal: string) => {
     if (isShuttingDown) {
       console.log(`[Server] 再次收到 ${signal}，立即强制退出`)
@@ -101,6 +105,7 @@ async function main() {
     }
 
     isShuttingDown = true
+    stopSystemLogRetention()
     console.log(`[Server] 收到 ${signal}，正在平滑停机...`)
 
     // 1. 关闭 WebSocket 服务，主动断开所有客户端连接并清理定时器

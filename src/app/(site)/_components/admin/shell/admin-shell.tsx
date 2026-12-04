@@ -28,6 +28,7 @@ function isAutoCollapseRoute(pathname: string): boolean {
 function resolveRouteLabel(pathname: string): string {
   if (pathname === '/admin') return '总览'
   if (pathname.startsWith('/admin/monitor')) return '实时监控'
+  if (pathname.startsWith('/admin/logs')) return '系统日志'
   if (pathname === '/admin/posts/new') return '新建文章'
   if (pathname === '/admin/posts/import') return '导入文章'
   if (/^\/admin\/posts\/[^/]+\/edit$/.test(pathname)) return '编辑文章'
