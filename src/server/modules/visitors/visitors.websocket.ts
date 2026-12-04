@@ -72,6 +72,9 @@ export class VisitorWebSocketHub {
   private visitorsService: VisitorsService
   private pingIntervalTimer: NodeJS.Timeout | null = null
   private cleanupIntervalTimer: NodeJS.Timeout | null = null
+  private readonly unsubscribeSessionsChanged: () => void
+  private snapshotPending = false
+  private broadcastScheduled = false
 
   constructor(options?: { visitorsService?: VisitorsService; disableTimers?: boolean }) {
     this.visitorsService = options?.visitorsService ?? defaultVisitorsService
@@ -84,6 +87,7 @@ export class VisitorWebSocketHub {
     this.wss.on('connection', (ws: WebSocket, req: IncomingMessage, visitorId: string) => {
       this.setupConnection(ws as ExtendedWebSocket, visitorId)
     })
+    this.unsubscribeSessionsChanged = this.visitorsService.onSessionsChanged(() => this.scheduleSnapshot())
 
     if (!options?.disableTimers) {
       this.startTimers()
@@ -110,11 +114,9 @@ export class VisitorWebSocketHub {
     }, VISITOR_PING_INTERVAL_MS)
     this.pingIntervalTimer.unref()
 
-    this.cleanupIntervalTimer = setInterval(async () => {
-      const removed = this.visitorsService.cleanupExpiredSessions()
-      if (removed > 0) {
-        await this.broadcastSnapshot()
-      }
+    this.cleanupIntervalTimer = setInterval(() => {
+      this.visitorsService.cleanupExpiredSessions()
+      if (this.snapshotPending) this.scheduleSnapshot()
     }, VISITOR_SESSION_CLEANUP_INTERVAL_MS)
     this.cleanupIntervalTimer.unref()
   }
@@ -211,6 +213,7 @@ export class VisitorWebSocketHub {
                 articleSlug = null
               }
             }
+            if (ws.readyState !== WebSocket.OPEN) return
 
             // 单物理连接会话限制：若当前连接已有旧 sessionId，先移除旧会话
             if (ws.currentSessionId && ws.currentSessionId !== msg.sessionId) {
@@ -224,8 +227,6 @@ export class VisitorWebSocketHub {
               visitorId,
               articleSlug,
             })
-
-            await this.broadcastSnapshot()
             break
           }
 
@@ -235,10 +236,7 @@ export class VisitorWebSocketHub {
           }
 
           case 'leave': {
-            const removed = this.visitorsService.removeSession(msg.sessionId, connectionId)
-            if (removed) {
-              await this.broadcastSnapshot()
-            }
+            this.visitorsService.removeSession(msg.sessionId, connectionId)
             break
           }
 
@@ -251,11 +249,8 @@ export class VisitorWebSocketHub {
       }
     })
 
-    ws.on('close', async () => {
-      const removed = this.visitorsService.removeSessionsByConnectionId(connectionId)
-      if (removed > 0) {
-        await this.broadcastSnapshot()
-      }
+    ws.on('close', () => {
+      this.visitorsService.removeSessionsByConnectionId(connectionId)
     })
 
     ws.on('error', () => {
@@ -277,27 +272,45 @@ export class VisitorWebSocketHub {
     }
   }
 
-  /** 向所有已连接的客户端广播当前最新公开快照 */
-  async broadcastSnapshot(): Promise<void> {
+  private scheduleSnapshot(): void {
     if (this.wss.clients.size === 0) return
 
-    try {
-      await this.visitorsService.clearUnpublishedArticles()
-      const snapshot = await this.visitorsService.getPublicSnapshot()
-      const payload = JSON.stringify(snapshot)
+    this.snapshotPending = true
+    if (this.broadcastScheduled) return
 
-      for (const client of this.wss.clients) {
-        if (client.readyState === WebSocket.OPEN) {
-          client.send(payload)
+    this.broadcastScheduled = true
+    queueMicrotask(() => void this.broadcastSnapshot())
+  }
+
+  /** 串行核对文章并广播快照，合并同一轮的会话变更。 */
+  private async broadcastSnapshot(): Promise<void> {
+    try {
+      while (this.snapshotPending && this.wss.clients.size > 0) {
+        this.snapshotPending = false
+        await this.visitorsService.clearUnpublishedArticles()
+        // 查询期间可能登记了新文章会话，重新核对后再推送。
+        if (this.snapshotPending) continue
+
+        const snapshot = await this.visitorsService.getPublicSnapshot()
+        if (this.snapshotPending) continue
+
+        const payload = JSON.stringify(snapshot)
+        for (const client of this.wss.clients) {
+          if (client.readyState === WebSocket.OPEN) client.send(payload)
         }
       }
     } catch {
+      // 保留待推送状态，发布查询失败时由下一次清理轮询重试。
+      this.snapshotPending = true
       for (const client of this.wss.clients) this.sendError(client, 'service_unavailable')
+    } finally {
+      this.broadcastScheduled = false
     }
   }
 
   /** 关闭 WebSocket 服务并清理所有连接与定时器 */
   async close(): Promise<void> {
+    this.unsubscribeSessionsChanged()
     if (this.pingIntervalTimer) {
       clearInterval(this.pingIntervalTimer)
       this.pingIntervalTimer = null

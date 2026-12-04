@@ -21,11 +21,12 @@ const defaultClock: Clock = {
 
 interface VisitorsRuntime {
   sessions: Map<string, ViewerSession>
+  sessionListeners: Set<() => void>
   visitorCounter: Promise<{ total: number }> | null
 }
 
 function createVisitorsRuntime(): VisitorsRuntime {
-  return { sessions: new Map(), visitorCounter: null }
+  return { sessions: new Map(), sessionListeners: new Set(), visitorCounter: null }
 }
 
 /**
@@ -45,6 +46,17 @@ export class VisitorsService {
     this.uuidGenerator = deps?.uuidGenerator ?? randomUUID
     this.runtime = runtime
     this.sessions = runtime.sessions
+  }
+
+  onSessionsChanged(listener: () => void): () => void {
+    this.runtime.sessionListeners.add(listener)
+    return () => {
+      this.runtime.sessionListeners.delete(listener)
+    }
+  }
+
+  private notifySessionsChanged(): void {
+    for (const listener of this.runtime.sessionListeners) listener()
   }
 
   private loadVisitorCounter(): Promise<{ total: number }> {
@@ -120,6 +132,7 @@ export class VisitorsService {
         removedCount++
       }
     }
+    if (removedCount > 0) this.notifySessionsChanged()
     return removedCount
   }
 
@@ -155,6 +168,7 @@ export class VisitorsService {
       ...params,
       lastSeenAt: this.clock.now(),
     })
+    this.notifySessionsChanged()
   }
 
   /**
@@ -181,6 +195,7 @@ export class VisitorsService {
       return false
     }
     this.sessions.delete(sessionId)
+    this.notifySessionsChanged()
     return true
   }
 
@@ -193,6 +208,7 @@ export class VisitorsService {
         count++
       }
     }
+    if (count > 0) this.notifySessionsChanged()
     return count
   }
 
@@ -266,10 +282,16 @@ export class VisitorsService {
     if (slugsToCheck.size === 0) return
 
     const publishedSlugs = new Set(await listPublishedSlugs([...slugsToCheck], this.db))
-    // 重新登记会替换会话对象，本次只清理查询前记录的会话。
+    let changed = false
     for (const session of sessionsToCheck) {
-      if (session.articleSlug && !publishedSlugs.has(session.articleSlug)) session.articleSlug = null
+      // 查询期间可能有连接移除或重新登记会话。
+      if (this.sessions.get(session.sessionId) !== session) continue
+      if (session.articleSlug && !publishedSlugs.has(session.articleSlug)) {
+        session.articleSlug = null
+        changed = true
+      }
     }
+    if (changed) this.notifySessionsChanged()
   }
 
   /** 获取公开只读统计 */
