@@ -4,8 +4,7 @@ import { Hono } from 'hono'
 import { z } from 'zod/v3'
 import { requireSiteAdmin } from '@/server/modules/auth/admin-middleware'
 import { getSession } from '@/server/modules/auth/auth.service'
-import { PayloadTooLargeError } from '@/server/shared/http'
-import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
+import { createRouteErrorHandler, jsonFailure, jsonSuccess } from '@/server/shared/http'
 import {
   deleteAdminUser,
   getAdminUserDetail,
@@ -32,38 +31,31 @@ export function createAdminUsersRoute(
   const route = new Hono()
 
   route.use('*', requireSiteAdmin({ resolveSession, forbiddenMessage: '仅站长可管理用户与会话' }))
-  route.onError((error, c) => {
-    if (error instanceof UserServiceError) {
-      return c.json(createFailureResponse(error.message, undefined, error.code), error.statusCode)
-    }
-    if (error instanceof PayloadTooLargeError) {
-      return c.json(createFailureResponse(error.message), 413)
-    }
-    if (error instanceof z.ZodError) {
-      return c.json(createFailureResponse(error.issues.map((issue) => issue.message).join('；')), 400)
-    }
-    if (error instanceof SyntaxError) {
-      return c.json(createFailureResponse('请求格式无效'), 400)
-    }
-    console.error('[AdminUsers] 操作失败:', error.name)
-    return c.json(createFailureResponse('用户操作失败，请稍后重试'), 500)
-  })
+  route.onError(
+    createRouteErrorHandler({
+      logTag: 'AdminUsers',
+      defaultMessage: '用户操作失败，请稍后重试',
+      mapError: (error) =>
+        error instanceof UserServiceError
+          ? { message: error.message, status: error.statusCode, code: error.code }
+          : null,
+    }),
+  )
 
   route.get('/', async (c) => {
     const query = listQuerySchema.parse(c.req.query())
     const currentSession = await resolveSession(c.req.raw.headers)
-    return c.json(
-      createSuccessResponse(
-        await getAdminUserList(
-          {
-            q: query.q || undefined,
-            role: query.role,
-            provider: query.provider || undefined,
-            page: query.page,
-            currentUserId: currentSession?.user?.id,
-          },
-          database,
-        ),
+    return jsonSuccess(
+      c,
+      await getAdminUserList(
+        {
+          q: query.q || undefined,
+          role: query.role,
+          provider: query.provider || undefined,
+          page: query.page,
+          currentUserId: currentSession?.user?.id,
+        },
+        database,
       ),
     )
   })
@@ -72,25 +64,23 @@ export function createAdminUsersRoute(
     const userId = idParamSchema.parse(c.req.param('id'))
     const sessionId = idParamSchema.parse(c.req.param('sessionId'))
     const currentSession = await resolveSession(c.req.raw.headers)
-    if (!currentSession?.user?.id) return c.json(createFailureResponse('请先登录'), 401)
-    return c.json(
-      createSuccessResponse(
-        await revokeUserSession(userId, sessionId, { currentSessionId: currentSession.session.id }, database),
-      ),
+    if (!currentSession?.user?.id) return jsonFailure(c, '请先登录', 401)
+    return jsonSuccess(
+      c,
+      await revokeUserSession(userId, sessionId, { currentSessionId: currentSession.session.id }, database),
     )
   })
 
   route.delete('/:id/sessions', async (c) => {
     const userId = idParamSchema.parse(c.req.param('id'))
     const currentSession = await resolveSession(c.req.raw.headers)
-    if (!currentSession?.user?.id) return c.json(createFailureResponse('请先登录'), 401)
-    return c.json(
-      createSuccessResponse(
-        await revokeAllUserSessions(
-          userId,
-          { currentUserId: currentSession.user.id, currentSessionId: currentSession.session.id },
-          database,
-        ),
+    if (!currentSession?.user?.id) return jsonFailure(c, '请先登录', 401)
+    return jsonSuccess(
+      c,
+      await revokeAllUserSessions(
+        userId,
+        { currentUserId: currentSession.user.id, currentSessionId: currentSession.session.id },
+        database,
       ),
     )
   })
@@ -98,13 +88,12 @@ export function createAdminUsersRoute(
   route.get('/:id', async (c) => {
     const userId = idParamSchema.parse(c.req.param('id'))
     const currentSession = await resolveSession(c.req.raw.headers)
-    return c.json(
-      createSuccessResponse(
-        await getAdminUserDetail(
-          userId,
-          { currentUserId: currentSession?.user?.id, currentSessionId: currentSession?.session?.id },
-          database,
-        ),
+    return jsonSuccess(
+      c,
+      await getAdminUserDetail(
+        userId,
+        { currentUserId: currentSession?.user?.id, currentSessionId: currentSession?.session?.id },
+        database,
       ),
     )
   })
@@ -112,10 +101,8 @@ export function createAdminUsersRoute(
   route.delete('/:id', async (c) => {
     const userId = idParamSchema.parse(c.req.param('id'))
     const currentSession = await resolveSession(c.req.raw.headers)
-    if (!currentSession?.user?.id) return c.json(createFailureResponse('请先登录'), 401)
-    return c.json(
-      createSuccessResponse(await deleteAdminUser(userId, { currentUserId: currentSession.user.id }, database)),
-    )
+    if (!currentSession?.user?.id) return jsonFailure(c, '请先登录', 401)
+    return jsonSuccess(c, await deleteAdminUser(userId, { currentUserId: currentSession.user.id }, database))
   })
 
   return route

@@ -3,7 +3,7 @@ import type { ManagedNote, ManagedNoteList, ManagedNoteListCounts, NoteInput, No
 import type { AppDatabase } from '@/server/infra/db/client'
 import type { NoteRecord } from '@/server/infra/db/schema/notes'
 import { randomUUID } from 'node:crypto'
-import { and, count, desc, eq, sql } from 'drizzle-orm'
+import { and, count, desc, eq, inArray, sql } from 'drizzle-orm'
 import { NOTE_STATUSES, noteInputSchema } from '@/lib/notes'
 import { db as defaultDb } from '@/server/infra/db/client'
 import { notes } from '@/server/infra/db/schema/notes'
@@ -194,12 +194,29 @@ export async function getManagedNoteList(
   const whereClause = conditions.length > 0 ? and(...conditions) : undefined
 
   const [rows, counts, availableTags] = await Promise.all([
-    database.select().from(notes).where(whereClause).orderBy(desc(notes.date), desc(notes.updatedAt), desc(notes.id)),
+    database
+      .select({
+        id: notes.id,
+        slug: notes.slug,
+        title: notes.title,
+        description: notes.description,
+        tags: notes.tags,
+        date: notes.date,
+        status: notes.status,
+        draft: notes.draft,
+        updatedAt: notes.updatedAt,
+      })
+      .from(notes)
+      .where(whereClause)
+      .orderBy(desc(notes.date), desc(notes.updatedAt), desc(notes.id)),
     getManagedNoteCounts(database),
     listAllNoteTags(database),
   ])
 
-  let filtered = rows.map(toManagedNote)
+  let filtered = rows.map((row) => ({
+    ...row,
+    tags: Array.isArray(row.tags) ? row.tags : [],
+  }))
   if (tag) {
     filtered = filtered.filter((note) => note.tags.includes(tag))
   }
@@ -213,9 +230,19 @@ export async function getManagedNoteList(
   const totalPages = Math.max(1, Math.ceil(total / MANAGED_NOTE_PAGE_SIZE))
   const page = Math.min(totalPages, Math.max(1, options.page ?? 1))
   const offset = (page - 1) * MANAGED_NOTE_PAGE_SIZE
+  const pageIds = filtered.slice(offset, offset + MANAGED_NOTE_PAGE_SIZE).map((note) => note.id)
+
+  const pageRows =
+    pageIds.length > 0
+      ? await database
+          .select()
+          .from(notes)
+          .where(inArray(notes.id, pageIds))
+          .orderBy(desc(notes.date), desc(notes.updatedAt), desc(notes.id))
+      : []
 
   return {
-    notes: filtered.slice(offset, offset + MANAGED_NOTE_PAGE_SIZE),
+    notes: pageRows.map(toManagedNote),
     total,
     page,
     totalPages,

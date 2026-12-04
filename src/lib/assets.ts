@@ -1,10 +1,10 @@
-import { z } from 'zod'
+import { z } from 'zod/v3'
 import { aiImageMediaTypeSchema, MAX_AI_IMAGE_ALT_LENGTH } from './image-media'
 
 export { MAX_AI_IMAGE_ALT_LENGTH } from './image-media'
 
 export const aiImageAltSchema = z.string().trim().min(1, '请填写图片描述').max(MAX_AI_IMAGE_ALT_LENGTH)
-export const aiImageAssetIdSchema = z.uuidv4()
+export const aiImageAssetIdSchema = z.string().uuid()
 export function imagePreviewUrl(assetId: string) {
   return `/api/ai/images/assets/${assetId}/preview`
 }
@@ -53,7 +53,7 @@ export const AI_ASSET_TYPES = {
 } as const
 
 export type AiAssetType = keyof typeof AI_ASSET_TYPES
-export const aiAssetTypeSchema = z.enum(Object.keys(AI_ASSET_TYPES) as AiAssetType[])
+export const aiAssetTypeSchema = z.enum(Object.keys(AI_ASSET_TYPES) as [AiAssetType, ...AiAssetType[]])
 export const aiAssetVisibilitySchema = z.enum(['all', 'public', 'private'])
 export type AiAssetVisibility = z.infer<typeof aiAssetVisibilitySchema>
 

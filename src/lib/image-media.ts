@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { z } from 'zod/v3'
 
 export const MAX_AI_IMAGE_ALT_LENGTH = 240
 export const aiImageMediaTypeSchema = z.enum(['image/png', 'image/jpeg', 'image/webp'])

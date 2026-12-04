@@ -37,7 +37,7 @@ export function ReviewActionPanel({ token, initialAction, siteName }: ReviewActi
 
       setResult({
         success: true,
-        message: data.message,
+        message: data.data?.message ?? data.message ?? '处理完成',
         action,
       })
     } catch (err) {

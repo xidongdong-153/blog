@@ -104,9 +104,9 @@ export function createSuccessResponse<T>(data: T, requestId?: string): ApiRespon
 export function createFailureResponse(error: string, requestId?: string, code?: string): ApiResponse<never>
 ```
 
-`meta.timestamp` 是毫秒时间戳。前端保留 HTTP 状态与稳定错误码，不靠提示文案匹配恢复入口。
+`meta.timestamp` 是毫秒时间戳。`/api/*` 请求由全局 `requestIdMiddleware` 透传或生成 `X-Request-Id` 响应头，使用 `jsonSuccess` / `jsonFailure` / `createRouteErrorHandler` 的路由同时在 `meta.requestId` 中返回该请求号。前端保留 HTTP 状态与稳定错误码，不靠提示文案匹配恢复入口。
 
-`GET /api/presence` 直接返回 `PublicPresence`，活动订阅使用 SSE。认证由 Better Auth 原生 Handler 处理，AI 对话使用 SDK 原生 UI message SSE，图片生成成功时返回图片字节。
+`/api/links/*` 与 `/api/visitors/*`（`/api/visitors/bootstrap`、`/api/visitors/stats`）统一返回 `ApiResponse` 封装。`GET /api/presence` 直接返回 `PublicPresence`，活动订阅使用 SSE。认证由 Better Auth 原生 Handler 处理，AI 对话使用 SDK 原生 UI message SSE，图片生成成功时返回图片字节。
 
 route 捕获 Service 的领域错误并映射状态码；文章版本冲突、评论、友链与 AI 的错误范围以各 route 和公共 Schema 为准。不把数据库异常或上游敏感响应原样透传给浏览器。AI 的稳定错误码见[AI 文档](ai.md)。
 
@@ -118,7 +118,7 @@ route 捕获 Service 的领域错误并映射状态码；文章版本冲突、�
 
 ## 友链申请与审批
 
-`POST /api/links/apply` 保存待审申请后返回 HTTP 200 和 `{ success: true, message: '申请已受理' }`。输入校验或写入失败时返回对应的 HTTP 状态和 `{ success: false, error }`。站长通知在回包后发送。邮件未配置或投递失败时，服务日志记录申请 ID 与原因，站长可在 `/admin/links` 继续处理。
+`POST /api/links/apply` 保存待审申请后返回 HTTP 200 和统一 `ApiResponse` 封装（`{ success: true, data: { message: '申请已受理' }, meta }`）。`GET /api/links/review` 与 `POST /api/links/review` 同样返回 `ApiResponse` 封装（审核结果在 `data.message`）。输入校验或写入失败时返回对应的 HTTP 状态和 `{ success: false, error, meta }`。站长通知在回包后发送。邮件未配置或投递失败时，服务日志记录申请 ID 与原因，站长可在 `/admin/links` 继续处理。
 
 通知邮件中的审批链接有效期为 7 天。申请通过或拒绝时，链接同时失效。历史邮件审批链接已失效，历史待审申请仍可在 `/admin/links` 处理。[友链路由](../src/server/modules/links/links.route.ts) · [友链服务](../src/server/modules/links/links.service.ts)
 

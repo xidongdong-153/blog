@@ -2,6 +2,7 @@ import type { Context } from 'hono'
 import { Hono } from 'hono'
 import { getCookie, setCookie } from 'hono/cookie'
 import { VISITOR_COOKIE_MAX_AGE_SECONDS, VISITOR_COOKIE_NAME } from '@/lib/visitor'
+import { getRateLimitKey, jsonFailure, jsonSuccess } from '@/server/shared/http'
 import { visitorsService } from './visitors.service'
 import { VisitorsServiceError } from './visitors.types'
 
@@ -39,20 +40,18 @@ export function resetBootstrapRateLimitMap(): void {
 
 function handleVisitorsError(c: Context, err: unknown) {
   if (err instanceof VisitorsServiceError) {
-    return c.json({ error: err.message }, err.statusCode)
+    return jsonFailure(c, err.message, err.statusCode)
   }
-  console.error('[VisitorsRoute] 未捕获异常:', err)
-  return c.json({ error: '服务暂不可用' }, 500)
+  console.error('[VisitorsRoute] 未捕获异常:', err instanceof Error ? err.name : typeof err)
+  return jsonFailure(c, '服务暂不可用', 500)
 }
 
 // 访客初始化：校验或生成匿名访客 Cookie 并持久化登记
 visitorsRoute.post('/bootstrap', async (c) => {
   c.header('Cache-Control', 'no-store, max-age=0')
 
-  const forwarded = c.req.header('x-forwarded-for')
-  const clientIp = forwarded ? forwarded.split(',')[0].trim() : '127.0.0.1'
-  if (isBootstrapRateLimited(clientIp)) {
-    return c.json({ error: '请求过于频繁，请稍后重试' }, 429)
+  if (isBootstrapRateLimited(getRateLimitKey(c, 'visitor-bootstrap'))) {
+    return jsonFailure(c, '请求过于频繁，请稍后重试', 429)
   }
 
   const cookieVisitorId = getCookie(c, VISITOR_COOKIE_NAME)
@@ -72,7 +71,7 @@ visitorsRoute.post('/bootstrap', async (c) => {
       })
     }
 
-    return c.json(response)
+    return jsonSuccess(c, response)
   } catch (err) {
     return handleVisitorsError(c, err)
   }
@@ -83,14 +82,14 @@ visitorsRoute.get('/stats', async (c) => {
   c.header('Cache-Control', 'no-store, max-age=0')
   const slug = c.req.query('slug')
 
-  if (slug && !(await visitorsService.hasPublishedArticle(slug))) {
-    return c.json({ error: '文章不存在' }, 400)
-  }
-
   try {
+    if (slug && !(await visitorsService.hasPublishedArticle(slug))) {
+      return jsonFailure(c, '文章不存在', 400)
+    }
+
     await visitorsService.clearUnpublishedArticles()
     const stats = await visitorsService.getStats(slug)
-    return c.json(stats)
+    return jsonSuccess(c, stats)
   } catch (err) {
     return handleVisitorsError(c, err)
   }

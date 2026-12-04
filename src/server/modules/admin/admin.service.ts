@@ -12,11 +12,9 @@ import type {
   AdminTelemetrySnapshot,
   AdminUserSummary,
 } from './admin.types'
-import type { BlogPost } from '@/lib/content'
-import type { ManagedPost } from '@/lib/posts'
 import type { AppDatabase } from '@/server/infra/db/client'
+import type { ManagedPostMeta } from '@/server/modules/posts/posts.service'
 import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
-import { resolvePostCommentKey } from '@/lib/content'
 import { databaseConfig, db as defaultDb } from '@/server/infra/db/client'
 import { articleSummaries, comments, friendLinks, notes, projects, user } from '@/server/infra/db/schema'
 import { mcpGrant, oauthClient, oauthConsent } from '@/server/infra/db/schema/mcp-auth'
@@ -26,7 +24,7 @@ import { getAiSummaryConfig, isAiMasterKeyAvailable } from '@/server/modules/ai/
 import { listMcpAuthorizations } from '@/server/modules/auth/mcp-auth-ui'
 import { isSiteAdmin } from '@/server/modules/auth/site-admin'
 import { computeArticleContentHash } from '@/server/modules/posts/posts-summary-cache'
-import { listManagedPosts } from '@/server/modules/posts/posts.service'
+import { listManagedPostMeta } from '@/server/modules/posts/posts.service'
 import { checkPresenceHealth } from '@/server/modules/presence/presence.service'
 import { recordHealthCheck } from '@/server/modules/system/system-history.service'
 import { checkDatabase, checkEmailStatus, getSystemProcessHealth } from '@/server/modules/system/system.service'
@@ -109,7 +107,7 @@ async function countAuthorizedMcpClients(
 async function resolveActiveArticles(
   targetDb: AppDatabase,
   articleViewerCounts: Record<string, number>,
-  managedPosts?: ManagedPost[],
+  managedPosts?: ManagedPostMeta[],
 ): Promise<AdminActiveArticleViewer[]> {
   const entries = Object.entries(articleViewerCounts).filter(([, viewers]) => viewers > 0)
   if (entries.length === 0) return []
@@ -119,7 +117,7 @@ async function resolveActiveArticles(
     for (const post of managedPosts) {
       metaBySlug.set(post.slug, {
         id: post.id,
-        title: post.published?.title || post.document.title || post.slug,
+        title: post.publishedTitle || post.title || post.slug,
       })
     }
   } else {
@@ -158,7 +156,7 @@ async function resolveActiveArticles(
 async function buildTelemetrySnapshot(options?: {
   customDb?: AppDatabase
   reqHeaders?: Headers
-  managedPosts?: ManagedPost[]
+  managedPosts?: ManagedPostMeta[]
 }): Promise<AdminTelemetrySnapshot> {
   const targetDb = options?.customDb ?? defaultDb
   const useDefaultDb = !options?.customDb
@@ -312,7 +310,7 @@ async function fetchFriendLinksOverview(targetDb: AppDatabase): Promise<{
  */
 async function fetchCommentsOverview(
   targetDb: AppDatabase,
-  allPosts: BlogPost[],
+  managedPosts: ManagedPostMeta[],
 ): Promise<{
   totalComments: number
   activeComments: number
@@ -345,8 +343,13 @@ async function fetchCommentsOverview(
     const deletedComments = deletedRes[0]?.val ?? 0
     const activeComments = Math.max(0, totalComments - deletedComments)
 
+    const postById = new Map<string, { title: string; slug: string }>()
+    for (const post of managedPosts) {
+      postById.set(post.id, { title: post.title, slug: post.slug })
+    }
+
     const recentComments: AdminRecentComment[] = recentRows.map((row) => {
-      const matchedPost = allPosts.find((p) => resolvePostCommentKey(p) === row.targetKey)
+      const matchedPost = postById.get(row.targetKey)
       const contentSnippet = row.content.length > 80 ? `${row.content.slice(0, 80)}...` : row.content
 
       return {
@@ -373,14 +376,14 @@ async function fetchCommentsOverview(
 /**
  * 统计全站 MDX 内容与资产
  */
-async function fetchContentOverview(targetDb: AppDatabase, postsList: BlogPost[]): Promise<AdminContentStats> {
+async function fetchContentOverview(targetDb: AppDatabase, postsList: ManagedPostMeta[]): Promise<AdminContentStats> {
   const [notesCountRes] = await targetDb
     .select({ val: count() })
     .from(notes)
     .catch(() => [{ val: 0 }])
   const totalNotes = Number(notesCountRes?.val ?? 0)
-  const publishedPosts = postsList.filter((p) => !p.draft).length
-  const draftPosts = postsList.filter((p) => Boolean(p.draft)).length
+  const publishedPosts = postsList.filter((p) => p.published).length
+  const draftPosts = postsList.filter((p) => !p.published).length
 
   const categoryDistribution: Record<string, number> = {}
   for (const post of postsList) {
@@ -405,19 +408,13 @@ export async function getAdminDashboardData(
   options?: { customDb?: AppDatabase },
 ): Promise<AdminDashboardData> {
   const targetDb = options?.customDb ?? defaultDb
-  const managedPosts = await listManagedPosts(targetDb).catch(() => [])
-  const allPosts: BlogPost[] = managedPosts.map((post) => ({
-    ...post.document,
-    slug: post.slug,
-    commentKey: post.id,
-    draft: !post.published,
-  }))
+  const managedPosts = await listManagedPostMeta(targetDb).catch(() => [])
 
   const [telemetry, linksOverview, commentsOverview, contentStats] = await Promise.all([
     buildTelemetrySnapshot({ customDb: targetDb, managedPosts }),
     fetchFriendLinksOverview(targetDb),
-    fetchCommentsOverview(targetDb, allPosts),
-    fetchContentOverview(targetDb, allPosts),
+    fetchCommentsOverview(targetDb, managedPosts),
+    fetchContentOverview(targetDb, managedPosts),
   ])
 
   const adminUser = toAdminUserSummary(currentUser)
@@ -454,9 +451,9 @@ export async function getAdminDashboardData(
   const recentPosts: AdminRecentPostItem[] = managedPosts.slice(0, 6).map((post) => ({
     id: post.id,
     slug: post.slug,
-    title: post.document.title || post.published?.title || post.slug,
-    category: post.document.category,
-    published: Boolean(post.published),
+    title: post.title || post.publishedTitle || post.slug,
+    category: post.category,
+    published: post.published,
     hasUnpublishedChanges: post.hasUnpublishedChanges,
     revision: post.revision,
     updatedAt: toIsoString(post.updatedAt),

@@ -24,10 +24,16 @@ import { adminSystemLogRoute } from './modules/system/system-log.admin.route'
 import { systemRoute } from './modules/system/system.route'
 import { adminUsersRoute } from './modules/users/users.admin.route'
 import { visitorsRoute } from './modules/visitors/visitors.route'
+import { jsonFailure, requestIdMiddleware } from './shared/http'
 
 export function createApp() {
   return new Hono()
     .basePath('/api')
+    .use('*', requestIdMiddleware())
+    .onError((error, c) => {
+      console.error('[API] 未捕获异常:', error instanceof Error ? error.name : typeof error)
+      return jsonFailure(c, '服务器内部错误', 500)
+    })
     .route('/system', systemRoute)
     .route('/admin/posts', postsRoute)
     .route('/admin/notes', adminNotesRoute)

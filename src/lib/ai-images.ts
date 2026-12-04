@@ -1,4 +1,4 @@
-import { z } from 'zod'
+import { z } from 'zod/v3'
 import { MAX_AI_IMAGE_ALT_LENGTH } from './image-media'
 
 export const MAX_AI_IMAGE_BASE_URL_LENGTH = 2048
@@ -8,7 +8,7 @@ export const MAX_AI_IMAGE_PROMPT_LENGTH = 4000
 
 export const aiImageConfigInputSchema = z
   .object({
-    revision: z.int().nonnegative(),
+    revision: z.number().int().nonnegative(),
     baseUrl: z.string().trim().min(1, '请填写服务地址').max(MAX_AI_IMAGE_BASE_URL_LENGTH, '服务地址过长'),
     modelId: z.string().trim().min(1, '请填写模型 ID').max(MAX_AI_IMAGE_MODEL_ID_LENGTH, '模型 ID 过长'),
     apiKey: z
@@ -20,7 +20,7 @@ export const aiImageConfigInputSchema = z
   })
   .strict()
 
-export const aiImageRevisionInputSchema = z.object({ revision: z.int().positive() }).strict()
+export const aiImageRevisionInputSchema = z.object({ revision: z.number().int().positive() }).strict()
 
 export const aiImageGenerationInputSchema = aiImageRevisionInputSchema.extend({
   prompt: z.string().trim().min(1, '请输入生图提示词').max(MAX_AI_IMAGE_PROMPT_LENGTH, '提示词最多 4000 字符'),
@@ -37,8 +37,9 @@ export const aiImageToolInputSchema = z
       .nullish()
       .describe('图片的简短文字描述，用于插图替代文本和图片选择器'),
     size: z
-      .templateLiteral([z.int(), 'x', z.int()])
-      .refine((size) => /^[1-9]\d{0,4}x[1-9]\d{0,4}$/.test(size))
+      .string()
+      .regex(/^[1-9]\d{0,4}x[1-9]\d{0,4}$/)
+      .refine((size): size is `${number}x${number}` => /^[1-9]\d{0,4}x[1-9]\d{0,4}$/.test(size))
       .nullish()
       .describe('可选的宽x高像素，如 1536x1024。尺寸由图片模型支持，省略使用模型默认值'),
     background: z.enum(['auto', 'opaque', 'transparent']).nullish().describe('可选背景，按用户需要设置'),

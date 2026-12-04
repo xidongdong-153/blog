@@ -187,6 +187,11 @@ export async function listManagedPosts(database: AppDatabase = defaultDb): Promi
   return (await database.select().from(posts).orderBy(desc(posts.updatedAt))).map(toManagedPost)
 }
 
+export async function listAllPostSlugs(database: PostDatabase = defaultDb): Promise<string[]> {
+  const rows = await database.select({ slug: posts.slug }).from(posts)
+  return rows.map((row) => row.slug)
+}
+
 async function getPostRecord(key: { id: string } | { slug: string }, database: PostDatabase): Promise<PostRecord> {
   const match = 'id' in key ? eq(posts.id, key.id) : eq(posts.slug, key.slug)
   const [row] = await database.select().from(posts).where(match).limit(1)
@@ -330,6 +335,47 @@ export async function listAllPostTags(database: AppDatabase = defaultDb): Promis
   }
 
   return [...tagSet].sort((a, b) => a.localeCompare(b))
+}
+
+export interface ManagedPostMeta {
+  id: string
+  slug: string
+  title: string
+  publishedTitle: string | null
+  category: string
+  published: boolean
+  hasUnpublishedChanges: boolean
+  revision: number
+  updatedAt: string
+}
+
+export async function listManagedPostMeta(database: PostDatabase = defaultDb): Promise<ManagedPostMeta[]> {
+  const rows = await database
+    .select({
+      id: posts.id,
+      slug: posts.slug,
+      title: managedPostTitle,
+      publishedTitle: sql<string | null>`json_extract(${posts.published}, '$.title')`,
+      category: sql<string>`coalesce(json_extract(${posts.document}, '$.category'), '')`,
+      published: sql<number>`case when ${posts.published} is not null then 1 else 0 end`,
+      hasUnpublishedChanges: sql<number>`${managedPostUnpublished}`,
+      revision: posts.revision,
+      updatedAt: posts.updatedAt,
+    })
+    .from(posts)
+    .orderBy(...managedPostOrder)
+
+  return rows.map((row) => ({
+    id: row.id,
+    slug: row.slug,
+    title: row.title ?? '',
+    publishedTitle: row.publishedTitle ?? null,
+    category: row.category ?? '',
+    published: Boolean(row.published),
+    hasUnpublishedChanges: Boolean(row.hasUnpublishedChanges),
+    revision: row.revision,
+    updatedAt: row.updatedAt,
+  }))
 }
 
 export type ManagedPostListStatus = 'all' | 'draft' | 'published' | 'unpublished_changes'
@@ -536,13 +582,17 @@ export async function withdrawPost(
   revision: number,
   database: PostDatabase = defaultDb,
 ): Promise<ManagedPost> {
-  const [row] = await database
-    .update(posts)
-    .set({ published: null, publishedRevision: null, revision: revision + 1, updatedAt: new Date().toISOString() })
-    .where(and(eq(posts.id, id), eq(posts.revision, revision)))
-    .returning()
-  if (!row) return reportPostConflict(id, database, '文章版本已变化，请刷新后重试')
-  return toManagedPost(row)
+  try {
+    const [row] = await database
+      .update(posts)
+      .set({ published: null, publishedRevision: null, revision: revision + 1, updatedAt: new Date().toISOString() })
+      .where(and(eq(posts.id, id), eq(posts.revision, revision)))
+      .returning()
+    if (!row) return reportPostConflict(id, database, '文章版本已变化，请刷新后重试')
+    return toManagedPost(row)
+  } catch (error) {
+    return mapWriteError(error)
+  }
 }
 
 export async function deletePostInTransaction(id: string, revision: number, tx: PostWriteTransaction) {
@@ -557,5 +607,9 @@ export async function deletePostInTransaction(id: string, revision: number, tx: 
 }
 
 export async function deletePost(id: string, revision: number, database: AppDatabase = defaultDb): Promise<void> {
-  await database.transaction((tx) => deletePostInTransaction(id, revision, tx))
+  try {
+    await database.transaction((tx) => deletePostInTransaction(id, revision, tx))
+  } catch (error) {
+    return mapWriteError(error)
+  }
 }

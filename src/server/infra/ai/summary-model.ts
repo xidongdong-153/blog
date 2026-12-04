@@ -1,4 +1,9 @@
 import type { LookupAddress } from 'node:dns'
+import type {
+  BodyInit as UndiciBodyInit,
+  HeadersInit as UndiciHeadersInit,
+  RequestInit as UndiciRequestInit,
+} from 'undici'
 import type { SummaryProtocol, UpstreamModelItem } from './types'
 import dns from 'node:dns/promises'
 import net from 'node:net'
@@ -6,7 +11,16 @@ import { createAnthropic } from '@ai-sdk/anthropic'
 import { createOpenAI } from '@ai-sdk/openai'
 
 import { APICallError, generateText } from 'ai'
+import { fetch as undiciFetch } from 'undici'
+import {
+  createSsrfSafeAgent,
+  extractIpv4FromMappedIpv6,
+  isPrivateOrReservedIp,
+  isPublicIpAddress,
+} from '@/server/infra/ssrf'
 import { isSupportedProtocol } from './types'
+
+export { extractIpv4FromMappedIpv6, isPrivateOrReservedIp }
 
 export type SummaryModelErrorCode =
   | 'INVALID_BASE_URL'
@@ -35,97 +49,10 @@ export class SummaryModelError extends Error {
 
 export const MAX_SUMMARY_RESPONSE_BYTES = 1024 * 1024 // 1 MiB
 
-/**
- * 提取 IPv4-mapped IPv6 地址中的 IPv4 部分（支持点分十进制与十六进制形式）
- */
-export function extractIpv4FromMappedIpv6(ip: string): string | null {
-  let clean = ip.toLowerCase().trim()
-  if (clean.startsWith('[') && clean.endsWith(']')) {
-    clean = clean.slice(1, -1)
-  }
-  if (clean.startsWith('::ffff:')) {
-    const rest = clean.slice(7)
-    if (net.isIPv4(rest)) {
-      return rest
-    }
-    const parts = rest.split(':')
-    if (parts.length === 2) {
-      const high = Number.parseInt(parts[0], 16)
-      const low = Number.parseInt(parts[1], 16)
-      if (!Number.isNaN(high) && !Number.isNaN(low) && high >= 0 && high <= 0xffff && low >= 0 && low <= 0xffff) {
-        return `${(high >> 8) & 0xff}.${high & 0xff}.${(low >> 8) & 0xff}.${low & 0xff}`
-      }
-    }
-  }
-  return null
-}
-
-/**
- * 判断 IPv4 地址是否属于私网、环回或链路本地保留网段
- */
-function isPrivateOrReservedIpv4(ip: string): boolean {
-  const parts = ip.split('.').map(Number)
-  if (parts.length !== 4 || parts.some((p) => Number.isNaN(p) || p < 0 || p > 255)) {
-    return false
-  }
-  const [a, b] = parts
-  // 0.0.0.0/8 (当前网络)
-  if (a === 0) return true
-  // 10.0.0.0/8 (私网)
-  if (a === 10) return true
-  // 100.64.0.0/10 (运营商级 NAT)
-  if (a === 100 && b >= 64 && b <= 127) return true
-  // 127.0.0.0/8 (环回)
-  if (a === 127) return true
-  // 169.254.0.0/16 (链路本地 / 云 metadata)
-  if (a === 169 && b === 254) return true
-  // 172.16.0.0/12 (私网)
-  if (a === 172 && b >= 16 && b <= 31) return true
-  // 192.0.0.0/24 (IETF 协议分配)
-  if (a === 192 && b === 0) return true
-  // 192.168.0.0/16 (私网)
-  if (a === 192 && b === 168) return true
-  // 198.18.0.0/15 (基准测试)
-  if (a === 198 && (b === 18 || b === 19)) return true
-  // 224.0.0.0/4 (多播及保留)
-  if (a >= 224) return true
-  return false
-}
-
-/**
- * 判断 IP 地址（IPv4、IPv6 及 IPv4-mapped IPv6）是否属于私网、环回或链路本地保留网段
- */
-export function isPrivateOrReservedIp(ip: string): boolean {
-  let clean = ip.toLowerCase().trim()
-  if (clean.startsWith('[') && clean.endsWith(']')) {
-    clean = clean.slice(1, -1)
-  }
-
-  const mappedIpv4 = extractIpv4FromMappedIpv6(clean)
-  if (mappedIpv4) {
-    return isPrivateOrReservedIpv4(mappedIpv4)
-  }
-
-  if (net.isIPv4(clean)) {
-    return isPrivateOrReservedIpv4(clean)
-  }
-  if (!net.isIPv6(clean)) return false
-
-  // IPv6 匹配
-  if (clean === '::1' || clean === '0:0:0:0:0:0:0:1' || clean === '::') return true
-  // fc00::/7 (唯一本地地址)
-  if (clean.startsWith('fc') || clean.startsWith('fd')) return true
-  // fe80::/10 (链路本地)
-  if (clean.startsWith('fe8') || clean.startsWith('fe9') || clean.startsWith('fea') || clean.startsWith('feb')) {
-    return true
-  }
-  // 2001:db8::/32 (文档保留)
-  if (clean.startsWith('2001:db8') || clean.startsWith('2001:0db8')) return true
-  // ff00::/8 (多播)
-  if (clean.startsWith('ff')) return true
-
-  return false
-}
+const safeSsrfAgent = createSsrfSafeAgent({
+  onBlocked: () =>
+    new SummaryModelError('INVALID_BASE_URL', '目标地址解析到了不受允许的内网或保留地址，出于安全考虑已拦截', 400),
+})
 
 /**
  * 生产环境 DNS 解析与 IP 安全校验。
@@ -140,7 +67,7 @@ export async function validateHostResolution(hostname: string): Promise<void> {
 
   // 如果本身就是 IP 地址（包括 IPv4-mapped IPv6）
   if (net.isIP(cleanHost) || extractIpv4FromMappedIpv6(cleanHost)) {
-    if (isPrivateOrReservedIp(cleanHost)) {
+    if (isPrivateOrReservedIp(cleanHost) || !isPublicIpAddress(cleanHost)) {
       throw new SummaryModelError('INVALID_BASE_URL', '生产环境禁止使用私网、环回或云 metadata IP 地址', 400)
     }
     return
@@ -158,7 +85,7 @@ export async function validateHostResolution(hostname: string): Promise<void> {
   }
 
   for (const item of addresses) {
-    if (isPrivateOrReservedIp(item.address)) {
+    if (isPrivateOrReservedIp(item.address) || !isPublicIpAddress(item.address)) {
       throw new SummaryModelError(
         'INVALID_BASE_URL',
         '生产环境下 Base URL 域名解析结果指向私网、环回或保留地址，已被安全策略拦截',
@@ -223,7 +150,10 @@ export function validateAiBaseUrl(rawUrl: string, options?: { isProduction?: boo
       throw new SummaryModelError('INVALID_BASE_URL', '生产环境禁止使用本地或内部网络 Base URL', 400)
     }
 
-    if (isPrivateOrReservedIp(host)) {
+    if (
+      isPrivateOrReservedIp(host) ||
+      ((net.isIP(host) || extractIpv4FromMappedIpv6(host)) && !isPublicIpAddress(host))
+    ) {
       throw new SummaryModelError('INVALID_BASE_URL', '生产环境禁止使用私网、环回或云 metadata IP 地址', 400)
     }
   }
@@ -272,6 +202,42 @@ function createSizeLimitedStream(stream: ReadableStream<Uint8Array>, maxBytes: n
   )
 }
 
+function buildUndiciFetchArgs(
+  input: RequestInfo | URL,
+  init: RequestInit | undefined,
+  signal: AbortSignal,
+): { url: string | URL; init: UndiciRequestInit } {
+  const isRequestObject = typeof input !== 'string' && !(input instanceof URL)
+  let headersInit: UndiciHeadersInit | undefined
+  if (isRequestObject) {
+    const merged = new Headers(input.headers)
+    if (init?.headers) {
+      new Headers(init.headers).forEach((value, key) => merged.set(key, value))
+    }
+    headersInit = Array.from(merged.entries())
+  } else {
+    headersInit = init?.headers as UndiciHeadersInit | undefined
+  }
+
+  const method = init?.method ?? (isRequestObject ? input.method : undefined)
+  const body = init?.body !== undefined ? init.body : isRequestObject ? input.body : undefined
+  const undiciInit: UndiciRequestInit = {
+    method,
+    headers: headersInit,
+    body: body as UndiciBodyInit | undefined,
+    signal,
+    redirect: 'manual',
+    dispatcher: safeSsrfAgent,
+  }
+  if (typeof body === 'object' && body !== null && (body instanceof ReadableStream || Symbol.asyncIterator in body)) {
+    undiciInit.duplex = 'half'
+  }
+  return {
+    url: isRequestObject ? input.url : input,
+    init: undiciInit,
+  }
+}
+
 /**
  * 构造受限安全 fetch，支持生产环境地址拦截、禁止跟随重定向、限制读取大小与超时。
  */
@@ -285,37 +251,46 @@ export function createRestrictedFetch(options?: RestrictedFetchOptions): typeof 
     const urlString = typeof input === 'string' ? input : input instanceof URL ? input.toString() : input.url
     validateAiBaseUrl(urlString, { isProduction: isProd })
 
+    const callerSignal =
+      init?.signal ?? (typeof input !== 'string' && !(input instanceof URL) ? input.signal : undefined)
     const timeoutSignal = AbortSignal.timeout(timeoutMs)
-    const effectiveSignal = init?.signal ? AbortSignal.any([init.signal, timeoutSignal]) : timeoutSignal
+    const effectiveSignal = callerSignal ? AbortSignal.any([callerSignal, timeoutSignal]) : timeoutSignal
     effectiveSignal.throwIfAborted()
-    if (isProd) {
-      const parsed = new URL(urlString)
-      const { promise: interrupted, reject } = Promise.withResolvers<never>()
-      const abortLookup = () => reject(effectiveSignal.reason)
-      effectiveSignal.addEventListener('abort', abortLookup, { once: true })
-      try {
-        await Promise.race([validateHostResolution(parsed.hostname), interrupted])
-      } finally {
-        effectiveSignal.removeEventListener('abort', abortLookup)
-      }
-    }
-
-    // 严禁跟随任何重定向。
-    const modifiedInit: RequestInit = {
-      ...init,
-      signal: effectiveSignal,
-      redirect: 'manual',
-    }
 
     let response: Response
     try {
-      response = await (request ?? globalThis.fetch)(input, modifiedInit)
+      if (isProd && !request) {
+        // 生产默认路径使用带自定义 lookup 的 undici.Agent，在同一建连周期内校验解析 IP，消除 DNS-rebinding TOCTOU。
+        const { url, init: undiciInit } = buildUndiciFetchArgs(input, init, effectiveSignal)
+        response = (await undiciFetch(url, undiciInit)) as unknown as Response
+      } else {
+        if (isProd) {
+          const parsed = new URL(urlString)
+          const { promise: interrupted, reject } = Promise.withResolvers<never>()
+          const abortLookup = () => reject(effectiveSignal.reason)
+          effectiveSignal.addEventListener('abort', abortLookup, { once: true })
+          try {
+            await Promise.race([validateHostResolution(parsed.hostname), interrupted])
+          } finally {
+            effectiveSignal.removeEventListener('abort', abortLookup)
+          }
+        }
+
+        // 严禁跟随任何重定向。
+        const modifiedInit: RequestInit = {
+          ...init,
+          signal: effectiveSignal,
+          redirect: 'manual',
+        }
+        response = await (request ?? globalThis.fetch)(input, modifiedInit)
+      }
     } catch (err) {
       throw classifyAiError(err)
     }
 
-    // 拦截 3xx 重定向
+    // 拦截 3xx 重定向并释放底层连接
     if (response.status >= 300 && response.status < 400) {
+      await response.body?.cancel().catch(() => {})
       throw new SummaryModelError('UPSTREAM_ERROR', '上游服务发生重定向，出于安全考虑已拦截', 502)
     }
 
@@ -394,26 +369,53 @@ export function createSummaryModel(config: SummaryModelFactoryConfig) {
   return config.protocol === 'openai-completions' ? provider.chat(config.modelId) : provider.responses(config.modelId)
 }
 
+function findSummaryModelError(error: unknown, visited = new Set<unknown>()): SummaryModelError | null {
+  if (!error || typeof error !== 'object' || visited.has(error)) {
+    return null
+  }
+  if (error instanceof SummaryModelError) {
+    return error
+  }
+  visited.add(error)
+
+  if ('cause' in error) {
+    const found = findSummaryModelError((error as { cause?: unknown }).cause, visited)
+    if (found) return found
+  }
+  if ('lastError' in error) {
+    const found = findSummaryModelError((error as { lastError?: unknown }).lastError, visited)
+    if (found) return found
+  }
+  if ('errors' in error && Array.isArray((error as { errors?: unknown }).errors)) {
+    for (const item of (error as { errors: unknown[] }).errors) {
+      const found = findSummaryModelError(item, visited)
+      if (found) return found
+    }
+  }
+  return null
+}
+
+function getCauseErrorCode(error: unknown): string | undefined {
+  let current: unknown = error
+  const visited = new Set<unknown>()
+  while (current && typeof current === 'object' && !visited.has(current)) {
+    visited.add(current)
+    const code = (current as { code?: unknown }).code
+    if (typeof code === 'string' && code) {
+      return code
+    }
+    current = 'cause' in current ? (current as { cause?: unknown }).cause : undefined
+  }
+  return undefined
+}
+
 /**
  * 将 AI SDK 或网络调用错误分类为安全友好的统一异常，不泄露上游 body、key 或 prompt。
  */
 export function classifyAiError(error: unknown): SummaryModelError {
-  if (error instanceof SummaryModelError) {
-    return error
-  }
-
-  if (error && typeof error === 'object' && 'cause' in error) {
-    let current: unknown = (error as { cause?: unknown }).cause
-    while (current) {
-      if (current instanceof SummaryModelError) {
-        return current
-      }
-      if (current && typeof current === 'object' && 'cause' in current) {
-        current = (current as { cause?: unknown }).cause
-      } else {
-        break
-      }
-    }
+  const embedded = findSummaryModelError(error)
+  if (embedded) {
+    return embedded
   }
 
   if (error instanceof Error) {
@@ -441,6 +443,23 @@ export function classifyAiError(error: unknown): SummaryModelError {
       return new SummaryModelError('UPSTREAM_ERROR', `上游模型服务请求错误 (HTTP ${status})`, status)
     }
     return new SummaryModelError('UPSTREAM_ERROR', `上游模型服务内部故障 (HTTP ${status})`, 502)
+  }
+
+  const errorCode = getCauseErrorCode(error)
+  if (errorCode === 'UND_ERR_CONNECT_TIMEOUT' || errorCode === 'ETIMEDOUT') {
+    return new SummaryModelError('UPSTREAM_TIMEOUT', '请求上游模型服务超时', 504)
+  }
+  if (errorCode === 'ENOTFOUND' || errorCode === 'EAI_AGAIN' || errorCode === 'ENODATA') {
+    return new SummaryModelError('UPSTREAM_UNAVAILABLE', '无法解析上游服务域名，请检查 Base URL', 503)
+  }
+  if (
+    errorCode === 'ECONNREFUSED' ||
+    errorCode === 'ECONNRESET' ||
+    errorCode === 'EHOSTUNREACH' ||
+    errorCode === 'ENETUNREACH' ||
+    errorCode === 'EPIPE'
+  ) {
+    return new SummaryModelError('UPSTREAM_UNAVAILABLE', '无法连接至上游模型服务，请检查网络或 Base URL', 503)
   }
 
   // JSON 解析或 schema 不匹配

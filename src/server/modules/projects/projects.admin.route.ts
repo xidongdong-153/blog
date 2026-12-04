@@ -4,8 +4,7 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod/v3'
 import { projectInputSchema, projectPatchSchema } from '@/lib/projects'
 import { requireSiteAdmin } from '@/server/modules/auth/admin-middleware'
-import { PayloadTooLargeError, readJsonBody } from '@/server/shared/http'
-import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
+import { createRouteErrorHandler, jsonSuccess, readJsonBody } from '@/server/shared/http'
 import {
   createAdminProject,
   deleteAdminProject,
@@ -33,26 +32,24 @@ export function createAdminProjectsRoute(
 
   route.use('*', requireSiteAdmin({ resolveSession: options.session, forbiddenMessage: '仅站长可管理项目' }))
 
-  route.onError((error, c) => {
-    if (error instanceof PayloadTooLargeError) return c.json(createFailureResponse('请求内容过大'), 413)
-    if (error instanceof ProjectsServiceError) return c.json(createFailureResponse(error.message), error.statusCode)
-    if (error instanceof z.ZodError) {
-      return c.json(createFailureResponse(error.issues.map((issue) => issue.message).join('；')), 400)
-    }
-    if (error instanceof SyntaxError) return c.json(createFailureResponse('请求格式无效'), 400)
-    console.error('[AdminProjects] 操作失败:', error)
-    return c.json(createFailureResponse('项目操作失败，请稍后重试'), 500)
-  })
+  route.onError(
+    createRouteErrorHandler({
+      logTag: 'AdminProjects',
+      defaultMessage: '项目操作失败，请稍后重试',
+      mapError: (error) =>
+        error instanceof ProjectsServiceError ? { message: error.message, status: error.statusCode } : null,
+    }),
+  )
 
   route.get('/', async (c) => {
-    return c.json(createSuccessResponse(await listAdminProjects()))
+    return jsonSuccess(c, await listAdminProjects())
   })
 
   route.post('/', async (c) => {
     const body = projectInputSchema.parse(await readJsonBody(c, MAX_PROJECT_BODY_BYTES))
     const created = await createAdminProject(body)
     refreshProjectsPage()
-    return c.json(createSuccessResponse(created), 201)
+    return jsonSuccess(c, created, 201)
   })
 
   // 固定路径必须声明在 /:id 之前
@@ -61,7 +58,7 @@ export function createAdminProjectsRoute(
     if (!result.skipped) {
       refreshProjectsPage()
     }
-    return c.json(createSuccessResponse(result))
+    return jsonSuccess(c, result)
   })
 
   route.patch('/:id', async (c) => {
@@ -69,14 +66,14 @@ export function createAdminProjectsRoute(
     const body = projectPatchSchema.parse(await readJsonBody(c, MAX_PROJECT_BODY_BYTES))
     const updated = await updateAdminProject(id, body)
     refreshProjectsPage()
-    return c.json(createSuccessResponse(updated))
+    return jsonSuccess(c, updated)
   })
 
   route.delete('/:id', async (c) => {
     const id = idParamSchema.parse(c.req.param('id'))
     const deleted = await deleteAdminProject(id)
     refreshProjectsPage()
-    return c.json(createSuccessResponse(deleted))
+    return jsonSuccess(c, deleted)
   })
 
   return route

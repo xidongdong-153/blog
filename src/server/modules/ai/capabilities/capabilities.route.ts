@@ -2,8 +2,7 @@ import type { Context } from 'hono'
 import type { AiMcpCheckEvent } from '@/lib/ai-capabilities'
 import { Hono } from 'hono'
 import { accepts } from 'hono/accepts'
-import { bodyLimit } from 'hono/body-limit'
-import { z } from 'zod'
+import { z } from 'zod/v3'
 import {
   AI_MCP_CHECK_STREAM_TYPE,
   MAX_AI_CAPABILITY_NAME_LENGTH,
@@ -12,7 +11,7 @@ import {
 } from '@/lib/ai-capabilities'
 import { requireAiAdmin } from '@/server/modules/ai/shared/admin-middleware'
 import { AiAgentServiceError } from '@/server/modules/ai/shared/agents.errors'
-import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
+import { jsonFailure, jsonSuccess, PayloadTooLargeError, readJsonBody } from '@/server/shared/http'
 import {
   createAiMcpConnection,
   createAiSkill,
@@ -25,27 +24,33 @@ import {
   verifyAiMcpConnection,
 } from './capabilities.service'
 
+const MAX_CAPABILITY_REQUEST_BYTES = 128 * 1024
+
 const capabilityName = z.string().trim().min(1)
 const capabilityId = z.string().trim().min(1).max(128)
-const revisionSchema = z.strictObject({ revision: z.int().positive() })
-const mcpSchema = z.strictObject({
-  name: capabilityName,
-  endpoint: z.string().trim().min(1),
-  enabled: z.boolean(),
-  bearerToken: z
-    .string()
-    .trim()
-    .min(1)
-    .regex(/^[\x21-\x7E]+$/)
-    .nullable()
-    .optional(),
-})
-const skillSchema = z.strictObject({
-  name: capabilityName.max(MAX_AI_CAPABILITY_NAME_LENGTH),
-  description: z.string().trim().max(MAX_AI_SKILL_DESCRIPTION_LENGTH),
-  instructions: z.string().trim().min(1).max(MAX_AI_SKILL_INSTRUCTIONS_LENGTH),
-  enabled: z.boolean(),
-})
+const revisionSchema = z.object({ revision: z.number().int().positive() }).strict()
+const mcpSchema = z
+  .object({
+    name: capabilityName,
+    endpoint: z.string().trim().min(1),
+    enabled: z.boolean(),
+    bearerToken: z
+      .string()
+      .trim()
+      .min(1)
+      .regex(/^[\x21-\x7E]+$/)
+      .nullable()
+      .optional(),
+  })
+  .strict()
+const skillSchema = z
+  .object({
+    name: capabilityName.max(MAX_AI_CAPABILITY_NAME_LENGTH),
+    description: z.string().trim().max(MAX_AI_SKILL_DESCRIPTION_LENGTH),
+    instructions: z.string().trim().min(1).max(MAX_AI_SKILL_INSTRUCTIONS_LENGTH),
+    enabled: z.boolean(),
+  })
+  .strict()
 const editMcpSchema = mcpSchema.extend({ ...revisionSchema.shape, endpoint: mcpSchema.shape.endpoint.optional() })
 const editSkillSchema = skillSchema.extend(revisionSchema.shape)
 
@@ -61,6 +66,9 @@ function describeCapabilityError(error: unknown) {
   if (error instanceof AiAgentServiceError) {
     return { error: error.message, code: error.code, status: error.statusCode }
   }
+  if (error instanceof PayloadTooLargeError) {
+    return { error: '配置内容过大', code: 'AI_REQUEST_TOO_LARGE', status: 413 as const }
+  }
   if (error instanceof SyntaxError) {
     return { error: '请求格式无效', code: 'AI_INVALID_REQUEST', status: 400 as const }
   }
@@ -70,7 +78,7 @@ function describeCapabilityError(error: unknown) {
 function createCapabilityRoute() {
   return new Hono().use('*', requireAiAdmin()).onError((cause, c) => {
     const { error, code, status } = describeCapabilityError(cause)
-    return c.json(createFailureResponse(error, undefined, code), status)
+    return jsonFailure(c, error, status, code)
   })
 }
 
@@ -123,24 +131,24 @@ function streamMcpCheck(c: Context, id: string, revision: number) {
 }
 
 const mcpConnectionsRoute = createCapabilityRoute()
-  .get('/', async (c) => c.json(createSuccessResponse(await listAiMcpConnections())))
+  .get('/', async (c) => jsonSuccess(c, await listAiMcpConnections()))
   .post('/', async (c) => {
-    const input = parseInput(mcpSchema, await c.req.json())
-    return c.json(createSuccessResponse(await createAiMcpConnection(input)), 201)
+    const input = parseInput(mcpSchema, await readJsonBody(c, MAX_CAPABILITY_REQUEST_BYTES))
+    return jsonSuccess(c, await createAiMcpConnection(input), 201)
   })
   .put('/:id', async (c) => {
     const id = parseInput(capabilityId, c.req.param('id'))
-    const input = parseInput(editMcpSchema, await c.req.json())
-    return c.json(createSuccessResponse(await updateAiMcpConnection(id, input)))
+    const input = parseInput(editMcpSchema, await readJsonBody(c, MAX_CAPABILITY_REQUEST_BYTES))
+    return jsonSuccess(c, await updateAiMcpConnection(id, input))
   })
   .delete('/:id', async (c) => {
     const id = parseInput(capabilityId, c.req.param('id'))
-    const { revision } = parseInput(revisionSchema, await c.req.json())
-    return c.json(createSuccessResponse(await deleteAiMcpConnection(id, revision)))
+    const { revision } = parseInput(revisionSchema, await readJsonBody(c, MAX_CAPABILITY_REQUEST_BYTES))
+    return jsonSuccess(c, await deleteAiMcpConnection(id, revision))
   })
   .post('/:id/check', async (c) => {
     const id = parseInput(capabilityId, c.req.param('id'))
-    const { revision } = parseInput(revisionSchema, await c.req.json())
+    const { revision } = parseInput(revisionSchema, await readJsonBody(c, MAX_CAPABILITY_REQUEST_BYTES))
     c.header('Vary', 'Accept')
     const contentType = accepts(c, {
       header: 'Accept',
@@ -148,31 +156,24 @@ const mcpConnectionsRoute = createCapabilityRoute()
       default: 'application/json',
     })
     if (contentType === AI_MCP_CHECK_STREAM_TYPE) return streamMcpCheck(c, id, revision)
-    return c.json(createSuccessResponse(await verifyAiMcpConnection(id, revision, c.req.raw.signal)))
+    return jsonSuccess(c, await verifyAiMcpConnection(id, revision, c.req.raw.signal))
   })
 
 const skillsRoute = createCapabilityRoute()
-  .use(
-    '*',
-    bodyLimit({
-      maxSize: 128 * 1024,
-      onError: (c) => c.json(createFailureResponse('配置内容过大', undefined, 'AI_REQUEST_TOO_LARGE'), 413),
-    }),
-  )
-  .get('/', async (c) => c.json(createSuccessResponse(await listAiSkills())))
+  .get('/', async (c) => jsonSuccess(c, await listAiSkills()))
   .post('/', async (c) => {
-    const input = parseInput(skillSchema, await c.req.json())
-    return c.json(createSuccessResponse(await createAiSkill(input)), 201)
+    const input = parseInput(skillSchema, await readJsonBody(c, MAX_CAPABILITY_REQUEST_BYTES))
+    return jsonSuccess(c, await createAiSkill(input), 201)
   })
   .put('/:id', async (c) => {
     const id = parseInput(capabilityId, c.req.param('id'))
-    const input = parseInput(editSkillSchema, await c.req.json())
-    return c.json(createSuccessResponse(await updateAiSkill(id, input)))
+    const input = parseInput(editSkillSchema, await readJsonBody(c, MAX_CAPABILITY_REQUEST_BYTES))
+    return jsonSuccess(c, await updateAiSkill(id, input))
   })
   .delete('/:id', async (c) => {
     const id = parseInput(capabilityId, c.req.param('id'))
-    const { revision } = parseInput(revisionSchema, await c.req.json())
-    return c.json(createSuccessResponse(await deleteAiSkill(id, revision)))
+    const { revision } = parseInput(revisionSchema, await readJsonBody(c, MAX_CAPABILITY_REQUEST_BYTES))
+    return jsonSuccess(c, await deleteAiSkill(id, revision))
   })
 
 export const aiCapabilitiesRoute = new Hono()

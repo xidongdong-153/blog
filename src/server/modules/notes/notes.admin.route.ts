@@ -5,8 +5,7 @@ import { revalidatePath } from 'next/cache'
 import { z } from 'zod/v3'
 import { MAX_IMPORT_NOTE_BYTES, MAX_IMPORT_NOTES, MAX_NOTE_BYTES, noteVisibilitySchema } from '@/lib/notes'
 import { requireSiteAdmin } from '@/server/modules/auth/admin-middleware'
-import { PayloadTooLargeError, readJsonBody } from '@/server/shared/http'
-import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
+import { createRouteErrorHandler, jsonSuccess, readJsonBody } from '@/server/shared/http'
 import { exportNotes, importNoteArchive, importNotes, preflightNoteImport } from './notes-transfer'
 import {
   createNote,
@@ -40,18 +39,16 @@ export function createAdminNotesRoute(
 
   route.use('*', requireSiteAdmin({ resolveSession: options.session, forbiddenMessage: '仅站长可管理笔记' }))
 
-  route.onError((error, c) => {
-    if (error instanceof PayloadTooLargeError) return c.json(createFailureResponse('请求内容过大'), 413)
-    if (error instanceof NoteServiceError) {
-      return c.json(createFailureResponse(error.message, undefined, error.code), error.statusCode)
-    }
-    if (error instanceof z.ZodError) {
-      return c.json(createFailureResponse(error.issues.map((issue) => issue.message).join('；')), 400)
-    }
-    if (error instanceof SyntaxError) return c.json(createFailureResponse('请求格式无效'), 400)
-    console.error('[AdminNotes] 操作失败:', error)
-    return c.json(createFailureResponse('笔记操作失败，请稍后重试'), 500)
-  })
+  route.onError(
+    createRouteErrorHandler({
+      logTag: 'AdminNotes',
+      defaultMessage: '笔记操作失败，请稍后重试',
+      mapError: (error) =>
+        error instanceof NoteServiceError
+          ? { message: error.message, status: error.statusCode, code: error.code }
+          : null,
+    }),
+  )
 
   route.get('/', async (c) => {
     const query = z
@@ -64,18 +61,17 @@ export function createAdminNotesRoute(
       })
       .parse(c.req.query())
 
-    return c.json(
-      createSuccessResponse(
-        await getManagedNoteList(
-          {
-            query: query.q,
-            status: query.status,
-            visibility: query.visibility,
-            tag: query.tag,
-            page: query.page,
-          },
-          database,
-        ),
+    return jsonSuccess(
+      c,
+      await getManagedNoteList(
+        {
+          query: query.q,
+          status: query.status,
+          visibility: query.visibility,
+          tag: query.tag,
+          page: query.page,
+        },
+        database,
       ),
     )
   })
@@ -84,7 +80,7 @@ export function createAdminNotesRoute(
     const body = await readJsonBody(c, MAX_NOTE_BYTES + 64 * 1024)
     const created = await createNote(body, database)
     refreshNotePaths([created.slug])
-    return c.json(createSuccessResponse(created), 201)
+    return jsonSuccess(c, created, 201)
   })
 
   // 固定路径声明在 /:id 之前
@@ -94,7 +90,7 @@ export function createAdminNotesRoute(
     if (!(file instanceof File)) throw new NoteServiceError(400, '请选择导入文件')
     if (file.size > MAX_IMPORT_NOTE_BYTES) throw new NoteServiceError(413, '导入文件不能超过 20 MiB')
     const candidates = await preflightNoteImport(file.name, new Uint8Array(await file.arrayBuffer()), database)
-    return c.json(createSuccessResponse(candidates))
+    return jsonSuccess(c, candidates)
   })
 
   route.post('/import', async (c) => {
@@ -106,7 +102,7 @@ export function createAdminNotesRoute(
       if (file.size > MAX_IMPORT_NOTE_BYTES) throw new NoteServiceError(413, '导入文件不能超过 20 MiB')
       const result = await importNoteArchive(file.name, new Uint8Array(await file.arrayBuffer()), database)
       refreshNotePaths(result.slugs)
-      return c.json(createSuccessResponse({ imported: result.imported }), 201)
+      return jsonSuccess(c, { imported: result.imported }, 201)
     }
 
     const body = z
@@ -115,7 +111,7 @@ export function createAdminNotesRoute(
       .parse(await readJsonBody(c, MAX_IMPORT_NOTE_BYTES))
     const result = await importNotes(body.notes, database)
     refreshNotePaths(result.slugs)
-    return c.json(createSuccessResponse({ imported: result.imported }), 201)
+    return jsonSuccess(c, { imported: result.imported }, 201)
   })
 
   route.get('/export', async (c) => {
@@ -137,27 +133,27 @@ export function createAdminNotesRoute(
   })
 
   route.get('/:id', async (c) => {
-    return c.json(createSuccessResponse(await getManagedNote(c.req.param('id'), database)))
+    return jsonSuccess(c, await getManagedNote(c.req.param('id'), database))
   })
 
   route.put('/:id', async (c) => {
     const body = await readJsonBody(c, MAX_NOTE_BYTES + 64 * 1024)
     const { note, previousSlug } = await updateNote(c.req.param('id'), body, database)
     refreshNotePaths([previousSlug, note.slug])
-    return c.json(createSuccessResponse(note))
+    return jsonSuccess(c, note)
   })
 
   route.patch('/:id/visibility', async (c) => {
     const body = noteVisibilitySchema.parse(await readJsonBody(c))
     const updated = await setNoteVisibility(c.req.param('id'), body.draft, database)
     refreshNotePaths([updated.slug])
-    return c.json(createSuccessResponse(updated))
+    return jsonSuccess(c, updated)
   })
 
   route.delete('/:id', async (c) => {
     const deleted = await deleteNote(c.req.param('id'), database)
     refreshNotePaths([deleted.slug])
-    return c.json(createSuccessResponse({ deleted: true, id: deleted.id }))
+    return jsonSuccess(c, { deleted: true, id: deleted.id })
   })
 
   return route

@@ -1,5 +1,5 @@
 import { createMiddleware } from 'hono/factory'
-import { createFailureResponse } from '@/server/shared/response'
+import { jsonFailure } from '@/server/shared/http'
 import { getSession, isSiteAdmin } from './auth.service'
 
 interface AdminGuardOptions {
@@ -14,15 +14,15 @@ export function requireSiteAdmin({ resolveSession = getSession, forbiddenMessage
     c.header('Cache-Control', 'private, no-store, max-age=0')
     c.header('X-Robots-Tag', 'noindex, nofollow')
     const session = await resolveSession(c.req.raw.headers)
-    if (!session?.user?.id) return c.json(createFailureResponse('请先登录', undefined, errorCodes?.authRequired), 401)
+    if (!session?.user?.id) return jsonFailure(c, '请先登录', 401, errorCodes?.authRequired)
     if (!isSiteAdmin(session.user)) {
-      return c.json(createFailureResponse(forbiddenMessage, undefined, errorCodes?.forbidden), 403)
+      return jsonFailure(c, forbiddenMessage, 403, errorCodes?.forbidden)
     }
     if (!['GET', 'HEAD'].includes(c.req.method)) {
       const expectedOrigin = new URL(process.env.BETTER_AUTH_URL || c.req.url).origin
       const origin = c.req.header('Origin')
       if ((origin && origin !== expectedOrigin) || c.req.header('Sec-Fetch-Site') === 'cross-site') {
-        return c.json(createFailureResponse('请求来源不受支持', undefined, errorCodes?.originRejected), 403)
+        return jsonFailure(c, '请求来源不受支持', 403, errorCodes?.originRejected)
       }
     }
     await next()

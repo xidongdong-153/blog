@@ -124,9 +124,14 @@ function TrackedVisitorPresenceProvider({ children }: { children: React.ReactNod
           if (!res.ok) {
             throw new Error(`Bootstrap HTTP error ${res.status}`)
           }
-          const data = (await res.json()) as { status: string; uniqueVisitorCount: number }
+          const payload = (await res.json()) as {
+            data?: { status?: string; uniqueVisitorCount?: number }
+            status?: string
+            uniqueVisitorCount?: number
+          } | null
           if (connectionGenRef.current !== gen) return
-          if (typeof data.uniqueVisitorCount === 'number') {
+          const data = payload?.data ?? payload
+          if (typeof data?.uniqueVisitorCount === 'number') {
             setUniqueVisitorCount(data.uniqueVisitorCount)
           }
           hasBootstrappedRef.current = true

@@ -1,8 +1,6 @@
-import type { LookupFunction } from 'node:net'
-import { lookup } from 'node:dns'
 import { isIP } from 'node:net'
 import { Agent, fetch } from 'undici'
-import { extractIpv4FromMappedIpv6, isPrivateOrReservedIp } from '@/server/infra/ai/summary-model'
+import { createPublicLookup, isPublicIpAddress } from '@/server/infra/ssrf'
 
 const CHECK_TIMEOUT_MS = 8000
 const MAX_REDIRECTS = 3
@@ -25,27 +23,8 @@ class BlockedTargetError extends Error {
   }
 }
 
-function isPublicAddress(address: string): boolean {
-  const family = isIP(address)
-  if (!family || isPrivateOrReservedIp(address)) return false
-  const ipv4 = family === 4 ? address : extractIpv4FromMappedIpv6(address)
-  if (ipv4) return !/^(?:192\.0\.2|192\.88\.99|198\.51\.100|203\.0\.113)\./.test(ipv4)
-  // 公开 IPv6 单播地址，排除文档地址和封装 IPv4 流量的过渡网段。
-  return /^[23][\da-f]{3}:/i.test(address) && !/^(?:2002:|2001:(?:0:|:)|3fff:)/i.test(address)
-}
-
 /** 解析域名并要求所有解析结果都是公网地址，防止 DNS 指向内网。 */
-const lookupPublicHost: LookupFunction = (host, options, callback) => {
-  lookup(host, { ...options, all: true }, (error, addresses) => {
-    if (error) return callback(error, '')
-    const first = addresses[0]
-    if (!first || addresses.some(({ address }) => !isPublicAddress(address))) {
-      return callback(new BlockedTargetError(), '')
-    }
-    if (options.all) callback(null, addresses)
-    else callback(null, first.address, first.family)
-  })
-}
+const lookupPublicHost = createPublicLookup(() => new BlockedTargetError())
 
 /** 只允许 http(s)，且 IP 字面量主机必须是公网地址（IP 字面量不会经过 lookup）。 */
 function assertSafeUrl(rawUrl: string): URL {
@@ -61,7 +40,7 @@ function assertSafeUrl(rawUrl: string): URL {
   if (url.username || url.password) throw new BlockedTargetError('网址不得包含账号或密码')
   const hostname = url.hostname.replace(/^\[|\]$/g, '').replace(/\.$/, '')
   if (!hostname) throw new BlockedTargetError('网址缺少主机名')
-  if (isIP(hostname) && !isPublicAddress(hostname)) throw new BlockedTargetError()
+  if (isIP(hostname) && !isPublicIpAddress(hostname)) throw new BlockedTargetError()
   return url
 }
 

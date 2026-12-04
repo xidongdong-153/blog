@@ -3,13 +3,19 @@ import type { AgentRegistry } from './agent-definition'
 import type { AppDatabase } from '@/server/infra/db/client'
 import type { AuthSession } from '@/server/modules/auth/auth.service'
 import { Hono } from 'hono'
-import { bodyLimit } from 'hono/body-limit'
 import { z } from 'zod/v3'
 import { aiAgentConfigIdSchema, MAX_AI_REQUEST_BYTES } from '@/lib/ai-agent'
 import { aiChatRequestWithoutMcpPayload } from '@/lib/ai-capability-tools'
 import { AiAgentServiceError } from '@/server/modules/ai/shared/agents.errors'
 import { requireAiAdmin } from '@/server/modules/auth/admin-middleware'
-import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
+import {
+  createRouteErrorHandler,
+  jsonFailure,
+  jsonSuccess,
+  PayloadTooLargeError,
+  readBodyBytes,
+  readJsonBody,
+} from '@/server/shared/http'
 import { chatWithAgent } from './agent-chat.service'
 import {
   copyAiAgent,
@@ -42,9 +48,15 @@ function agentConfigWithoutMcpBindings(input: unknown): unknown {
 }
 
 async function readRequestWithMcpPayload(c: Context, withoutMcpPayload: (input: unknown) => unknown) {
-  const bytes = await c.req.arrayBuffer()
-  const oversized = bytes.byteLength > MAX_AI_REQUEST_BYTES
   const tooLarge = () => new AiAgentServiceError('AI_REQUEST_TOO_LARGE', '对话内容过大，请新建对话', 413)
+  let bytes: Uint8Array
+  try {
+    bytes = await readBodyBytes(c, MAX_AI_REQUEST_BYTES * 8)
+  } catch (error) {
+    if (error instanceof PayloadTooLargeError) throw tooLarge()
+    throw error
+  }
+  const oversized = bytes.byteLength > MAX_AI_REQUEST_BYTES
   let input: unknown
   try {
     input = JSON.parse(new TextDecoder().decode(bytes))
@@ -83,44 +95,64 @@ export function createAgentsRoute<ToolId extends string>(
     return chatWithAgent(registry, agentId, messages, { database, signal: c.req.raw.signal, modelConfigId })
   }
 
-  const limitRequestBody = bodyLimit({
-    maxSize: MAX_AI_REQUEST_BYTES,
-    onError: (c) => c.json(createFailureResponse('对话内容过大，请新建对话', undefined, 'AI_REQUEST_TOO_LARGE'), 413),
-  })
   route.use('*', requireAiAdmin(options.session))
-  route.onError((error, c) => {
-    if (error instanceof AiAgentServiceError)
-      return c.json(createFailureResponse(error.message, undefined, error.code), error.statusCode)
-    if (error instanceof SyntaxError)
-      return c.json(createFailureResponse('请求格式无效', undefined, 'AI_INVALID_REQUEST'), 400)
-    return c.json(createFailureResponse('AI 操作失败，请稍后重试', undefined, 'AI_INTERNAL_ERROR'), 500)
-  })
-  route.get('/agents', async (c) => c.json(createSuccessResponse(await listAiAgents(registry, database))))
+  route.onError(
+    createRouteErrorHandler({
+      logTag: 'AI Agents',
+      defaultMessage: 'AI 操作失败，请稍后重试',
+      defaultCode: 'AI_INTERNAL_ERROR',
+      tooLargeMessage: '对话内容过大，请新建对话',
+      tooLargeCode: 'AI_REQUEST_TOO_LARGE',
+      invalidRequestCode: 'AI_INVALID_REQUEST',
+      mapError: (error) => {
+        if (error instanceof AiAgentServiceError) {
+          return { message: error.message, status: error.statusCode, code: error.code }
+        }
+        return null
+      },
+    }),
+  )
+  route.get('/agents', async (c) => jsonSuccess(c, await listAiAgents(registry, database)))
   route.post('/agents', async (c) => {
     const input = await readRequestWithMcpPayload(c, agentConfigWithoutMcpBindings)
     const saved = await createAiAgent(registry, input, database)
-    return c.json(createSuccessResponse(saved), 201)
+    return jsonSuccess(c, saved, 201)
   })
   route.put('/agents/:agentId', async (c) => {
     const input = await readRequestWithMcpPayload(c, agentConfigWithoutMcpBindings)
     const saved = await saveAiAgent(registry, c.req.param('agentId'), input, database)
-    return c.json(createSuccessResponse(saved))
+    return jsonSuccess(c, saved)
   })
-  route.post('/agents/:agentId/copy', limitRequestBody, async (c) => {
-    const copied = await copyAiAgent(registry, c.req.param('agentId'), await c.req.json(), database)
-    return c.json(createSuccessResponse(copied), 201)
+  route.post('/agents/:agentId/copy', async (c) => {
+    const copied = await copyAiAgent(
+      registry,
+      c.req.param('agentId'),
+      await readJsonBody(c, MAX_AI_REQUEST_BYTES),
+      database,
+    )
+    return jsonSuccess(c, copied, 201)
   })
-  route.post('/agents/:agentId/reset', limitRequestBody, async (c) => {
-    const reset = await resetAiAgent(registry, c.req.param('agentId'), await c.req.json(), database)
-    return c.json(createSuccessResponse(reset))
+  route.post('/agents/:agentId/reset', async (c) => {
+    const reset = await resetAiAgent(
+      registry,
+      c.req.param('agentId'),
+      await readJsonBody(c, MAX_AI_REQUEST_BYTES),
+      database,
+    )
+    return jsonSuccess(c, reset)
   })
-  route.delete('/agents/:agentId', limitRequestBody, async (c) => {
-    const deleted = await deleteAiAgent(registry, c.req.param('agentId'), await c.req.json(), database)
-    return c.json(createSuccessResponse(deleted))
+  route.delete('/agents/:agentId', async (c) => {
+    const deleted = await deleteAiAgent(
+      registry,
+      c.req.param('agentId'),
+      await readJsonBody(c, MAX_AI_REQUEST_BYTES),
+      database,
+    )
+    return jsonSuccess(c, deleted)
   })
-  route.get('/tools', (c) => c.json(createSuccessResponse(getAgentTools(registry.custom))))
+  route.get('/tools', (c) => jsonSuccess(c, getAgentTools(registry.custom)))
   route.post('/agents/chat', (c) => startChat(c))
   route.post('/agents/:agentId/chat', (c) => startChat(c, c.req.param('agentId')))
-  route.all('/agents/*', (c) => c.json(createFailureResponse('Agent 不存在', undefined, 'AI_AGENT_NOT_FOUND'), 404))
+  route.all('/agents/*', (c) => jsonFailure(c, 'Agent 不存在', 404, 'AI_AGENT_NOT_FOUND'))
   return route
 }

@@ -1,6 +1,68 @@
 import { siteConfig } from '@/site.config'
 
-const FRIEND_LINK_EMAIL_TIMEOUT_MS = 5_000
+const DEFAULT_EMAIL_TIMEOUT_MS = 5_000
+const DEFAULT_RESEND_FROM_EMAIL = '喜东东小站 <onboarding@resend.dev>'
+
+function getResendFromAddress(): string {
+  return process.env.RESEND_FROM_EMAIL?.trim() || DEFAULT_RESEND_FROM_EMAIL
+}
+
+interface SendResendEmailOptions {
+  apiKey: string
+  from: string
+  to: string[]
+  replyTo?: string
+  subject: string
+  html: string
+  text: string
+  logTag: string
+  timeoutMs?: number
+}
+
+async function sendResendEmail({
+  apiKey,
+  from,
+  to,
+  replyTo,
+  subject,
+  html,
+  text,
+  logTag,
+  timeoutMs = DEFAULT_EMAIL_TIMEOUT_MS,
+}: SendResendEmailOptions): Promise<EmailSendResult> {
+  try {
+    const response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      signal: AbortSignal.timeout(timeoutMs),
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        from,
+        to,
+        ...(replyTo ? { reply_to: replyTo } : {}),
+        subject,
+        html,
+        text,
+      }),
+    })
+    await response.body?.cancel().catch(() => {})
+
+    if (!response.ok) {
+      console.error(`${logTag} Resend API 请求失败:`, response.status)
+      return { success: false, error: `邮件服务响应异常 (${response.status})` }
+    }
+
+    return { success: true }
+  } catch (err) {
+    const timedOut = err instanceof Error && err.name === 'TimeoutError'
+    const message = timedOut ? '邮件服务请求超时' : '邮件服务请求失败'
+    const reason = err instanceof Error ? err.name : 'UnknownError'
+    console.error(`${logTag} ${message}:`, reason)
+    return { success: false, error: message }
+  }
+}
 
 /**
  * 友链申请提交数据载荷
@@ -282,31 +344,16 @@ export async function sendFriendApplyEmail(payload: FriendApplyPayload): Promise
   const notifyEmail = process.env.FRIEND_APPLY_NOTIFY_EMAIL?.trim()
   if (!apiKey || !notifyEmail) return { success: true, mocked: true }
 
-  try {
-    const fromAddress = process.env.RESEND_FROM_EMAIL?.trim() || '喜东东小站 <onboarding@resend.dev>'
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      signal: AbortSignal.timeout(FRIEND_LINK_EMAIL_TIMEOUT_MS),
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromAddress,
-        to: [notifyEmail],
-        reply_to: payload.email.trim(),
-        subject: `[友链交换] 来自「${payload.siteName}」的申请`,
-        html: renderFriendApplyEmail(payload),
-        text: renderFriendApplyText(payload),
-      }),
-    })
-    await response.body?.cancel().catch(() => undefined)
-
-    return response.ok ? { success: true } : { success: false, error: `邮件服务响应异常 (${response.status})` }
-  } catch (err) {
-    const timedOut = err instanceof Error && err.name === 'TimeoutError'
-    return { success: false, error: timedOut ? '邮件服务请求超时' : '邮件服务请求失败' }
-  }
+  return sendResendEmail({
+    apiKey,
+    from: getResendFromAddress(),
+    to: [notifyEmail],
+    replyTo: payload.email.trim(),
+    subject: `[友链交换] 来自「${payload.siteName}」的申请`,
+    html: renderFriendApplyEmail(payload),
+    text: renderFriendApplyText(payload),
+    logTag: '[FriendApply Email]',
+  })
 }
 
 /**
@@ -466,42 +513,18 @@ export async function sendFriendReviewResultEmail(payload: FriendReviewResultPay
     return { success: true, mocked: true }
   }
 
-  try {
-    const html = renderFriendReviewResultEmail(payload)
-    const text = renderFriendReviewResultText(payload)
-    const fromAddress = process.env.RESEND_FROM_EMAIL?.trim() || '喜东东小站 <onboarding@resend.dev>'
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      signal: AbortSignal.timeout(FRIEND_LINK_EMAIL_TIMEOUT_MS),
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromAddress,
-        to: [recipient],
-        subject:
-          payload.status === 'approved'
-            ? `[友链审核] 「${payload.siteName}」已通过`
-            : `[友链审核] 关于「${payload.siteName}」的申请结果`,
-        html,
-        text,
-      }),
-    })
-    await response.body?.cancel().catch(() => undefined)
-
-    if (!response.ok) {
-      console.error('[FriendReview Email] Resend API 请求失败:', response.status)
-      return { success: false, error: `邮件服务响应异常 (${response.status})` }
-    }
-
-    return { success: true }
-  } catch (err) {
-    const timedOut = err instanceof Error && err.name === 'TimeoutError'
-    const message = timedOut ? '邮件服务请求超时' : '邮件服务请求失败'
-    console.error('[FriendReview Email]', message)
-    return { success: false, error: message }
-  }
+  return sendResendEmail({
+    apiKey,
+    from: getResendFromAddress(),
+    to: [recipient],
+    subject:
+      payload.status === 'approved'
+        ? `[友链审核] 「${payload.siteName}」已通过`
+        : `[友链审核] 关于「${payload.siteName}」的申请结果`,
+    html: renderFriendReviewResultEmail(payload),
+    text: renderFriendReviewResultText(payload),
+    logTag: '[FriendReview Email]',
+  })
 }
 
 /**
@@ -650,8 +673,6 @@ export function renderCommentNotifyText(payload: CommentNotifyPayload): string {
 export async function sendCommentNotifyEmail(payload: CommentNotifyPayload): Promise<EmailSendResult> {
   const apiKey = process.env.RESEND_API_KEY?.trim()
   const notifyEmail = process.env.ADMIN_EMAIL?.trim()
-  const html = renderCommentNotifyEmail(payload)
-  const text = renderCommentNotifyText(payload)
 
   if (!apiKey || !notifyEmail) {
     console.info(
@@ -663,31 +684,13 @@ export async function sendCommentNotifyEmail(payload: CommentNotifyPayload): Pro
     return { success: true, mocked: true }
   }
 
-  try {
-    const fromAddress = process.env.RESEND_FROM_EMAIL?.trim() || '喜东东小站 <onboarding@resend.dev>'
-    const response = await fetch('https://api.resend.com/emails', {
-      method: 'POST',
-      headers: {
-        Authorization: `Bearer ${apiKey}`,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        from: fromAddress,
-        to: [notifyEmail],
-        subject: `[新评论] 《${payload.articleTitle}》有新的${payload.isReply ? '回复' : '讨论'}`,
-        html,
-        text,
-      }),
-    })
-
-    if (!response.ok) {
-      console.error('[CommentNotify Email] Resend API 请求失败:', response.status)
-      return { success: false, error: `邮件服务响应异常 (${response.status})` }
-    }
-
-    return { success: true }
-  } catch (err) {
-    console.error('[CommentNotify Email] 投递失败:', err instanceof Error ? err.name : 'UnknownError')
-    return { success: false, error: '邮件服务请求失败' }
-  }
+  return sendResendEmail({
+    apiKey,
+    from: getResendFromAddress(),
+    to: [notifyEmail],
+    subject: `[新评论] 《${payload.articleTitle}》有新的${payload.isReply ? '回复' : '讨论'}`,
+    html: renderCommentNotifyEmail(payload),
+    text: renderCommentNotifyText(payload),
+    logTag: '[CommentNotify Email]',
+  })
 }

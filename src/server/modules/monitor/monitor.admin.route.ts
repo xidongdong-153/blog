@@ -22,8 +22,7 @@ import {
   runAndRecordDatabaseHealthCheck,
 } from '@/server/modules/system/system-history.service'
 import { getVisitorDailyTrends } from '@/server/modules/visitors/visitors-analytics.service'
-import { PayloadTooLargeError, readJsonBody } from '@/server/shared/http'
-import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
+import { createRouteErrorHandler, jsonFailure, jsonSuccess, readJsonBody } from '@/server/shared/http'
 
 const presenceSettingsSchema = z.object({
   publicEnabled: z.boolean(),
@@ -155,60 +154,57 @@ export function createAdminMonitorRoute(
     }),
   )
 
-  route.onError((error, c) => {
-    if (error instanceof PayloadTooLargeError) {
-      return c.json(createFailureResponse(error.message), 413)
-    }
-    if (error instanceof SyntaxError) {
-      return c.json(createFailureResponse('请求体不是合法 JSON'), 400)
-    }
-    console.error('[AdminMonitor] 操作失败:', error instanceof Error ? error.name : error)
-    return c.json(createFailureResponse('监控接口处理失败，请稍后重试'), 500)
-  })
+  route.onError(
+    createRouteErrorHandler({
+      logTag: 'AdminMonitor',
+      defaultMessage: '监控接口处理失败，请稍后重试',
+      invalidRequestMessage: '请求体不是合法 JSON',
+    }),
+  )
 
   route.get('/presence', async (c) => {
     const data = await getAdminPresenceMonitorData(options.database)
-    return c.json(createSuccessResponse(data))
+    return jsonSuccess(c, data)
   })
 
   route.patch('/presence/settings', async (c) => {
     const body = await readJsonBody(c)
     const parsed = presenceSettingsSchema.safeParse(body)
     if (!parsed.success) {
-      return c.json(createFailureResponse('请提供合法的 publicEnabled 布尔值'), 400)
+      return jsonFailure(c, '请提供合法的 publicEnabled 布尔值', 400)
     }
     await updatePresenceSettings({ publicEnabled: parsed.data.publicEnabled }, options.database)
     const data = await getAdminPresenceMonitorData(options.database)
-    return c.json(createSuccessResponse(data))
+    return jsonSuccess(c, data)
   })
 
   route.delete('/presence/snapshot', async (c) => {
     const cleared = await clearPresenceSnapshot(options.database)
     const presence = await getAdminPresenceMonitorData(options.database)
     const payload: AdminPresenceClearResult = { cleared, presence }
-    return c.json(createSuccessResponse(payload))
+    return jsonSuccess(c, payload)
   })
 
   route.get('/visitors/trends', async (c) => {
     const days = parseWindowDays(c.req.query('days'))
     if (!days) {
-      return c.json(createFailureResponse('days 参数仅支持 7 或 30'), 400)
+      return jsonFailure(c, 'days 参数仅支持 7 或 30', 400)
     }
     const trends = await getVisitorDailyTrends(days, { customDb: options.database })
-    return c.json(createSuccessResponse(trends))
+    return jsonSuccess(c, trends)
   })
 
   route.get('/health/history', async (c) => {
     const days = parseWindowDays(c.req.query('days')) as HealthHistoryDays | null
     if (!days) {
-      return c.json(createFailureResponse('days 参数仅支持 7 或 30'), 400)
+      return jsonFailure(c, 'days 参数仅支持 7 或 30', 400)
     }
     const limit = parseLimit(c.req.query('limit'))
     if (!limit) {
-      return c.json(createFailureResponse('limit 参数必须为 1 至 200 的整数'), 400)
+      return jsonFailure(c, 'limit 参数必须为 1 至 200 的整数', 400)
     }
     const history = await getHealthCheckHistory({ days, limit, customDb: options.database })
-    return c.json(createSuccessResponse(history))
+    return jsonSuccess(c, history)
   })
 
   route.post('/health/check', async (c) => {
@@ -223,7 +219,7 @@ export function createAdminMonitorRoute(
       record,
       summary: history.summary,
     }
-    return c.json(createSuccessResponse(payload), 201)
+    return jsonSuccess(c, payload, 201)
   })
 
   route.delete('/health/history', async (c) => {
@@ -239,11 +235,11 @@ export function createAdminMonitorRoute(
     }
 
     if (olderThanDays === null) {
-      return c.json(createFailureResponse('olderThanDays 必须为 1 至 3650 之间的整数'), 400)
+      return jsonFailure(c, 'olderThanDays 必须为 1 至 3650 之间的整数', 400)
     }
 
     const result = await purgeHealthChecksOlderThan(olderThanDays, options.database)
-    return c.json(createSuccessResponse(result))
+    return jsonSuccess(c, result)
   })
 
   return route

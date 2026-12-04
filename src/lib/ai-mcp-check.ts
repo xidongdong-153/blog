@@ -1,7 +1,7 @@
 import type { AiMcpCheckEvent, AiMcpCheckStage, AiMcpConnectionDto } from '@/lib/ai-capabilities'
 import type { ApiResponse } from '@/server/shared/response'
 import { parseJsonEventStream } from 'ai'
-import { z } from 'zod'
+import { z } from 'zod/v3'
 import { AI_MCP_CHECK_STREAM_TYPE } from '@/lib/ai-capabilities'
 import { ApiRequestError } from '@/lib/api-error'
 

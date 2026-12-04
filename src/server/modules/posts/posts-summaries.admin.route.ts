@@ -6,8 +6,7 @@ import { z } from 'zod/v3'
 import { SummaryModelError } from '@/server/modules/ai/text-model/text-model.service'
 import { requireSiteAdmin } from '@/server/modules/auth/admin-middleware'
 import { recordSystemLog } from '@/server/modules/system/system-log.service'
-import { PayloadTooLargeError } from '@/server/shared/http'
-import { createFailureResponse, createSuccessResponse } from '@/server/shared/response'
+import { createRouteErrorHandler, jsonSuccess } from '@/server/shared/http'
 import {
   deleteSummaryCacheBySlug,
   generateSinglePostSummary,
@@ -31,50 +30,43 @@ export function createAdminSummariesRoute(
   const route = new Hono()
 
   route.use('*', requireSiteAdmin({ resolveSession: options.session, forbiddenMessage: '仅站长可管理文章摘要缓存' }))
-  route.onError((error, c) => {
-    if (error instanceof SummaryAdminServiceError) {
-      return c.json(createFailureResponse(error.message, undefined, error.code), error.statusCode)
-    }
-    if (error instanceof PostServiceError) {
-      return c.json(createFailureResponse(error.message, undefined, error.code), error.statusCode)
-    }
-    if (error instanceof SummaryModelError) {
-      return c.json(
-        createFailureResponse(error.message, undefined, error.code),
-        error.statusCode as ContentfulStatusCode,
-      )
-    }
-    if (error instanceof PayloadTooLargeError) {
-      return c.json(createFailureResponse(error.message), 413)
-    }
-    if (error instanceof z.ZodError) {
-      return c.json(createFailureResponse(error.issues.map((issue) => issue.message).join('；')), 400)
-    }
-    if (error instanceof SyntaxError) {
-      return c.json(createFailureResponse('请求格式无效'), 400)
-    }
-    console.error('[AdminSummaries] 操作失败:', error.name)
-    return c.json(createFailureResponse('摘要缓存操作失败，请稍后重试'), 500)
-  })
+  route.onError(
+    createRouteErrorHandler({
+      logTag: 'AdminSummaries',
+      defaultMessage: '摘要缓存操作失败，请稍后重试',
+      mapError: (error) => {
+        if (error instanceof SummaryAdminServiceError || error instanceof PostServiceError) {
+          return { message: error.message, status: error.statusCode, code: error.code }
+        }
+        if (error instanceof SummaryModelError) {
+          return {
+            message: error.message,
+            status: error.statusCode as ContentfulStatusCode,
+            code: error.code,
+          }
+        }
+        return null
+      },
+    }),
+  )
 
   route.get('/', async (c) => {
     const query = listQuerySchema.parse(c.req.query())
-    return c.json(
-      createSuccessResponse(
-        await getAdminSummaryOverview(
-          {
-            status: query.status,
-            q: query.q || undefined,
-          },
-          database,
-        ),
+    return jsonSuccess(
+      c,
+      await getAdminSummaryOverview(
+        {
+          status: query.status,
+          q: query.q || undefined,
+        },
+        database,
       ),
     )
   })
 
   route.post('/sync', async (c) => {
     try {
-      return c.json(createSuccessResponse(await syncAdminSummaries({ database, signal: c.req.raw.signal })))
+      return jsonSuccess(c, await syncAdminSummaries({ database, signal: c.req.raw.signal }))
     } catch (error) {
       recordSystemLog({ kind: 'summary-sync-error' }, database)
       throw error
@@ -83,14 +75,12 @@ export function createAdminSummariesRoute(
 
   route.post('/:postId/generate', async (c) => {
     const postId = paramSchema.parse(c.req.param('postId'))
-    return c.json(
-      createSuccessResponse(await generateSinglePostSummary(postId, { database, signal: c.req.raw.signal })),
-    )
+    return jsonSuccess(c, await generateSinglePostSummary(postId, { database, signal: c.req.raw.signal }))
   })
 
   route.delete('/:slug', async (c) => {
     const slug = paramSchema.parse(c.req.param('slug'))
-    return c.json(createSuccessResponse(await deleteSummaryCacheBySlug(slug, database)))
+    return jsonSuccess(c, await deleteSummaryCacheBySlug(slug, database))
   })
 
   return route

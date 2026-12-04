@@ -1,8 +1,8 @@
 import type { LookupFunction } from 'node:net'
-import { lookup } from 'node:dns'
 import { isIP } from 'node:net'
+import { createPublicLookup, isPublicIpAddress } from '@/server/infra/ssrf'
 import { AiAgentServiceError } from '@/server/modules/ai/shared/agents.errors'
-import { extractIpv4FromMappedIpv6, isPrivateOrReservedIp, validateAiBaseUrl } from './summary-model'
+import { validateAiBaseUrl } from './summary-model'
 
 function invalidMcpEndpoint() {
   return new AiAgentServiceError(
@@ -11,26 +11,7 @@ function invalidMcpEndpoint() {
   )
 }
 
-function isPublicMcpAddress(address: string): boolean {
-  const family = isIP(address)
-  if (!family || isPrivateOrReservedIp(address)) return false
-  const ipv4 = family === 4 ? address : extractIpv4FromMappedIpv6(address)
-  if (ipv4) return !/^(?:192\.0\.2|192\.88\.99|198\.51\.100|203\.0\.113)\./.test(ipv4)
-  // 公开 IPv6 单播地址，排除文档地址和封装 IPv4 流量的过渡网段。
-  return /^[23][\da-f]{3}:/i.test(address) && !/^(?:2002:|2001:(?:0:|:)|3fff:)/i.test(address)
-}
-
-export const lookupMcpHost: LookupFunction = (host, options, callback) => {
-  lookup(host, { ...options, all: true }, (error, addresses) => {
-    if (error) return callback(error, '')
-    const first = addresses[0]
-    if (!first || addresses.some(({ address }) => !isPublicMcpAddress(address))) {
-      return callback(invalidMcpEndpoint(), '')
-    }
-    if (options.all) callback(null, addresses)
-    else callback(null, first.address, first.family)
-  })
-}
+export const lookupMcpHost: LookupFunction = createPublicLookup(invalidMcpEndpoint)
 
 export function parseMcpEndpoint(rawUrl: string, isProduction: boolean) {
   const endpoint = rawUrl.trim()
@@ -46,7 +27,7 @@ export function parseMcpEndpoint(rawUrl: string, isProduction: boolean) {
     const origin = new URL(url.origin)
     origin.hostname = url.hostname.replace(/\.$/, '')
     validateAiBaseUrl(origin.href, { isProduction })
-    if (isProduction && (url.protocol !== 'https:' || (isIP(hostname) && !isPublicMcpAddress(hostname)))) {
+    if (isProduction && (url.protocol !== 'https:' || (isIP(hostname) && !isPublicIpAddress(hostname)))) {
       throw invalidMcpEndpoint()
     }
 

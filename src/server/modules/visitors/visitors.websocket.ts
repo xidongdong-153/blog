@@ -11,6 +11,7 @@ import {
   VISITOR_SESSION_CLEANUP_INTERVAL_MS,
   VISITOR_SOCKET_PATH,
 } from '@/lib/visitor'
+import { isAllowedWebSocketOrigin } from '@/server/shared/http'
 import { visitorsService as defaultVisitorsService } from './visitors.service'
 
 interface ExtendedWebSocket extends WebSocket {
@@ -36,31 +37,6 @@ function parseCookie(cookieHeader: string | undefined, name: string): string | n
     }
   }
   return null
-}
-
-function isLoopback(hostname: string): boolean {
-  return hostname === 'localhost' || hostname === '127.0.0.1' || hostname === '[::1]' || hostname === '::1'
-}
-
-function isValidOrigin(origin: string | undefined, host: string | undefined): boolean {
-  if (!origin) return true
-  try {
-    const originUrl = new URL(origin)
-    const reqHost = (host || '').split(',')[0].trim().toLowerCase()
-    if (!reqHost) return false
-    const originHost = originUrl.host.toLowerCase()
-    if (originHost === reqHost) return true
-
-    // 本地开发环境容错：允许 localhost 与 127.0.0.1 在相同端口互通
-    const [reqHostname, reqPort = ''] = reqHost.split(':')
-    const [originHostname, originPort = ''] = originHost.split(':')
-    if (reqPort === originPort && isLoopback(reqHostname) && isLoopback(originHostname)) {
-      return true
-    }
-    return false
-  } catch {
-    return false
-  }
 }
 
 /**
@@ -130,8 +106,8 @@ export class VisitorWebSocketHub {
     }
 
     const origin = req.headers.origin as string | undefined
-    const host = (req.headers['x-forwarded-host'] as string) || (req.headers.host as string)
-    if (!isValidOrigin(origin, host)) {
+    if (!isAllowedWebSocketOrigin(origin, req.headers)) {
+      const host = req.headers.host as string | undefined
       console.warn(`[VisitorWS] 握手拒绝: Origin 不匹配 (origin=${origin}, host=${host})`)
       socket.end('HTTP/1.1 403 Forbidden\r\nConnection: close\r\n\r\n')
       return

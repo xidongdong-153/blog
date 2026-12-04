@@ -8,7 +8,7 @@ import { MAX_IMPORT_BYTES, MAX_IMPORT_POSTS, postInputSchema } from '@/lib/posts
 import { db as defaultDb } from '@/server/infra/db/client'
 import { posts } from '@/server/infra/db/schema/posts'
 import { validatePostMdx } from './posts-mdx'
-import { getManagedPost, listManagedPosts, PostServiceError } from './posts.service'
+import { getManagedPost, listAllPostSlugs, listManagedPosts, PostServiceError } from './posts.service'
 
 export interface ImportCandidate {
   filename: string
@@ -128,7 +128,7 @@ export async function preflightImport(
   }
   const entries = Object.entries(files)
   if (!entries.length || entries.length > MAX_IMPORT_POSTS) throw new PostServiceError(400, '请选择 1 至 100 篇文章')
-  const existing = new Set((await listManagedPosts(database)).map((post) => post.slug))
+  const existing = new Set(await listAllPostSlugs(database))
   const seen = new Set<string>()
   const results: ImportCandidate[] = []
   for (const [name, bytes] of entries) {

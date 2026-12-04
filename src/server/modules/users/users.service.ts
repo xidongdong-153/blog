@@ -10,7 +10,7 @@ import type {
   RevokeSessionResult,
 } from './users.types'
 import type { AppDatabase } from '@/server/infra/db/client'
-import { and, count, desc, eq, ne } from 'drizzle-orm'
+import { and, count, desc, eq, ne, sql } from 'drizzle-orm'
 import { db as defaultDb } from '@/server/infra/db/client'
 import { account, session, user } from '@/server/infra/db/schema/auth'
 import { comments } from '@/server/infra/db/schema/comments'
@@ -83,7 +83,7 @@ export async function getAdminUserList(
       .from(user)
       .orderBy(desc(user.createdAt), desc(user.id)),
     database
-      .select({
+      .selectDistinct({
         userId: account.userId,
         providerId: account.providerId,
       })
@@ -91,9 +91,11 @@ export async function getAdminUserList(
     database
       .select({
         userId: session.userId,
-        expiresAt: session.expiresAt,
+        total: count(),
+        active: sql<number>`coalesce(sum(case when ${session.expiresAt} > ${nowMs} then 1 else 0 end), 0)`,
       })
-      .from(session),
+      .from(session)
+      .groupBy(session.userId),
     database
       .select({
         userId: comments.userId,
@@ -117,15 +119,10 @@ export async function getAdminUserList(
 
   const sessionStatsByUser = new Map<string, { active: number; total: number }>()
   for (const row of sessionRows) {
-    let stats = sessionStatsByUser.get(row.userId)
-    if (!stats) {
-      stats = { active: 0, total: 0 }
-      sessionStatsByUser.set(row.userId, stats)
-    }
-    stats.total++
-    if (row.expiresAt.getTime() > nowMs) {
-      stats.active++
-    }
+    sessionStatsByUser.set(row.userId, {
+      active: Number(row.active ?? 0),
+      total: Number(row.total ?? 0),
+    })
   }
 
   const commentCountByUser = new Map<string, number>()
