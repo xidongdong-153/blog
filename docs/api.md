@@ -128,7 +128,7 @@ route 捕获 Service 的领域错误并映射状态码；文章版本冲突、�
 
 ## Service 调用
 
-RSC、Server Actions 和离线脚本直接 import Service，例如 links 页面调用 getApprovedFriendLinks，status 页面调用 getStatusPageData，文章详情调用 getArticleSummaryBySlug，摘要脚本调用 syncAllArticleSummaries。公开内容保留 `src/lib/content.ts` 入口。
+RSC、Server Actions 和离线脚本直接 import Service。友链页面调用 `getApprovedFriendLinks`，状态页面调用 `getStatusPageData`，文章详情调用 `getPublicPostSummary`。公开内容保留 `src/lib/content.ts` 入口。
 
 浏览器的评论、登录、友链申请、文章管理和 AI 设置通过 /api 发 HTTP。页面不直接拼复杂 SQL、不向自己的 localhost API 发 fetch；业务查询与状态转换归 Service。跨模块调用公开 Service 或类型，不访问私有状态。
 

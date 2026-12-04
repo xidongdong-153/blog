@@ -93,7 +93,6 @@ pull_image
 unset GHCR_TOKEN
 compose "$release" run --rm --no-deps --pull never blog pnpm db:migrate
 compose "$release" run --rm --no-deps --pull never blog pnpm db:verify
-compose "$release" run --rm --no-deps --pull never blog pnpm summary:sync || printf 'AI summary sync failed. Continuing the deployment.\n' >&2
 
 if start_release "$release" && mv -f -- "$release/current" "$deploy_dir/current"; then
   printf 'Deployed %s on 127.0.0.1:%s\n' "$image" "$port"

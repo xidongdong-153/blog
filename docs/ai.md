@@ -7,6 +7,7 @@ paths:
   - 'src/server/modules/ai/**'
   - 'src/server/modules/posts/agent/**'
   - 'src/server/modules/posts/posts-summary*.ts'
+  - 'src/server/modules/posts/posts-summaries*.ts'
   - 'src/server/modules/assets/**'
   - 'src/server/infra/ai/**'
   - 'src/server/infra/db/schema/ai.ts'
@@ -28,7 +29,8 @@ paths:
   - 'src/app/(site)/_components/admin/ai/**'
   - 'src/app/(admin)/admin/assets/**'
   - 'src/app/(site)/_components/admin/assets/**'
-  - 'scripts/sync-summaries.ts'
+  - 'src/app/(admin)/admin/summaries/**'
+  - 'src/app/(site)/_components/admin/summaries/**'
 ---
 
 # AI 工作台与素材
@@ -52,7 +54,7 @@ paths:
 
 在 `/admin/ai?tab=models` 新建文本模型，填写配置名称、协议、Base URL、模型 ID 和 API Key。可手动填写模型 ID，也可拉取上游模型列表后搜索选择。「仅保存」写入配置。「保存并测试启用」保存后进行连通验证，验证通过即可用于会话。修改连接或清除密钥后需重新验证。旧链接 `?tab=model` 仍可打开模型配置。
 
-首条文本模型可以待验证状态设为全局默认。手动设为全局默认时，目标模型需已通过验证。跟随全局默认的 Agent、文章编辑器 AI 写作和公开摘要同步都从该位置读取模型。
+首条文本模型可以待验证状态设为全局默认。手动设为全局默认时，目标模型需已通过验证。跟随全局默认的 Agent、文章编辑器 AI 写作和后台摘要缓存管理都从该位置读取模型。
 
 删除模型时，服务在同一事务内复核配置版本、全局默认及受影响的 Agent。显式绑定到被删除模型的 Agent 会改为跟随默认。全局默认已就绪时，删除其他模型后，这些 Agent 跟随当前默认。删除默认模型，或删除有显式引用的模型且当前默认不可用时，需从其余已就绪的模型中选一个新默认。若没有可用替代项，需确认受影响的功能将暂时没有可用模型。[文本模型服务](../src/server/modules/ai/text-model/summary-config.service.ts)
 
@@ -122,28 +124,13 @@ Base URL 校验账号密码、查询参数和片段，生产环境阻断内网�
 
 ## 公开摘要缓存
 
-公开详情按已发布正文的哈希读取摘要缓存。站长可调用 `POST /api/admin/posts/:id/summary`，也可明确要求文章 Agent 保存公开摘要。生成完成后，服务按稳定文章 ID 在同一事务复查已发布正文和摘要开关，再写缓存。[摘要生成与同步](../src/server/modules/posts/posts-summary.service.ts) · [公开缓存读取](../src/server/modules/posts/posts-summary-cache.ts)
+站长在后台「摘要缓存」（`/admin/summaries`）可以逐篇生成、重新生成或清除缓存，也可以点击「批量同步缺失与过期」处理已发布文章。生成需要已就绪的全局默认文本模型。批量同步会跳过已禁用或已有有效摘要的文章，逐篇报告生成、跳过、禁用和失败结果。[摘要缓存页面](<../src/app/(admin)/admin/summaries/page.tsx>) · [后台摘要服务](../src/server/modules/posts/posts-summaries-admin.service.ts)
 
-```bash
-pnpm summary:sync
-```
+站长还可调用 `POST /api/admin/posts/:id/summary`，或明确要求文章 Agent 保存公开摘要。模型输出通过校验后，服务在写入事务内按稳定文章 ID 复查已发布正文和摘要开关，再写入缓存。[摘要生成](../src/server/modules/posts/posts-summary.service.ts)
 
-部署拉取已构建镜像后，依次执行 `pnpm db:migrate`、`pnpm db:verify` 和 `pnpm summary:sync`，随后启动新容器。普通 `pnpm build` 只构建应用。公开正文更新后需显式生成或同步，读者页面才会显示匹配正文的新摘要。[部署脚本](../scripts/deploy-docker.sh) · [摘要同步命令](../scripts/sync-summaries.ts)
+缓存以 slug 为主键，保存已发布正文的 UTF-8 SHA-256、摘要、协议、模型与时间。公开详情页只显示与已发布正文哈希匹配且已启用的摘要。更新公开正文后，可在后台生成或同步新摘要。读取缓存失败时，页面继续渲染正文。[公开缓存读取](../src/server/modules/posts/posts-summary-cache.ts)
 
-缓存以 slug 为主键，保存正文 UTF-8 SHA-256、摘要、协议、模型与时间。哈希只包含正文。结果计数为 `total`、`generated`、`skipped`、`disabled` 和 `failed`。
-
-摘要目标为中文纯文本 2–3 句，约 120–180 字；当前校验允许 80–260 字，拒绝空文本、代码围栏、标题、列表和非 stop 结束。不是完整 Markdown 解析器，不能据此声称拒绝所有行内 Markdown。
-
-| 条件                         | 当前处理                                  |
-| ---------------------------- | ----------------------------------------- |
-| disableAiSummary 为 true     | 计入 disabled，不生成，页面不显示         |
-| 缓存哈希等于当前正文         | 计入 skipped，不调用模型                  |
-| 没有 ready 配置              | 跳过调用并统计，保留正文可读              |
-| 单篇模型或写缓存错误         | try 内计入 failed，保留旧记录，继续下一篇 |
-| 配置读取或读取缓存异常       | 可能中断整轮；命令顶层捕获并最终退出 0    |
-| 详情读取失败或正文哈希不匹配 | 不显示摘要，继续渲染正文                  |
-
-成功生成、通过校验后才 upsert，不先删旧缓存。命令退出 0 只代表 best-effort 不阻断部署，不证明全部生成成功，也不证明模型或数据库在线。
+模型提示词要求生成 2–3 句中文纯文本，约 120–180 字。校验接受 80–260 字，拒绝空文本、代码围栏、标题、列表和非 `stop` 结束。
 
 ## Agent 管理
 

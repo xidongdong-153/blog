@@ -8,7 +8,6 @@
 !drizzle.config.ts
 !server.ts
 !scripts/
-!scripts/sync-summaries.ts
 !scripts/verify-db.mts
 !src/
 !src/**

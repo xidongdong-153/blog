@@ -7,7 +7,7 @@ paths:
   - 'pnpm-workspace.yaml'
   - 'server.ts'
   - 'next.config.ts'
-  - 'scripts/sync-summaries.ts'
+  - 'scripts/deploy-docker.sh'
 ---
 
 # 部署与排查
@@ -25,7 +25,7 @@ paths:
 
 | 项目      | 仓库配置                                                                  |
 | --------- | ------------------------------------------------------------------------- |
-| 项目 Node | setup-node 和远程 nvm use 均为 26.7.0；engines.node 至少该版本            |
+| 项目 Node | setup-node 和 Docker 基础镜像均为 26.7.0，engines.node 至少该版本         |
 | pnpm      | action-setup 固定 11.5.0，安装使用 frozen-lockfile                        |
 | Action    | 固定 SHA，以 workflow 为准；Action 自身 runs.using 与项目 Node 是不同配置 |
 | 缓存      | setup-node 管 pnpm 缓存，绑定 pnpm-lock.yaml；不新增第二套 store 缓存     |
@@ -59,31 +59,24 @@ Docker 镜像默认使用 `AI_IMAGE_STORAGE_DIR=/app/data/ai-images`。[Compose]
 
 ## 服务器发布顺序
 
-工作目录约定为 /home/deploy/code/xdd/blog，服务 xdd-blog.service，默认监听 127.0.0.1:4400。Caddy 提供 https://blog.xdd.ink 并转发 WebSocket upgrade；当前服务器与 Caddy 状态需现场确认。
+Actions 将构建好的镜像推送到 GHCR，并在 SSH 发布前核对工作流提交仍是最新 `main`。默认发布目录为 `/home/deploy/docker/xdd-blog`，Compose 项目名为 `xdd-blog`，默认监听 `127.0.0.1:4400`。Caddy 提供 https://blog.xdd.ink 并转发 WebSocket upgrade，当前状态需现场确认。
 
-workflow 通过 SSH 的 bash stdin 传入目标 SHA、非空应用配置和发布脚本：
+1. SSH 传入镜像摘要、Compose 配置、应用环境配置与发布脚本。
+2. 保存在新发布目录，校验 Compose 配置和端口后按摘要拉取镜像。
+3. 用新镜像依次执行 `pnpm db:migrate` 和 `pnpm db:verify`，随后启动容器并检查服务。
+4. 检查通过后更新 `current`。启动或检查失败时尝试恢复上一个版本。[容器部署脚本](../scripts/deploy-docker.sh)
 
-1. 检查工作区与 .env.local。环境文件必须存在、被忽略且未跟踪。
-2. 切 main、fetch origin/main；远端 SHA 必须等于工作流目标 SHA，当前服务器 main 必须是它的祖先。main 在检查期间更新会使旧运行停止，应重新发布最新提交。
-3. 快进更新，nvm use 26.7.0，同步非空环境键。
-4. frozen install → db:migrate → db:verify → summary:sync → build。
-5. sudo -n 重启服务，检查 systemd active、首页 HTTP、访客 API 和 WebSocket 鉴权。
-
-工作区检查有一处既有兼容例外：workflow 会先删除“存在但未跟踪的根 pnpm-workspace.yaml”，再检查其余改动；不校验该旧文件内容。本轮只如实记录该行为，不扩大为自动清理规则。其他未提交或未跟踪文件使发布停止。
-
-生产启动走 pnpm start，即 tsx server.ts，同时提供 Next.js 与访客 WebSocket；不使用 standalone 或绕过入口的 next start。tsx 与 ws 是直接运行时依赖。
+生产容器通过 `node --import tsx server.ts` 提供 Next.js 与访客 WebSocket。文章摘要在[后台摘要缓存](ai.md#公开摘要缓存)生成和维护。[Dockerfile](../Dockerfile)
 
 ## 健康检查与失败边界
 
-- 重启前安装、迁移或构建失败，不主动重启服务。但构建在原工作目录执行，非原子发布，失败也可能影响旧服务文件。
-- 首页最多请求 15 次，单次 curl 最长 5 秒，失败后等待 1 秒，要求 HTTP 200；不是总计 15 秒 deadline。
-- 访客 /api/visitors/stats 必须 HTTP 200；无 Cookie 的 /api/visitors/socket 升级检查预期 HTTP 401。这只证明路径和鉴权响应，不证明登录后的实时连接可用。
-- 重启后 systemd 不 active、首页或访客检查不符均视为发布失败，服务可能已受影响。
-- 摘要同步命令 best-effort，失败不阻断构建；退出码 0 不证明生成了摘要，实际计数和缓存另查 [AI](ai.md)。
+- 镜像拉取、数据库迁移或校验失败时停止发布，旧容器继续运行。
+- Compose 等待容器通过 `/api/system/health` 健康检查，等待上限为 90 秒。随后检查首页、`/api/system/db-check` 和 `/api/visitors/stats` 返回 HTTP 200。
+- 无 Cookie 的 `/api/visitors/socket` 升级请求应返回 HTTP 401，用于检查路由和鉴权响应。
 
 ## 只读排查入口
 
-替换实际服务器目标后使用；下面命令本轮未执行，不读取 .env.local 内容。
+替换实际服务器目标后使用。以下 systemd 和 Git 工作区命令适用于旧的 systemd 部署。
 
 ```bash
 export DEPLOY_HOST='<Deployment Environment 中的 DEPLOY_HOST>'
@@ -98,7 +91,7 @@ ssh "deploy@$DEPLOY_HOST" 'sudo ss -ltnp "sport = :4400"'
 curl -I https://blog.xdd.ink/
 ```
 
-公网 502 先查 systemd、本机端口和 HTTP，再查 Caddy。Mac 活动离线时按[活动接口](presence.md)核对读取模式、采集器确认时间和数据库快照。
+公网 502 先查 blog 容器、宿主机端口和 HTTP，再查 Caddy。旧 systemd 部署从服务状态查起。Mac 活动离线时按[活动接口](presence.md)核对读取模式、采集器确认时间和数据库快照。
 
 旧记录的服务器维护文档位于仓库外 `/Users/wuwanzhu/Projects/code-server-frp-maintenance/docs/services/blog.md`，本轮未核对该位置，其他机器需另行定位。
 

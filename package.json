@@ -17,7 +17,6 @@
     "format": "prettier --write .",
     "format:check": "prettier --check .",
     "typecheck": "next typegen && tsc --noEmit",
-    "summary:sync": "tsx --env-file-if-exists=.env.local scripts/sync-summaries.ts",
     "db:verify": "node --env-file-if-exists=.env.local scripts/verify-db.mts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
