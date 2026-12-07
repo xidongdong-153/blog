@@ -1,7 +1,7 @@
 import type { Metadata } from 'next'
 import { PostList } from '@/app/(site)/_components/admin/posts/post-list'
 import { BLOG_CATEGORIES } from '@/lib/blog-meta'
-import { requirePostAdmin } from '@/server/modules/posts/posts-admin'
+import { requireSiteAdmin } from '@/server/modules/auth/admin-page'
 import { getManagedPostList } from '@/server/modules/posts/posts.service'
 
 export const metadata: Metadata = { title: '文章管理' }
@@ -14,7 +14,7 @@ export default async function PostsPage({
 }: {
   searchParams: Promise<{ q?: string; status?: string; category?: string; page?: string }>
 }) {
-  await requirePostAdmin()
+  await requireSiteAdmin()
   const params = await searchParams
   const query = (params.q ?? '').slice(0, 240)
   const status = params.status && VALID_STATUSES.has(params.status) ? params.status : 'all'

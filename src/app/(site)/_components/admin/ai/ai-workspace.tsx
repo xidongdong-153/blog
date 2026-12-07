@@ -68,8 +68,8 @@ function getHistoryNavigation() {
 }
 
 function getWorkspaceTab(param: string | null): WorkspaceTab {
-  if (param === 'agents' || param === 'capabilities') return param
-  return param === 'models' || param === 'model' || param === 'images' ? 'models' : 'chat'
+  if (param === 'agents' || param === 'models' || param === 'capabilities') return param
+  return 'chat'
 }
 
 function isWorkspaceLink(url: URL) {
@@ -108,9 +108,7 @@ export function AiWorkspace({
   const [mcpConnections, setMcpConnections] = useState(initialMcpConnections)
   const [skills, setSkills] = useState(initialSkills)
   const [selectedAgent, setSelectedAgent] = useState(() => searchParams.get('agent'))
-  const [selectedModel, setSelectedModel] = useState(() =>
-    tabParam === 'images' ? 'images' : searchParams.get('model'),
-  )
+  const [selectedModel, setSelectedModel] = useState(() => searchParams.get('model'))
   const [requestedAgent, setRequestedAgent] = useState<Selection>()
   const [requestedModel, setRequestedModel] = useState<Selection>()
   const [requestedCapability, setRequestedCapability] = useState<{ section: AiCapabilitySection; nonce: number }>()

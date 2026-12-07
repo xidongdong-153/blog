@@ -9,7 +9,7 @@ import { MdxContent } from '@/app/(site)/_components/blog/mdx-content'
 import { TableOfContents } from '@/app/(site)/_components/blog/toc'
 import { BLOG_CATEGORY_LABELS, calculateReadingTime, extractHeadings, formatDate } from '@/lib/content'
 import { sanitizeCssColor } from '@/lib/utils'
-import { requirePostAdmin } from '@/server/modules/posts/posts-admin'
+import { requireSiteAdmin } from '@/server/modules/auth/admin-page'
 import { validatePostCompilation } from '@/server/modules/posts/posts-compile'
 import { getManagedPost, PostServiceError } from '@/server/modules/posts/posts.service'
 
@@ -22,7 +22,7 @@ export default async function PreviewPostPage({
   params: Promise<{ id: string }>
   searchParams: Promise<{ revision?: string }>
 }) {
-  await requirePostAdmin()
+  await requireSiteAdmin()
   const { id } = await params
   const { revision } = await searchParams
   let post

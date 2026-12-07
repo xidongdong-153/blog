@@ -19,7 +19,7 @@ export const BLOG_SORT_LABELS: Record<BlogSortOrder, string> = {
  */
 export interface BlogPost {
   slug: string
-  /** 评论关联键，未配置时默认使用 slug；文章改名时保留旧 commentKey 可承接历史评论 */
+  /** 评论关联键，当前固定使用文章数据库主键 ID，文章修改地址后仍可承接既有评论 */
   commentKey?: string
   title: string
   description: string
@@ -74,7 +74,7 @@ export async function getAllBlogPostMetadata(): Promise<Omit<BlogPost, 'content'
   return readPublishedPostMetadata()
 }
 
-/** 获取文章实际的评论关联标识（有 commentKey 则取 commentKey，否则取 slug）。 */
+/** 获取文章实际的评论关联标识（优先使用文章数据库主键 commentKey，未传入时回退为 slug）。 */
 export function resolvePostCommentKey(post: Pick<BlogPost, 'commentKey' | 'slug'>): string {
   return post.commentKey || post.slug
 }
@@ -225,11 +225,3 @@ export function extractHeadings(content: string): Heading[] {
 export { BLOG_CATEGORIES, BLOG_CATEGORY_LABELS, calculateReadingTime } from './blog-meta'
 export type { BlogCategory, BlogSortOrder } from './blog-meta'
 export { formatDate, formatRelativeTime } from './date'
-
-/** 首页最近写作时间线日期格式，输出 MM / DD（如 07 / 25）。 */
-export function formatTimelineDate(iso: string): string {
-  const date = new Date(iso)
-  const month = String(date.getUTCMonth() + 1).padStart(2, '0')
-  const day = String(date.getUTCDate()).padStart(2, '0')
-  return `${month} / ${day}`
-}

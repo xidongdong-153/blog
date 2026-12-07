@@ -6,7 +6,7 @@ export { MAX_AI_IMAGE_ALT_LENGTH } from './image-media'
 export const aiImageAltSchema = z.string().trim().min(1, '请填写图片描述').max(MAX_AI_IMAGE_ALT_LENGTH)
 export const aiImageAssetIdSchema = z.string().uuid()
 export function imagePreviewUrl(assetId: string) {
-  return `/api/ai/images/assets/${assetId}/preview`
+  return `/api/ai/assets/${assetId}/preview`
 }
 
 export const AI_IMAGE_PUBLIC_PATH = '/api/media/ai/'

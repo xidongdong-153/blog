@@ -12,7 +12,7 @@ import {
 } from '@/lib/assets'
 import { detectImageMediaType } from '@/lib/image-media'
 import { db } from '@/server/infra/db/client'
-import { requireAiAdmin } from '@/server/modules/auth/admin-middleware'
+import { requireSiteAdmin } from '@/server/modules/auth/admin-middleware'
 import { getSession, isSiteAdmin } from '@/server/modules/auth/auth.service'
 import {
   createRouteErrorHandler,
@@ -64,7 +64,17 @@ export const publicAiAssetsRoute = new Hono()
   .get('/:assetId', (c) => assetResponse(c.req.param('assetId'), c.req.raw.headers))
 
 export const assetsRoute = new Hono()
-  .use('*', requireAiAdmin())
+  .use(
+    '*',
+    requireSiteAdmin({
+      forbiddenMessage: '仅站长可管理素材',
+      errorCodes: {
+        authRequired: 'AI_ASSET_AUTH_REQUIRED',
+        forbidden: 'AI_ASSET_FORBIDDEN',
+        originRejected: 'AI_ASSET_ORIGIN_REJECTED',
+      },
+    }),
+  )
   .onError(
     createRouteErrorHandler({
       logTag: 'Assets',

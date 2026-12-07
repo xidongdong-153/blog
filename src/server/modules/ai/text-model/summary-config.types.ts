@@ -2,42 +2,27 @@ import type { SummaryProtocol, UpstreamModelItem } from '@/server/infra/ai/types
 
 export type { SummaryProtocol, UpstreamModelItem }
 
-export type AiSummaryConfigStatus = 'needs_check' | 'ready'
-
-export interface AiSummaryConfigDto {
-  id: string
-  protocol: SummaryProtocol
-  baseUrl: string
-  modelId: string
-  hasCredential: boolean
-  credentialMask: string | null
-  status: AiSummaryConfigStatus
-  revision: number
-  checkedAt: number | null
-  updatedAt: number
-  masterKeyAvailable: boolean
-}
-
-export interface SaveAiSummaryConfigInput {
-  protocol: SummaryProtocol
-  baseUrl: string
-  modelId: string
-  apiKey?: string
-}
-
-export interface GetAvailableSummaryModelsInput {
-  baseUrl?: string
-  apiKey?: string
-}
+export type AiTextModelStatus = 'needs_check' | 'ready'
 
 export interface AiTextModelAgentReference {
   id: string
   name: string
 }
 
-export interface AiTextModelDto extends AiSummaryConfigDto {
+export interface AiTextModelDto {
+  id: string
   name: string
+  protocol: SummaryProtocol
+  baseUrl: string
+  modelId: string
+  hasCredential: boolean
+  credentialMask: string | null
+  status: AiTextModelStatus
   isDefault: boolean
+  revision: number
+  checkedAt: number | null
+  updatedAt: number
+  masterKeyAvailable: boolean
   references: {
     explicitAgents: AiTextModelAgentReference[]
     followingAgents: AiTextModelAgentReference[]
@@ -50,8 +35,12 @@ export interface AiTextModelListDto {
   masterKeyAvailable: boolean
 }
 
-export interface SaveAiTextModelInput extends SaveAiSummaryConfigInput {
+export interface SaveAiTextModelInput {
   name: string
+  protocol: SummaryProtocol
+  baseUrl: string
+  modelId: string
+  apiKey?: string
 }
 
 export interface UpdateAiTextModelInput extends SaveAiTextModelInput {
@@ -70,7 +59,9 @@ export interface DeleteAiTextModelInput extends SetAiTextModelDefaultInput {
   confirmWithoutReplacement?: boolean
 }
 
-export interface GetAvailableTextModelsInput extends GetAvailableSummaryModelsInput {
+export interface GetAvailableTextModelsInput {
   id?: string
   revision?: number
+  baseUrl?: string
+  apiKey?: string
 }

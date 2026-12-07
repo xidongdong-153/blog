@@ -1,6 +1,4 @@
 interface PageHeaderProps {
-  /** 保留可选属性兼容调用方，当前精简排版不再渲染英文眉标 */
-  eyebrow?: string
   title: string
   description?: string
 }

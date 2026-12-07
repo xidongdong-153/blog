@@ -73,7 +73,7 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
   - `AmbientBackdrop` 接收可选 `color` 或读取 `--page-highlight`，通过 `src/lib/utils.ts` 的 `sanitizeCssColor` 与 `globals.css` 的 `@property` `<color>` 校验双层兜底；文章页与预览页注入 `post.heroColor` 时同样经 `sanitizeCssColor` 过滤。组件在客户端挂载时通过 `mist-texture.ts`（复用 `backdrop-noise.ts` 的随机种子与分形噪声）按随机种子生成四层域扭曲 fBm 不规则雾岚 Alpha 遮罩（`data:image/png`），使用完即释放离屏画布，容器仅在宽高比变化达 20% 以上时防抖重算；四层雾岚与顶部洗墨底光由 CSS `mask-image` 结合 `globals.css` 互质周期关键帧驱动 GPU 合成层呼吸与慢漂，在 `data-backdrop-fx="off"`、专注模式（`data-reader-focus="true"` / `data-writer-focus="true"`）或 `prefers-reduced-motion: reduce` 下自动暂停或定格。
   - `PaperCanvas` 使用 `rock-texture.ts` 绘制双主题岩石细纹：每次挂载生成随机种子，站内跳转、主题切换与尺寸变化保持同一种子；入场或重新开启背景特效时通过 `createRockScene` 预计算矿物纹理并按种子派生的随机节奏（整场包络约 0.75 至 3.6 秒，24 条裂纹按物理弧长各自随机速度、起裂次序与断裂曲线，分支按父裂纹分叉点二分求逆同步起裂）逐帧绘制，生长沿途随裂尖散出柔和粉尘微雾与细粒并缓慢受重力下沉消隐（开启 `prefers-reduced-motion: reduce` 时跳过过程直接定格），全部落定后渲染双主题静态画布并调用 `dispose` 释放离屏材质；背景关闭或页面隐藏时暂停，恢复后从当前进度继续或按需补绘，定格后的防抖 `resize` 直接重绘终态。单画布最多 300 万像素且边长不超过 4096，材质采样最多 80 万像素，绘制失败时保留站点底色；`FxToggle` 与 `PaperCanvas` 共同通过 `readBackdropFxEnabled`、`site-fx-change` 自定义事件及 `storage`（含 `key === null`）保持同标签与跨标签状态一致，配合 `src/app/layout.tsx` 隔离 `try/catch` 的防闪烁脚本同步 `html.dataset.backdropFx`。
   - `PaperSurface` 仅用于需要明确层叠区隔的浮层与弹出面板（`bg-popover`、工位 HUD、移动菜单抽屉等）；公开正文列表、页脚与信息区块不再套用卡片外框。
-- **一级页面标题 `PageHeader`**（`src/app/(site)/_components/site/page-header.tsx`）：接收 `title`、`description`（可选保留 `eyebrow` 参数但不再渲染英文眉标），输出衬线 H1、说明和分隔线，保持 Server Component。
+- **一级页面标题 `PageHeader`**（`src/app/(site)/_components/site/page-header.tsx`）：接收 `title` 和 `description`，输出衬线 H1、说明和分隔线，保持 Server Component。
 - **文章搜索 `BlogSearch`**：接收 RSC 的 `sourceSwitch`、`toolbar`、`sidebar` 和列表 `children`；不把整个页面改成 client，详情见[站内搜索](search.md)。
 - **文章卡片 `PostCard`**（`src/app/(site)/_components/blog/post-card.tsx`）：采用无框发丝线排版（`.ink-row` 悬停竖线与轻右移），标题配备 SVG 动态箭头，分类与标签悬停生长墨线。可选 `hit` prop 接收搜索命中区间，标题按区间高亮，正文命中片段替换摘要位；组件自身不感知搜索状态。
 - **目录导轨 `TableOfContents`**（`src/app/(site)/_components/blog/toc.tsx`、`toc-vein.ts`）：复用 `backdrop-noise.ts` 与背景同源的中点位移分形折线算法，按文章目录哈希生成确定性垂直主脉、H3 收尖分叉支脉与极淡微末暗裂，随真实章节视口位置以 1:1 弧长比例沿石缝渗染松烟墨青，主激活区段与 H2 菱形矿晶高亮，同屏次级章节柔亮提示，入场裂开（约 `560ms`）及跨章/点击跳转时轻散矿物微尘，动画与渗墨落定后自动停止 RAF 零空转；同步响应双主题、`FxToggle`（`data-backdrop-fx="off"`）与 `prefers-reduced-motion`。桌面端使用 `no-scrollbar` 隐藏原生滚动条并在溢出端施加 `18px` 渐隐遮罩，开启 `showRailTools` 时附带锁定 `h-7` 高度的刊头（目录与等宽百分比）、`border-t border-hair` 分隔线及无框文字操作栏（`专注 / 退出 · 复制 · 评论` 与滚过 4% 淡入的 `↑ 顶部`）。开启专注阅读（或无标题文章）时，垂直目录通过 CSS Grid `0fr` 与交错位移平滑折叠（附 `inert`），同时展开 `22px` 高的横向分形青脉（`buildHorizontalVeinGeometry` / `renderHorizontalVein`）与按相邻中点无缝划分的 H2 矿晶热点按钮，悬停或聚焦矿晶时在刊头双层绝对定位槽内叠化预览章名（不改变行高、零间隙抖动）并支持点击直达，整条紧凑栏降为 75% 透明度并在悬停或聚焦时恢复。移动端 `FloatingActionGroup` 抽屉（`z-[80]`）传入 `inDrawer` 复用垂直青脉目录列表。
@@ -88,13 +88,13 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
 参考 `src/app/(site)/blog/[slug]/page.tsx` 的完整结构：
 
 - 文章、标签及聚合页使用 `dynamic = 'force-dynamic'`，支持数据库运行时新增内容。
-- 不在构建时枚举文章或标签；公开数据只来自已发布快照。笔记继续静态生成。
+- 不在构建时枚举文章、笔记或标签；文章与笔记公开页面均使用 `dynamic = 'force-dynamic'` 从数据库动态读取。
 - `generateMetadata` 读单条数据生成 title / description。
 - Next.js 16 的 `params` 是 Promise，取值要 `await`。
 
 ## draft 过滤
 
-博文公开查询在 service 层只返回已发布快照，详情也不能直接访问草稿。管理读取必须走站长鉴权。笔记保留原有文件 draft 过滤。
+博文公开查询在 service 层只返回已发布快照，笔记公开查询只返回 `draft = false` 记录，详情页均不能直接访问草稿。管理读取必须走站长鉴权。
 
 ## MDX 渲染
 
@@ -129,7 +129,7 @@ MDX 渲染走异步 RSC（`mdx-content.tsx` 的 `compileMDX`），不需要 clie
   - 层级结构：顶级评论与平铺单层回复；回复回复时通过 `replyToId` 提示被回复人，不产生多级缩进。
   - 排序规则：默认置顶优先且时间倒序，最新模式纯倒序，最早模式正序；讨论下的回复始终按时间正序。
   - 容错与限制：评论去除首尾空白后限制 1 至 1000 字；支持软删除占位。
-- **客户端依赖边界**：评论等 client component 不直接 import `src/lib/content.ts`，因为该模块包含 `node:fs` 内容读取逻辑，会被 Turbopack 尝试打进浏览器包。客户端需要日期格式化时使用无 Node 依赖的 `src/lib/date.ts`，需要分类标签或阅读时间时使用 `src/lib/blog-meta.ts`；内容层从这两个文件 re-export，服务端页面仍可从 `src/lib/content.ts` 引用。
+- **客户端依赖边界**：评论等 client component 不直接 import `src/lib/content.ts`，因为该模块导入了服务端数据库与服务模块（`posts.service` / `notes.service`），会被 Turbopack 尝试打进浏览器包。客户端需要日期格式化时使用无 Node 依赖的 `src/lib/date.ts`，需要分类标签或阅读时间时使用 `src/lib/blog-meta.ts`；内容层从这两个文件 re-export，服务端页面仍可从 `src/lib/content.ts` 引用。
 - **邮件提醒与安全管理**：
   - 新评论触发 Resend 邮件投递至 `ADMIN_EMAIL`，包含 7 天有效期的一次性删除链接。
   - 确认页（`/comments/delete`）GET 只读，POST 经 SHA-256 哈希比对后执行软删除并销毁凭证。

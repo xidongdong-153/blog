@@ -24,7 +24,6 @@ paths:
 | 文章列表 / 详情 / 标签 / 归档                              | 已实现 | `src/app/(site)/blog/`                                                                                                                                                                                           |
 | 文章主题分类与多维时间排序                                 | 已实现 | `src/lib/content.ts`、`src/app/(site)/blog/`、`src/app/(site)/_components/blog/`                                                                                                                                 |
 | AI 文章来源标记与主列表 / 搜索过滤                         | 已实现 | `src/lib/content.ts`、`src/lib/blog-meta.ts`、`src/app/(site)/_components/blog/`                                                                                                                                 |
-| 本地 MDX 草稿（通过后台导入）                              | 已实现 | `src/server/modules/posts/posts-transfer.ts`；本地可选 `content/drafts/`（Git 忽略），外部写作技能另行核对                                                                                                       |
 | 文章目录 TOC（青脉裂隙与滚动渗墨高亮）                     | 已实现 | `src/app/(site)/_components/blog/toc.tsx`、`src/app/(site)/_components/blog/toc-vein.ts`                                                                                                                         |
 | 详情页右侧粘性 TOC 侧栏与无框进度操作栏                    | 已实现 | `src/app/(site)/blog/[slug]/page.tsx`、`src/app/(site)/_components/blog/toc.tsx`、`toc-vein.ts`                                                                                                                  |
 | Hero 图 + 更新日期                                         | 已实现 | `src/lib/content.ts`、`src/app/(site)/blog/[slug]/page.tsx`                                                                                                                                                      |
@@ -79,10 +78,8 @@ paths:
 
 评论配置与状态见[组件规范](components.md)；活动服务配置及验证边界见[活动规范](presence.md)。已实现不代表外部服务当前在线。
 
-## 来源与待核对项
-
-AI 来源过滤、五页视觉统一与无标签单列的原任务未全部归档，但对应约定已进入当前源码和本文，不迁入任务状态机。原需求与记录可按[迁移来源](index.md#迁移来源)中的 Git 版本追溯，不继承历史发布授权。
+## 待核对项
 
 - OG 图自动生成仍按原清单保留为未开始，不从已有 metadata 推断已经实现。
-- 外部 `xdd-blog-writing` 技能在原任务中有交付记录，本轮未核对安装和当前可用性；本地草稿现在通过后台导入，不再移动到 content/blog 上线。
+- 外部 `xdd-blog-writing` 技能本轮未核对安装和当前可用性。
 - 文章列表间隔的设计约定与源码偏差见[搜索文档](search.md#已确认约定与现状差异)，本次不修改业务样式或替换设计决定。

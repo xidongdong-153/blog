@@ -10,7 +10,7 @@ import { posts } from '@/server/infra/db/schema/posts'
 import {
   classifyAiError,
   createDefaultTextModel,
-  getReadySummaryConfig,
+  getReadyTextModelConfig,
 } from '@/server/modules/ai/text-model/text-model.service'
 import { postDraftTool } from './posts-draft.tool'
 
@@ -93,7 +93,7 @@ async function generatePostDraftWithinDeadline(
   configSnapshot?: ReadySummaryConfig,
 ): Promise<GeneratedPostDraft> {
   checkAborted(signal)
-  const config = configSnapshot ?? (await getReadySummaryConfig(database))
+  const config = configSnapshot ?? (await getReadyTextModelConfig(null, database))
   checkAborted(signal)
   if (!config) throw new PostDraftServiceError(400, '请先在 AI 中配置并启用模型', 'AI_MODEL_NOT_READY')
 

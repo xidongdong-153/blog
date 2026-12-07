@@ -4,7 +4,7 @@ import type { AuthSession } from '@/server/modules/auth/auth.service'
 import { Hono } from 'hono'
 import { z } from 'zod/v3'
 import { MAX_IMPORT_BYTES, MAX_POST_BYTES } from '@/lib/posts'
-import { getReadySummaryConfig } from '@/server/modules/ai/text-model/text-model.service'
+import { getReadyTextModelConfig } from '@/server/modules/ai/text-model/text-model.service'
 import { requireSiteAdmin } from '@/server/modules/auth/admin-middleware'
 import {
   createRouteErrorHandler,
@@ -189,7 +189,7 @@ export function createPostsRoute(
     const { id, slug, published } = await getManagedPost(c.req.param('id'), database)
     if (!published) throw new PostServiceError(400, '请先发布文章')
     if (published.disableAiSummary) throw new PostServiceError(400, '此文章已关闭 AI 摘要')
-    const config = await getReadySummaryConfig(database)
+    const config = await getReadyTextModelConfig(null, database)
     if (!config) throw new PostDraftServiceError(400, '请先在 AI 中配置并启用模型', 'AI_MODEL_NOT_READY')
     await generateSummaryForPost({ id, slug, content: published.content }, config, {
       database,

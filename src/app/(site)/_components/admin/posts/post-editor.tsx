@@ -122,7 +122,6 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
     JSON.stringify(initial ? { slug: initial.slug, document: initial.document } : createEmptyPost()),
   )
   const [lastSavedClock, setLastSavedClock] = useState<string | null>(null)
-  const [tagsText, setTagsText] = useState(initial?.document.tags.join(', ') ?? '')
   const [operation, setOperation] = useState<'save' | 'preview' | 'publish' | 'generate' | null>(null)
   const [generateOpen, setGenerateOpen] = useState(false)
   const [confirmPublish, setConfirmPublish] = useState(false)
@@ -292,7 +291,6 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
       : await postRequest<ManagedPost>('', 'POST', body)
     setRecord(result)
     setInput({ slug: result.slug, document: result.document })
-    setTagsText(result.document.tags.join(', '))
     setSavedInput(JSON.stringify({ slug: result.slug, document: result.document }))
     setLastSavedClock(formatSavedClock(new Date()))
     if (!record) {
@@ -322,7 +320,6 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
           aiGenerated: true,
         },
       }))
-      setTagsText(document.tags.join(', '))
       toast.success('初稿已填入，请检查后保存')
     } finally {
       busyRef.current = false
@@ -1216,14 +1213,11 @@ export function PostEditor({ initial, availableTags = [] }: { initial?: ManagedP
           slug={input.slug}
           slugLocked={Boolean(record?.slugLocked)}
           document={doc}
-          tagsText={tagsText}
           availableTags={availableTags}
           busy={busy}
           focusTargetRequest={focusTargetRequest}
           onSlugChange={(value) => setInput((current) => ({ ...current, slug: value }))}
           onDocumentChange={setDocument}
-          onTagsTextChange={setTagsText}
-          onClose={() => setInspectorOpen(false)}
         />
       </SideDrawer>
 

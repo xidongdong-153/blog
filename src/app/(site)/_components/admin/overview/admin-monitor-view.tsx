@@ -380,7 +380,7 @@ export function AdminMonitorView({
                     </td>
                     <td className="px-5 py-3 text-right whitespace-nowrap">
                       <Link
-                        href="/admin/ai?tab=images"
+                        href="/admin/ai?tab=models&model=images"
                         className="inline-flex items-center whitespace-nowrap font-medium text-primary underline-offset-4 hover:underline"
                       >
                         前往配置 →

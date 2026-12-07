@@ -25,7 +25,7 @@ import {
   resetAiAgent,
   saveAiAgent,
 } from './agent-config.service'
-import { findBuiltInAgent, getAgentTools } from './agent-definition'
+import { getAgentTools } from './agent-definition'
 
 const chatRequestSchema = z
   .object({
@@ -82,14 +82,12 @@ export function createAgentsRoute<ToolId extends string>(
 ) {
   const route = new Hono()
   const { database } = options
-  const canonicalId = (id: string) => findBuiltInAgent(registry, id)?.defaults.id ?? id
-  const startChat = async (c: Context, pathAgentId?: string) => {
+  const startChat = async (c: Context, agentId: string) => {
     const input = await readRequestWithMcpPayload(c, aiChatRequestWithoutMcpPayload)
     const parsed = chatRequestSchema.safeParse(input)
     if (!parsed.success) throw new AiAgentServiceError('AI_INVALID_REQUEST', '对话请求格式无效')
     const { agentId: bodyAgentId, messages, modelConfigId } = parsed.data
-    const agentId = pathAgentId ?? bodyAgentId
-    if (!agentId || (bodyAgentId && canonicalId(bodyAgentId) !== canonicalId(agentId))) {
+    if (bodyAgentId && bodyAgentId !== agentId) {
       throw new AiAgentServiceError('AI_INVALID_REQUEST', '请选择本轮对话的 Agent')
     }
     return chatWithAgent(registry, agentId, messages, { database, signal: c.req.raw.signal, modelConfigId })
@@ -151,7 +149,6 @@ export function createAgentsRoute<ToolId extends string>(
     return jsonSuccess(c, deleted)
   })
   route.get('/tools', (c) => jsonSuccess(c, getAgentTools(registry.custom)))
-  route.post('/agents/chat', (c) => startChat(c))
   route.post('/agents/:agentId/chat', (c) => startChat(c, c.req.param('agentId')))
   route.all('/agents/*', (c) => jsonFailure(c, 'Agent 不存在', 404, 'AI_AGENT_NOT_FOUND'))
   return route

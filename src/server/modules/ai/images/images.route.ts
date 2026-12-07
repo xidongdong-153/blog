@@ -2,7 +2,7 @@ import type { ContentfulStatusCode } from 'hono/utils/http-status'
 import { Hono } from 'hono'
 import { CredentialCryptoError } from '@/server/infra/ai/credential-crypto'
 import { SummaryModelError } from '@/server/infra/ai/summary-model'
-import { requireAiAdmin } from '@/server/modules/ai/shared/admin-middleware'
+import { requireAiAdmin } from '@/server/modules/auth/admin-middleware'
 import { createRouteErrorHandler, jsonSuccess, readJsonBody } from '@/server/shared/http'
 import {
   AiImageError,

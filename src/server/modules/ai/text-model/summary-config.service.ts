@@ -1,11 +1,8 @@
 import type {
-  AiSummaryConfigDto,
   AiTextModelDto,
   AiTextModelListDto,
   DeleteAiTextModelInput,
-  GetAvailableSummaryModelsInput,
   GetAvailableTextModelsInput,
-  SaveAiSummaryConfigInput,
   SaveAiTextModelInput,
   SetAiTextModelDefaultInput,
   UpdateAiTextModelInput,
@@ -103,19 +100,29 @@ function hasSameOrigin(first: string, second: string) {
   }
 }
 
-function toSummaryDto(record: AiSummaryConfigRecord, masterKeyAvailable: boolean): AiSummaryConfigDto {
+function toTextModelDto(
+  record: AiSummaryConfigRecord,
+  bindings: AgentBindings,
+  masterKeyAvailable: boolean,
+): AiTextModelDto {
   return {
     id: record.id,
+    name: record.name,
     protocol: record.protocol as SummaryProtocol,
     baseUrl: record.baseUrl,
     modelId: record.modelId,
     hasCredential: Boolean(getEncryptedCredential(record)),
     credentialMask: record.credentialMask,
     status: record.status === 'ready' ? 'ready' : 'needs_check',
+    isDefault: record.isDefault,
     revision: record.revision,
     checkedAt: record.checkedAt?.getTime() ?? null,
     updatedAt: record.updatedAt.getTime(),
     masterKeyAvailable,
+    references: {
+      explicitAgents: getAgentReferences(bindings, record.id),
+      followingAgents: record.isDefault ? getAgentReferences(bindings, null) : [],
+    },
   }
 }
 
@@ -144,22 +151,6 @@ function withBuiltInAgent(bindings: AgentBindings): AgentBindings {
 
 function getAgentReferences(bindings: AgentBindings, modelConfigId: string | null) {
   return bindings.filter((binding) => binding.modelConfigId === modelConfigId).map(({ id, name }) => ({ id, name }))
-}
-
-function toTextModelDto(
-  record: AiSummaryConfigRecord,
-  bindings: AgentBindings,
-  masterKeyAvailable: boolean,
-): AiTextModelDto {
-  return {
-    ...toSummaryDto(record, masterKeyAvailable),
-    name: record.name,
-    isDefault: record.isDefault,
-    references: {
-      explicitAgents: getAgentReferences(bindings, record.id),
-      followingAgents: record.isDefault ? getAgentReferences(bindings, null) : [],
-    },
-  }
 }
 
 async function describeModel(record: AiSummaryConfigRecord, options?: ConfigOptions) {
@@ -214,7 +205,7 @@ async function runWriteTransaction<T>(database: AppDatabase, operation: (tx: Mod
   }
 }
 
-async function normalizeModelFields(input: SaveAiSummaryConfigInput) {
+async function normalizeModelFields(input: SaveAiTextModelInput) {
   if (!isSupportedProtocol(input.protocol)) throw new AiSummaryConfigError('INVALID_INPUT', '文本模型协议无效')
   const modelId = input.modelId.trim()
   if (!modelId) throw new AiSummaryConfigError('INVALID_INPUT', '模型 ID 不能为空')
@@ -240,7 +231,7 @@ function modelCredentialFields(
   baseUrl: string,
   apiKey?: string,
   record?: AiSummaryConfigRecord,
-  options?: { masterKeyOverride?: string; legacy?: boolean },
+  options?: { masterKeyOverride?: string },
 ) {
   const newKey = apiKey?.trim()
   if (newKey) {
@@ -256,7 +247,6 @@ function modelCredentialFields(
   const saved = getEncryptedCredential(record)
   if (!record || !saved) return emptyCredential
   if (!hasSameOrigin(record.baseUrl, baseUrl)) {
-    if (options?.legacy) return emptyCredential
     throw new AiSummaryConfigError('NO_CREDENTIAL', '更换服务来源时，请填写新服务的 API Key')
   }
   return {
@@ -362,7 +352,7 @@ export async function clearAiTextModelCredential(id: string, revision: number, o
 }
 
 async function fetchModelList(
-  input: GetAvailableSummaryModelsInput,
+  input: GetAvailableTextModelsInput,
   saved?: AiSummaryConfigRecord,
   options?: ConfigOptions,
 ) {
@@ -490,47 +480,9 @@ export async function deleteAiTextModel(id: string, input: DeleteAiTextModelInpu
   })
 }
 
-/** The legacy summary API operates on the current global default. */
-export async function getAiSummaryConfig(options?: ConfigOptions): Promise<AiSummaryConfigDto | null> {
+export async function getDefaultAiTextModel(options?: ConfigOptions): Promise<AiTextModelDto | null> {
   const record = await readModel(options?.database ?? defaultDb, null)
-  return record ? toSummaryDto(record, isAiMasterKeyAvailable(options?.masterKeyOverride)) : null
-}
-
-export async function saveAiSummaryConfig(
-  input: SaveAiSummaryConfigInput,
-  options?: ConfigOptions,
-): Promise<AiSummaryConfigDto> {
-  const database = options?.database ?? defaultDb
-  const fields = await normalizeModelFields(input)
-  const record = await runWriteTransaction(database, async (tx) => {
-    const current = await readModel(tx, null)
-    const credential = modelCredentialFields(fields.baseUrl, input.apiKey, current, { ...options, legacy: true })
-    const values = { ...fields, ...credential, status: 'needs_check', checkedAt: null }
-    if (current) return updateModelRecord(tx, current, values)
-
-    const now = new Date()
-    const [saved] = await tx
-      .insert(aiSummaryConfig)
-      .values({ ...values, id: randomUUID(), name: '默认模型', isDefault: true, createdAt: now, updatedAt: now })
-      .returning()
-    return saved
-  })
-  return toSummaryDto(record, isAiMasterKeyAvailable(options?.masterKeyOverride))
-}
-
-export async function clearAiSummaryCredential(options?: ConfigOptions): Promise<AiSummaryConfigDto> {
-  const record = await clearCredential(null, undefined, options?.database ?? defaultDb)
-  return toSummaryDto(record, isAiMasterKeyAvailable(options?.masterKeyOverride))
-}
-
-export async function checkAndEnableAiSummaryConfig(options?: ConfigOptions): Promise<AiSummaryConfigDto> {
-  const record = await checkModel(null, undefined, options)
-  return toSummaryDto(record, isAiMasterKeyAvailable(options?.masterKeyOverride))
-}
-
-export async function getAvailableSummaryModels(input: GetAvailableSummaryModelsInput = {}, options?: ConfigOptions) {
-  const saved = await readModel(options?.database ?? defaultDb, null)
-  return fetchModelList(input, saved, options)
+  return record ? describeModel(record, options) : null
 }
 
 export async function getReadyTextModelConfig(
@@ -556,8 +508,4 @@ export async function getReadyTextModelConfig(
     if (error instanceof CredentialCryptoError) return null
     throw error
   }
-}
-
-export function getReadySummaryConfig(database: ReadDatabase = defaultDb, options?: { masterKeyOverride?: string }) {
-  return getReadyTextModelConfig(null, database, options)
 }

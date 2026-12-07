@@ -71,19 +71,15 @@ export function PostPropertiesPanel({
   focusTargetRequest,
   onSlugChange,
   onDocumentChange,
-  onTagsTextChange,
 }: {
   slug: string
   slugLocked: boolean
   document: PostDocument
-  tagsText?: string
   availableTags?: string[]
   busy: boolean
   focusTargetRequest?: { targetId: string; nonce: number } | null
   onSlugChange: (value: string) => void
   onDocumentChange: <K extends keyof PostDocument>(field: K, value: PostDocument[K]) => void
-  onTagsTextChange: (value: string) => void
-  onClose?: () => void
 }) {
   const [failedThumb, setFailedThumb] = useState('')
   const [tagDraft, setTagDraft] = useState('')
@@ -136,7 +132,6 @@ export function PostPropertiesPanel({
   function updateTags(nextTags: string[]) {
     const unique = [...new Set(nextTags.map((tag) => tag.trim().slice(0, 60)).filter(Boolean))].slice(0, 30)
     onDocumentChange('tags', unique)
-    onTagsTextChange(unique.join(', '))
   }
 
   function commitTagDraft(raw = tagDraft) {

@@ -29,7 +29,6 @@ export interface AgentDefinition<
   AgentId extends string = string,
 > extends AgentCapabilities<ToolId> {
   defaults: AiAgentDto<ToolId, AgentId>
-  aliases?: readonly string[]
 }
 
 export interface AgentRegistry<ToolId extends string = string> {
@@ -38,7 +37,7 @@ export interface AgentRegistry<ToolId extends string = string> {
 }
 
 export function findBuiltInAgent<ToolId extends string>(registry: AgentRegistry<ToolId>, id: string) {
-  return registry.builtIns.find((definition) => definition.defaults.id === id || definition.aliases?.includes(id))
+  return registry.builtIns.find((definition) => definition.defaults.id === id)
 }
 
 export function getAgentTools<ToolId extends string>(capabilities: AgentCapabilities<ToolId>): AiToolDto<ToolId>[] {

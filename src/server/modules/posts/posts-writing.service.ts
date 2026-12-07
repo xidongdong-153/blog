@@ -6,7 +6,7 @@ import { MAX_POST_BYTES, postDocumentSchema } from '@/lib/posts'
 import {
   classifyAiError,
   createDefaultTextModel,
-  getReadySummaryConfig,
+  getReadyTextModelConfig,
 } from '@/server/modules/ai/text-model/text-model.service'
 import { generateSummaryText } from './posts-summary.service'
 
@@ -124,7 +124,7 @@ export async function generatePostWritingAssistance(
     throw new PostWritingServiceError(400, '请选择包含正文的有效范围', 'POST_INVALID_INPUT')
   }
 
-  const config = await getReadySummaryConfig(options.database)
+  const config = await getReadyTextModelConfig(null, options.database)
   if (!config) throw new PostWritingServiceError(400, '请先在 AI 中配置并启用模型', 'AI_MODEL_NOT_READY')
   try {
     if (request.action === 'summary') {

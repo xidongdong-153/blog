@@ -3,7 +3,6 @@ import type { AiAgentDto, AiAgentFields } from '@/lib/ai-agent'
 import type { AppDatabase } from '@/server/infra/db/client'
 import { randomUUID } from 'node:crypto'
 import { and, asc, eq, inArray, sql } from 'drizzle-orm'
-import { z } from 'zod/v3'
 import { aiAgentRevisionSchema, createAiAgentFieldsSchema, MAX_AI_AGENT_NAME_LENGTH } from '@/lib/ai-agent'
 import { db as defaultDb } from '@/server/infra/db/client'
 import { aiAgentConfigs, aiMcpConnections, aiSkills, aiSummaryConfig } from '@/server/infra/db/schema/ai'
@@ -24,10 +23,6 @@ function revisionConflict() {
 
 function invalidConfig() {
   return new AiAgentServiceError('AI_INVALID_CONFIG', 'Agent 配置无效，请检查名称、提示词、模型和工具选项')
-}
-
-function compatibleAgentFieldsSchema<ToolId extends string>(toolIds: readonly ToolId[]) {
-  return createAiAgentFieldsSchema(toolIds).partial({ webSearchEnabled: true, mcpConnectionIds: true, skillIds: true })
 }
 
 function restrictTools<ToolId extends string>(toolIds: string[], capabilities: AgentCapabilities<ToolId>): ToolId[] {
@@ -195,15 +190,9 @@ export async function createAiAgent<ToolId extends string>(
   input: unknown,
   database: AppDatabase = defaultDb,
 ) {
-  const parsed = compatibleAgentFieldsSchema(registry.custom.tools.map(({ id }) => id)).safeParse(input)
+  const parsed = createAiAgentFieldsSchema(registry.custom.tools.map(({ id }) => id)).safeParse(input)
   if (!parsed.success) throw invalidConfig()
-  const agent = newCustomAgent({
-    ...parsed.data,
-    webSearchEnabled: parsed.data.webSearchEnabled ?? false,
-    mcpConnectionIds: parsed.data.mcpConnectionIds ?? [],
-    skillIds: parsed.data.skillIds ?? [],
-  })
-  return mutateAgent(database, (tx) => writeAgent(tx, agent))
+  return mutateAgent(database, (tx) => writeAgent(tx, newCustomAgent(parsed.data)))
 }
 
 export async function saveAiAgent<ToolId extends string>(
@@ -214,34 +203,14 @@ export async function saveAiAgent<ToolId extends string>(
 ) {
   return mutateAgent(database, async (tx) => {
     const { agent, capabilities } = await resolveAiAgent(registry, id, tx)
-    const fieldsSchema = compatibleAgentFieldsSchema(capabilities.tools.map(({ id }) => id))
+    const fieldsSchema = createAiAgentFieldsSchema(capabilities.tools.map(({ id }) => id))
     const parsed = fieldsSchema.extend(aiAgentRevisionSchema.shape).safeParse(input)
-    if (parsed.success) {
-      if (parsed.data.revision !== agent.revision) throw revisionConflict()
-      if (agent.isBuiltIn && parsed.data.name !== agent.name) {
-        throw new AiAgentServiceError('AI_AGENT_NAME_LOCKED', '内置 Agent 名称不可修改')
-      }
-      const { webSearchEnabled, mcpConnectionIds, skillIds, ...fields } = parsed.data
-      return writeAgent(tx, {
-        ...agent,
-        ...fields,
-        webSearchEnabled: webSearchEnabled ?? agent.webSearchEnabled,
-        mcpConnectionIds: mcpConnectionIds ?? agent.mcpConnectionIds,
-        skillIds: skillIds ?? agent.skillIds,
-      })
+    if (!parsed.success) throw invalidConfig()
+    if (parsed.data.revision !== agent.revision) throw revisionConflict()
+    if (agent.isBuiltIn && parsed.data.name !== agent.name) {
+      throw new AiAgentServiceError('AI_AGENT_NAME_LOCKED', '内置 Agent 名称不可修改')
     }
-
-    if (!agent.isBuiltIn) throw invalidConfig()
-    // 旧文章 Agent 请求中的 default 表示跟随全局默认。
-    const legacy = fieldsSchema
-      .pick({ systemPrompt: true, toolIds: true })
-      .extend({ ...aiAgentRevisionSchema.shape, modelConfigId: z.literal('default') })
-      .safeParse(input)
-    if (!legacy.success) throw invalidConfig()
-    if (legacy.data.revision !== agent.revision) throw revisionConflict()
-    const { systemPrompt, toolIds } = legacy.data
-    const saved = await writeAgent(tx, { ...agent, modelConfigId: null, systemPrompt, toolIds })
-    return { ...saved, modelConfigId: legacy.data.modelConfigId }
+    return writeAgent(tx, { ...agent, ...parsed.data })
   })
 }
 

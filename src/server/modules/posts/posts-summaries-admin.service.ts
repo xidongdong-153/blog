@@ -2,7 +2,7 @@ import type { AppDatabase } from '@/server/infra/db/client'
 import { desc, eq } from 'drizzle-orm'
 import { db as defaultDb } from '@/server/infra/db/client'
 import { articleSummaries } from '@/server/infra/db/schema/posts'
-import { classifyAiError, getReadySummaryConfig } from '@/server/modules/ai/text-model/text-model.service'
+import { classifyAiError, getReadyTextModelConfig } from '@/server/modules/ai/text-model/text-model.service'
 import { recordSystemLog } from '@/server/modules/system/system-log.service'
 import { computeArticleContentHash, getArticleSummaryBySlug } from './posts-summary-cache'
 import { generateSummaryForPost } from './posts-summary.service'
@@ -112,7 +112,7 @@ export async function getAdminSummaryOverview(
   const [publishedPosts, summaryRows, readyConfig] = await Promise.all([
     listPublishedPosts(database),
     database.select().from(articleSummaries).orderBy(desc(articleSummaries.updatedAt)),
-    getReadySummaryConfig(database),
+    getReadyTextModelConfig(null, database),
   ])
 
   const summaryBySlug = new Map(summaryRows.map((row) => [row.slug, row]))
@@ -212,7 +212,7 @@ export async function syncAdminSummaries(
 ): Promise<AdminSummarySyncResult> {
   const database = options.database ?? defaultDb
   const publishedPosts = await listPublishedPosts(database)
-  const config = await getReadySummaryConfig(database)
+  const config = await getReadyTextModelConfig(null, database)
 
   const result: AdminSummarySyncResult = {
     total: publishedPosts.length,
@@ -330,7 +330,7 @@ export async function generateSinglePostSummary(
     throw new SummaryAdminServiceError(400, '此文章已关闭 AI 摘要', 'SUMMARY_DISABLED')
   }
 
-  const config = await getReadySummaryConfig(database)
+  const config = await getReadyTextModelConfig(null, database)
   if (!config) {
     throw new SummaryAdminServiceError(400, '文本模型未就绪，请先在 AI 配置中启用文本模型', 'AI_MODEL_NOT_READY')
   }

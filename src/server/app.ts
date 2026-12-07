@@ -55,7 +55,6 @@ export function createApp() {
     .route('/auth', authRoute)
     .route('/ai', summaryConfigRoute)
     .route('/ai/assets', assetsRoute)
-    .route('/ai/images/assets', assetsRoute)
     .route('/ai/images', imagesRoute)
     .route('/media/ai', publicAiAssetsRoute)
     .route('/ai', aiCapabilitiesRoute)

@@ -24,7 +24,6 @@ flowchart TD
   Content --> Services["业务 Service"]
   Pages --> Services
   API --> Services
-  Content --> Notes["本地笔记"]
   Services --> DB["libSQL / Turso"]
   Services --> Infra["AI、邮件、Mac 活动服务"]
 ```
@@ -48,12 +47,10 @@ flowchart TD
 | `src/lib/`                           | 内容读取、浏览器可用 Schema、日期、搜索与协议等入口                                                                                  |
 | `src/site.config.ts`                 | 站点标题、导航、社交链接与正式域名                                                                                                   |
 | `src/profile.config.ts`              | 个人简介、技术栈、经历与教育                                                                                                         |
-| `content/notes/<slug>.md`            | 本地笔记；目录不存在时读取空列表                                                                                                     |
-| `content/drafts/`                    | 可选本地草稿，被 Git 忽略，不是公开内容源                                                                                            |
 | `scripts/`                           | 数据库连通性检查与 Docker 发布脚本                                                                                                   |
 | `docs/`                              | 本项目的主题文档与索引                                                                                                               |
 
-`content/blog/<slug>/post.mdx` 已不是线上内容源；本地文章通过后台导入为工作稿。编辑和发布契约见[内容管理](content.md)。笔记路径由 `process.cwd()` 锚定仓库根，不随源码目录移动。
+文章与笔记的存储、编辑与导入导出契约见[内容管理](content.md)。
 
 `src/app/` 还包含根布局、字体加载、全局样式、not-found、sitemap、robots 和 RSS。字体文件位于 `src/app/fonts/`。路径别名 `@/*` 指向 `src/`。
 

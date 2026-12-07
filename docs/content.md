@@ -1,20 +1,23 @@
 ---
-description: '文章工作稿与公开快照、MDX 编辑、AI 写作、导入导出与本地笔记'
+description: '文章工作稿与公开快照、MDX 编辑、AI 写作、导入导出与数据库笔记'
 status: implemented
 paths:
   - 'src/lib/content.ts'
   - 'src/lib/posts.ts'
+  - 'src/lib/notes.ts'
   - 'src/lib/date.ts'
   - 'src/lib/blog-meta.ts'
   - 'src/server/modules/posts/**'
+  - 'src/server/modules/notes/**'
   - 'src/app/(admin)/admin/posts/**'
+  - 'src/app/(admin)/admin/notes/**'
   - 'src/app/(site)/_components/admin/posts/**'
-  - 'content/notes/**'
+  - 'src/app/(site)/_components/admin/notes/**'
 ---
 
 # 内容管理
 
-博文存入数据库，笔记保留本地文件。公开页面通过 `src/lib/content.ts` 读取；写入、管理和导入导出由 `src/server/modules/posts/` 负责。浏览器可用的文章输入类型和 Zod 校验在 `src/lib/posts.ts`，客户端不能值导入数据库或文件读取模块。
+博文与笔记均存入数据库。公开页面通过 `src/lib/content.ts` 读取；文章写入、管理和导入导出由 `src/server/modules/posts/` 负责，笔记由 `src/server/modules/notes/` 负责。浏览器可用的输入类型和 Zod 校验分别在 `src/lib/posts.ts` 和 `src/lib/notes.ts`，客户端不能值导入数据库或服务端模块。
 
 ## 博文存储与发布
 
@@ -25,7 +28,6 @@ paths:
 - 撤回取消公开快照，保留工作稿和评论；永久删除在事务内清理文章、关联评论和摘要。
 - 文章首次发布后锁定 slug。评论的 `targetKey` 使用文章 ID，公开组件仍传 slug，由服务端解析稳定键。
 - 新文章、更新、撤回不需要代码构建。文章相关公开页面采用动态 SSR，读取只做 React 单请求去重；RSS 不使用长期公开缓存。
-- `content/blog/` 不再是线上内容源。可在本地撰写 MDX，再由后台导入为草稿。
 
 ## 字段与限制
 
@@ -42,7 +44,7 @@ paths:
 | heroColor                      | 空字符串或 3/6 位十六进制色值                                              |
 | aiGenerated / disableAiSummary | 布尔值，缺省 false；错误类型拒绝写入                                       |
 
-新增内容表时间存 ISO 字符串。组件显示日期调用 `formatDate`，首页短日期调用 `formatTimelineDate`，均按 UTC 渲染。
+新增内容表时间存 ISO 字符串。组件显示日期调用 `formatDate`，均按 UTC 渲染。
 
 ## 编辑、预览与 MDX
 
@@ -79,7 +81,6 @@ MDX 允许 Markdown、预设 HTML 元素和现有 Callout、Collapse、Video；�
 - 导入只创建草稿，不信任文件中的发布状态。先预检，再确认写入；重名不能自动覆盖，批量写入失败整体回滚。
 - 单次最多 100 篇，文件及解压后总量均不超过 20 MiB。ZIP 拒绝非法路径、链接、重复条目及非内容文件；不解压到项目目录、不自动抓取外链。
 - YAML 使用不自动转换日期的 schema，避免将 2026-02-30 静默转成其他日期。导出再导入应保持正文字符、标签、日期和 AI 开关一致。
-- 本地 AI 草稿仍可保留在被忽略的 `content/drafts/`，发布时通过后台导入。旧写作工具若假定移入 content/blog 即可上线，需要按本契约调整。
 
 ## 来源与搜索
 
@@ -89,12 +90,11 @@ MDX 允许 Markdown、预设 HTML 元素和现有 Callout、Collapse、Video；�
 
 ## 笔记
 
-`content/notes/<slug>.md` 仍由文件名确定 URL。读取 title、date、description、tags、draft、content，并要求 status 为 in-progress / incomplete / ready / archived。标题或日期缺失、状态非法时读取报错，错误包含路径。
-
-当前仓库没有 `content/notes/` 源文件；目录不存在时读取层返回空列表，因此该源码范围的文档诊断会提示未匹配。
-
-笔记保留原日期解析和 draft 语义，本次不迁移数据库、不新增笔记后台。不能将其宽松日期解析作为博文写入校验规则。
+- `site_notes` 保存笔记稳定 ID、唯一 `slug`、标题（非空，最多 240 字符）、简介（最多 1000 字符）、日期（合法 `YYYY-MM-DD`）、进度状态（`in-progress` / `incomplete` / `ready` / `archived`）、标签（最多 30 项）、`draft` 开关、Markdown/MDX 正文（UTF-8 不超过 1 MiB）以及 ISO 创建和更新时间。校验规则见 [notes.ts](../src/lib/notes.ts)。
+- 公开页面通过 `getAllNotes()` 和 `getNote(slug)` 从数据库读取 `draft = false` 的记录，按日期与更新时间倒序排列，采用动态 SSR（`force-dynamic`）。
+- 站长在 `/admin/notes` 管理笔记：支持按进度状态、公开状态、标签和关键词筛选与分页，支持新建与编辑页双栏实时预览、`⌘S` 保存及属性抽屉；草稿/公开切换与导入在公开前校验正文 MDX 编译。
+- 笔记支持 `.md` / `.mdx` 单篇或 `.zip` 批量导入导出（单次最多 100 篇、总大小不超过 20 MiB），先预检再整体事务写入，重名不可自动覆盖。
 
 内容变更的真实路径需覆盖工作/公开版本隔离、版本冲突、发布失败保留旧内容、撤回后的公开接口、关联删除、MDX 约束、导入事务与正文往返保真。编辑器同时核对中文输入、撤销、键盘保存和窄屏预览；不为这些要求新增测试文件。
 
-源码入口：[公开内容读取](../src/lib/content.ts)、[文章输入 Schema](../src/lib/posts.ts)、[文章 Service](../src/server/modules/posts/posts.service.ts)、[导入导出](../src/server/modules/posts/posts-transfer.ts)、[MDX 校验](../src/server/modules/posts/posts-mdx.ts)。
+源码入口：[公开内容读取](../src/lib/content.ts)、[文章输入 Schema](../src/lib/posts.ts)、[文章 Service](../src/server/modules/posts/posts.service.ts)、[笔记输入 Schema](../src/lib/notes.ts)、[笔记 Service](../src/server/modules/notes/notes.service.ts)、[导入导出](../src/server/modules/posts/posts-transfer.ts)、[MDX 校验](../src/server/modules/posts/posts-mdx.ts)。

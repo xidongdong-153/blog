@@ -175,7 +175,7 @@ export function AssetLibrary({ initialPage, ...filters }: AssetFilters & { initi
         actions={
           <>
             <Button asChild variant="outline" size="sm">
-              <Link href="/admin/ai?tab=images">
+              <Link href="/admin/ai?tab=models&model=images">
                 <Sparkles aria-hidden="true" />
                 AI 生图
               </Link>

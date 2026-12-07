@@ -16,7 +16,7 @@ paths:
 
 ## 连接与配置规则
 
-项目通过 `@libsql/client` 统一支持本地 SQLite 文件、Turso 云数据库及自建 libSQL，环境变量为 `DATABASE_URL`、`DATABASE_AUTH_TOKEN` 与可选开关 `DATABASE_AUTO_MIGRATE`（不再读取旧的 `TURSO_*` 键）。
+项目通过 `@libsql/client` 统一支持本地 SQLite 文件、Turso 云数据库及自建 libSQL，环境变量为 `DATABASE_URL`、`DATABASE_AUTH_TOKEN` 与可选开关 `DATABASE_AUTO_MIGRATE`。
 
 `createDatabase(url?, authToken?)` 返回 `client`、`db` 与解析后的 `config`。配置解析规则由 `resolveDatabaseConfig()` 统一维护，供应用、Drizzle CLI 与连通性检查共用：
 

@@ -21,32 +21,32 @@ paths:
 
 ## 路由装配
 
-| URL                    | 模块文件                                                         | app.ts 挂载                          |
-| ---------------------- | ---------------------------------------------------------------- | ------------------------------------ |
-| `/api/system`          | system/system.route.ts                                           | /system                              |
-| `/api/admin/posts`     | posts/posts.route.ts                                             | /admin/posts                         |
-| `/api/admin/notes`     | notes/notes.admin.route.ts                                       | /admin/notes                         |
-| `/api/admin/projects`  | projects/projects.admin.route.ts                                 | /admin/projects                      |
-| `/api/admin/settings`  | settings/settings.admin.route.ts                                 | /admin/settings                      |
-| `/api/admin/users`     | users/users.admin.route.ts                                       | /admin/users                         |
-| `/api/admin/summaries` | posts/posts-summaries.admin.route.ts                             | /admin/summaries                     |
-| `/api/admin/monitor`   | monitor/monitor.admin.route.ts                                   | /admin/monitor                       |
-| `/api/admin/logs`      | system/system-log.admin.route.ts                                 | /admin/logs                          |
-| `/api/admin/links`     | links/links.admin.route.ts                                       | /admin/links                         |
-| `/api/admin/comments`  | comments/comments.admin.route.ts                                 | /admin/comments                      |
-| `/api/admin`           | admin/admin.route.ts                                             | /admin                               |
-| `/api/mcp`             | mcp/mcp.route.ts                                                 | /mcp                                 |
-| `/api/presence`        | presence/presence.route.ts                                       | /presence                            |
-| `/api/links`           | links/links.route.ts                                             | /links                               |
-| `/api/visitors`        | visitors/visitors.route.ts                                       | /visitors                            |
-| `/api/config/auth`     | auth/auth-config.route.ts，内部路径 /auth                        | /config                              |
-| `/api/comments`        | comments/comments.route.ts                                       | /comments                            |
-| `/api/auth`            | auth/auth.route.ts                                               | /auth                                |
-| `/api/ai`              | ai/text-model/summary-config.route.ts、ai/agents/agents.route.ts | 两者均挂在 /ai                       |
-| `/api/ai`              | ai/capabilities/capabilities.route.ts                            | /ai（MCP 连接与 Skills 配置）        |
-| `/api/ai/images`       | ai/images/images.route.ts                                        | /ai/images                           |
-| `/api/ai/assets`       | assets/assets.route.ts                                           | /ai/assets（兼容 /ai/images/assets） |
-| `/api/media/ai`        | assets/assets.route.ts 的 publicAiAssetsRoute                    | /media/ai                            |
+| URL                    | 模块文件                                                         | app.ts 挂载                   |
+| ---------------------- | ---------------------------------------------------------------- | ----------------------------- |
+| `/api/system`          | system/system.route.ts                                           | /system                       |
+| `/api/admin/posts`     | posts/posts.route.ts                                             | /admin/posts                  |
+| `/api/admin/notes`     | notes/notes.admin.route.ts                                       | /admin/notes                  |
+| `/api/admin/projects`  | projects/projects.admin.route.ts                                 | /admin/projects               |
+| `/api/admin/settings`  | settings/settings.admin.route.ts                                 | /admin/settings               |
+| `/api/admin/users`     | users/users.admin.route.ts                                       | /admin/users                  |
+| `/api/admin/summaries` | posts/posts-summaries.admin.route.ts                             | /admin/summaries              |
+| `/api/admin/monitor`   | monitor/monitor.admin.route.ts                                   | /admin/monitor                |
+| `/api/admin/logs`      | system/system-log.admin.route.ts                                 | /admin/logs                   |
+| `/api/admin/links`     | links/links.admin.route.ts                                       | /admin/links                  |
+| `/api/admin/comments`  | comments/comments.admin.route.ts                                 | /admin/comments               |
+| `/api/admin`           | admin/admin.route.ts                                             | /admin                        |
+| `/api/mcp`             | mcp/mcp.route.ts                                                 | /mcp                          |
+| `/api/presence`        | presence/presence.route.ts                                       | /presence                     |
+| `/api/links`           | links/links.route.ts                                             | /links                        |
+| `/api/visitors`        | visitors/visitors.route.ts                                       | /visitors                     |
+| `/api/config/auth`     | auth/auth-config.route.ts，内部路径 /auth                        | /config                       |
+| `/api/comments`        | comments/comments.route.ts                                       | /comments                     |
+| `/api/auth`            | auth/auth.route.ts                                               | /auth                         |
+| `/api/ai`              | ai/text-model/summary-config.route.ts、ai/agents/agents.route.ts | 两者均挂在 /ai                |
+| `/api/ai`              | ai/capabilities/capabilities.route.ts                            | /ai（MCP 连接与 Skills 配置） |
+| `/api/ai/images`       | ai/images/images.route.ts                                        | /ai/images                    |
+| `/api/ai/assets`       | assets/assets.route.ts                                           | /ai/assets                    |
+| `/api/media/ai`        | assets/assets.route.ts 的 publicAiAssetsRoute                    | /media/ai                     |
 
 表中模块路径相对于 `src/server/modules/`。新增端点放对应域，route 解析并校验请求，Service 承担业务逻辑。新增独立域在 app.ts 链式挂载；URL 小写，多词用 kebab-case。Agent 的 MCP 连接和 Skills 配置见[工具与技能](ai.md#工具与技能)。
 
@@ -120,7 +120,7 @@ route 捕获 Service 的领域错误并映射状态码；文章版本冲突、�
 
 `POST /api/links/apply` 保存待审申请后返回 HTTP 200 和统一 `ApiResponse` 封装（`{ success: true, data: { message: '申请已受理' }, meta }`）。`GET /api/links/review` 与 `POST /api/links/review` 同样返回 `ApiResponse` 封装（审核结果在 `data.message`）。输入校验或写入失败时返回对应的 HTTP 状态和 `{ success: false, error, meta }`。站长通知在回包后发送。邮件未配置或投递失败时，服务日志记录申请 ID 与原因，站长可在 `/admin/links` 继续处理。
 
-通知邮件中的审批链接有效期为 7 天。申请通过或拒绝时，链接同时失效。历史邮件审批链接已失效，历史待审申请仍可在 `/admin/links` 处理。[友链路由](../src/server/modules/links/links.route.ts) · [友链服务](../src/server/modules/links/links.service.ts)
+通知邮件中的审批链接有效期为 7 天（以 `v2:` 摘要校验）。申请通过、拒绝或后台修改状态时，审批链接同时失效；审批链接失效后，待审申请仍可在 `/admin/links` 处理。[友链路由](../src/server/modules/links/links.route.ts) · [友链服务](../src/server/modules/links/links.service.ts)
 
 ## 访客统计
 

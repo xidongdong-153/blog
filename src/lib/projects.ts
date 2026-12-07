@@ -56,7 +56,7 @@ export const DEFAULT_PROJECTS: PublicProject[] = [
     id: 'default-personal-blog',
     title: '个人站点',
     description:
-      '当前正在浏览的个人博客，基于 Next.js 与 libSQL/Turso 构建，支持 MDX 文章管理、本地笔记、站内搜索、评论友链、AI 摘要与实时活动状态。',
+      '当前正在浏览的个人博客，基于 Next.js 与 libSQL/Turso 构建，支持 MDX 文章管理、短笔记、站内搜索、评论友链、AI 摘要与实时活动状态。',
     tags: ['Next.js 16', 'React 19', 'Tailwind CSS 4', 'Turso'],
     href: null,
     github: 'https://github.com/xidongdong-153/blog',

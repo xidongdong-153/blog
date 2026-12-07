@@ -49,7 +49,7 @@ function isValidEmail(emailStr: string): boolean {
   return /^[^\s@]+@[^\s@][^\s.@]*\.[^\s@]+$/.test(emailStr)
 }
 
-/** 只匹配新版摘要，历史审批链接失效，待审申请仍可从后台处理。 */
+/** 计算友链审批令牌的 SHA-256 摘要，仅匹配当前格式。 */
 function hashReviewToken(token: string): string {
   return `v2:${crypto.createHash('sha256').update(token.trim()).digest('hex')}`
 }

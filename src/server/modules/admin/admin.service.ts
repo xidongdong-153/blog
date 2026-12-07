@@ -20,7 +20,7 @@ import { articleSummaries, comments, friendLinks, notes, projects, user } from '
 import { mcpGrant, oauthClient, oauthConsent } from '@/server/infra/db/schema/mcp-auth'
 import { posts } from '@/server/infra/db/schema/posts'
 import { getAiImageConfig } from '@/server/modules/ai/images/images.service'
-import { getAiSummaryConfig, isAiMasterKeyAvailable } from '@/server/modules/ai/text-model/summary-config.service'
+import { getDefaultAiTextModel, isAiMasterKeyAvailable } from '@/server/modules/ai/text-model/summary-config.service'
 import { listMcpAuthorizations } from '@/server/modules/auth/mcp-auth-ui'
 import { isSiteAdmin } from '@/server/modules/auth/site-admin'
 import { computeArticleContentHash } from '@/server/modules/posts/posts-summary-cache'
@@ -170,7 +170,7 @@ async function buildTelemetrySnapshot(options?: {
         provider: databaseConfig.provider,
         message: '连接失败',
       })),
-      getAiSummaryConfig({ database: targetDb }).catch(() => null),
+      getDefaultAiTextModel({ database: targetDb }).catch(() => null),
       readAiImagePipeline(targetDb),
       checkPresenceHealth().catch(() => ({
         status: 'standby' as const,
@@ -544,7 +544,7 @@ export async function getAdminShellData(
       onlineVisitorCount: 0,
       articleViewerCounts: {},
     })),
-    getAiSummaryConfig({ database: defaultDb }).catch(() => null),
+    getDefaultAiTextModel({ database: defaultDb }).catch(() => null),
   ])
 
   const pendingFriendsCount = Number(pendingRes[0]?.val ?? 0)

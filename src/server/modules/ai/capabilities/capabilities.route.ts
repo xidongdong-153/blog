@@ -9,8 +9,8 @@ import {
   MAX_AI_SKILL_DESCRIPTION_LENGTH,
   MAX_AI_SKILL_INSTRUCTIONS_LENGTH,
 } from '@/lib/ai-capabilities'
-import { requireAiAdmin } from '@/server/modules/ai/shared/admin-middleware'
 import { AiAgentServiceError } from '@/server/modules/ai/shared/agents.errors'
+import { requireAiAdmin } from '@/server/modules/auth/admin-middleware'
 import { jsonFailure, jsonSuccess, PayloadTooLargeError, readJsonBody } from '@/server/shared/http'
 import {
   createAiMcpConnection,

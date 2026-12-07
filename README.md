@@ -1,6 +1,6 @@
 # blog
 
-Next.js 16 + React 19 + TypeScript 个人博客，文章、评论、友链、AI 摘要和账号认证使用 SQLite / libSQL（兼容本地文件与 Turso 云数据库），正文保留 MDX 格式，笔记使用本地 Markdown 文件。本地开发与 Docker 默认开箱即用本地 SQLite，并在启动时自动执行数据库迁移。推送 `main` 后由 GitHub Actions 检查，生产发布需手动运行工作流；站点实时活动可读取 Mac 采集器上报的最新快照，兼容旧服务。
+Next.js 16 + React 19 + TypeScript 个人博客，文章、笔记、评论、友链、AI 摘要和账号认证使用 SQLite / libSQL（兼容本地文件与 Turso 云数据库），正文保留 MDX / Markdown 格式。本地开发与 Docker 默认开箱即用本地 SQLite，并在启动时自动执行数据库迁移。推送 `main` 后由 GitHub Actions 检查，生产发布需手动运行工作流；站点实时活动可读取 Mac 采集器上报的最新快照，兼容旧服务。
 
 ## 本地启动
 
@@ -19,9 +19,10 @@ pnpm dev
 - `src/profile.config.ts`：个人简介、城市、技术栈、经历与教育。
 - `.env.example`：评论和活动服务配置示例；需要时在 `.env.local` 配置，不提交该文件。
 - `/admin/posts`：站长文章管理、MDX 编辑预览与导入导出。
+- `/admin/notes`：站长笔记管理、Markdown 双栏预览与导入导出。
 - `src/server/modules/posts/`：文章存储与发布服务。
-- `content/notes/<slug>.md`：笔记。
-- `src/lib/content.ts`：公开文章与本地笔记读取。
+- `src/server/modules/notes/`：笔记存储与管理服务。
+- `src/lib/content.ts`：公开文章与笔记读取。
 
 ## 检查
 

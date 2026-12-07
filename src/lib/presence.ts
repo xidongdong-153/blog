@@ -232,8 +232,8 @@ export function parsePresenceUpload(value: unknown): PresenceUpload | null {
 }
 
 /**
- * 校验磁盘中的状态文件。
- * 磁盘文件也视为边界输入，损坏或字段漂移时返回 null，让公开接口显示离线。
+ * 校验数据库中的工位快照记录。
+ * 持久化快照也视为边界输入，损坏或字段漂移时返回 null，让公开接口显示离线。
  */
 export function parsePresenceState(value: unknown): PresenceState | null {
   if (!isRecord(value) || !hasExactKeys(value, STATE_KEYS)) return null

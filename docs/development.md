@@ -50,15 +50,15 @@ pnpm exec prettier --check --ignore-path /dev/null PRODUCT.md DESIGN.md
 
 公开文章经 `src/lib/content.ts` 读取数据库已发布快照，当前规模保留全量筛选和单请求去重，不加跨请求内容缓存。RSC 直接 await 读取函数，不自调用 HTTP；浏览器保存、导入、发布走 Hono API。
 
-需要客户端交互的搜索索引由 RSC 在请求时下发纯数据，浏览器按文章集合引用建索引；不是构建期内容，也不另建搜索 API。组件不值导入含 Node 文件读取或数据库初始化的模块，公共日期用 `src/lib/date.ts`，文章标签与来源用 `src/lib/blog-meta.ts`。
+需要客户端交互的搜索索引由 RSC 在请求时下发纯数据，浏览器按文章集合引用建索引；不是构建期内容，也不另建搜索 API。组件不值导入含服务端或数据库初始化逻辑的模块，公共日期用 `src/lib/date.ts`，文章标签与来源用 `src/lib/blog-meta.ts`。
 
 项目没有 Redux/Zustand/Jotai。表单和编辑器用局部 React 状态，访客实时连接使用既有 Context；新增状态先按页面和组件边界组织。相关服务边界见 [API](api.md)。
 
 ## 日期与运行时校验
 
-新数据日期存 ISO 字符串。服务端渲染从 `src/lib/content.ts` 使用 `formatDate`、`formatTimelineDate`；客户端从无 Node 依赖的日期或元数据模块引用。统一按 UTC 显示，不在组件里 new Date 后自行格式化。已有账号、评论、AI 等毫秒时间戳列保留，不能把新数据约定误写为全库已经迁移。
+新数据日期存 ISO 字符串。服务端渲染从 `src/lib/content.ts` 使用 `formatDate`；客户端从无 Node 依赖的日期或元数据模块引用。统一按 UTC 显示，不在组件里 new Date 后自行格式化。已有账号、评论、AI 等毫秒时间戳列保留，不能把新数据约定误写为全库已经迁移。
 
-博文 API 和导入使用严格 Zod Schema，拒绝非法类型、未知字段和无效日历日期；MDX 另做 AST 与编译校验。笔记的 frontmatter 读取较宽松：非空日期字符串只去空白，裸 YAML 日期转 ISO，标签只保留字符串，非法 status 报错。不能把笔记解析规则用于数据库文章。具体字段与限制只在[内容管理](content.md)维护。
+博文和笔记的写入与导入均使用严格 Zod Schema（`src/lib/posts.ts`、`src/lib/notes.ts`），拒绝非法类型、未知字段和无效日历日期；MDX 另做 AST 与编译校验。笔记批量/单篇导入预检时对缺失标题或日期提供默认补全并给出提示，最终仍由严格 Schema 校验。具体字段与限制只在[内容管理](content.md)维护。
 
 ## 主题同步
 

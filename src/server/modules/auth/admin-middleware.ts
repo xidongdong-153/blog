@@ -29,7 +29,7 @@ export function requireSiteAdmin({ resolveSession = getSession, forbiddenMessage
   })
 }
 
-/** AI 与旧素材接口共用的站长权限错误契约。 */
+/** AI 管理与对话接口共用的站长权限错误契约。 */
 export function requireAiAdmin(resolveSession = getSession) {
   return requireSiteAdmin({
     resolveSession,

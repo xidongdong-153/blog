@@ -52,7 +52,7 @@ paths:
 
 ## 默认模型与凭据
 
-在 `/admin/ai?tab=models` 新建文本模型，填写配置名称、协议、Base URL、模型 ID 和 API Key。可手动填写模型 ID，也可拉取上游模型列表后搜索选择。「仅保存」写入配置。「保存并测试启用」保存后进行连通验证，验证通过即可用于会话。修改连接或清除密钥后需重新验证。旧链接 `?tab=model` 仍可打开模型配置。
+在 `/admin/ai?tab=models` 新建文本模型，填写配置名称、协议、Base URL、模型 ID 和 API Key。可手动填写模型 ID，也可拉取上游模型列表后搜索选择。「仅保存」写入配置。「保存并测试启用」保存后进行连通验证，验证通过即可用于会话。修改连接或清除密钥后需重新验证。
 
 首条文本模型可以待验证状态设为全局默认。手动设为全局默认时，目标模型需已通过验证。跟随全局默认的 Agent、文章编辑器 AI 写作和后台摘要缓存管理都从该位置读取模型。
 
@@ -67,11 +67,9 @@ paths:
 | `PUT /api/ai/text-models/:id/default`                                              | 提交 `{ revision, expectedDefaultModelId }`，返回清单。                                                                                                                                                                            |
 | `DELETE /api/ai/text-models/:id`                                                   | 提交 `revision`、`expectedDefaultModelId`、`explicitAgentIds`。删除或更换全局默认时必传 `followingAgentIds`，空清单传 `[]`。需要替代项或无替代确认时，传 `replacementDefaultId` 或 `confirmWithoutReplacement`。返回更新后的清单。 |
 
-旧 `/api/ai/summary-config` 系列接口读取或维护当前全局默认项。[文本模型路由](../src/server/modules/ai/text-model/summary-config.route.ts)
+文本模型接口路由实现在 [文本模型路由](../src/server/modules/ai/text-model/summary-config.route.ts)。
 
 `site_ai_summary_config` 以独立 ID 保存每条文本模型的名称、协议、Base URL、模型 ID、密钥密文、IV、认证 Tag、掩码、验证状态及 revision。数据库约束最多一条全局默认模型。`site_ai_agent_configs.model_config_id` 为 `null` 时跟随全局默认，指定 ID 时通过外键引用文本模型。[AI Schema](../src/server/infra/db/schema/ai.ts)
-
-迁移 `0012` 保留旧 `default` 文本模型的 ID、密文、验证状态和版本号，并将它标记为全局默认。旧文章 Agent 的配置转为跟随全局默认，保留提示词、工具选择和版本号。已有生图配置保留密钥和版本号，验证时间为空。[迁移 SQL](../src/server/infra/db/migrations/0012_ai_workspace_config.sql)
 
 协议为 openai-completions、openai-responses、anthropic-messages。凭据用 32 字节 Base64 主密钥与 AES-256-GCM 加密，浏览器只读取掩码。相同来源可沿用已保存的密钥，换来源时重新填写。[凭据加密](../src/server/infra/ai/credential-crypto.ts)
 
@@ -79,7 +77,7 @@ Base URL 校验账号密码、查询参数和片段，生产环境阻断内网�
 
 ## 图片生成
 
-在「模型配置 → 生图模型」维护一套与文本模型独立的 OpenAI Images 兼容配置。直达地址为 `/admin/ai?tab=models&model=images`，旧链接 `?tab=images` 也会选中生图模型。服务地址填写 API 前缀，如 `https://api.openai.com/v1`。
+在「模型配置 → 生图模型」维护一套与文本模型独立的 OpenAI Images 兼容配置。直达地址为 `/admin/ai?tab=models&model=images`。服务地址填写 API 前缀，如 `https://api.openai.com/v1`。
 
 可以仅保存，也可以保存后发起一次生图验证。验证成功会写入时间。上游验证失败时保留已保存的配置，可修正后再验证。清除密钥会保留服务地址和模型 ID。重置配置会清空地址、模型 ID、密钥与验证时间，并递增 revision。更换服务来源（协议、主机或端口）需填写新密钥。
 
@@ -107,7 +105,7 @@ Base URL 校验账号密码、查询参数和片段，生产环境阻断内网�
 
 删除会移除素材条目和原图。若素材 ID 出现在文章工作稿或公开快照的封面、正文中，删除返回 409。编辑素材描述会更新之后插入或复制的 Markdown，已有文章保留各自的替代文本。
 
-素材类型由 `AI_ASSET_TYPES` 和数据库 `type` 字段定义，当前类型是 `image`，上传支持 PNG、JPEG 和 WebP（最多 12 MiB）。旧图片自动归为 `image`。原 `/admin/images` 地址重定向到素材库的图片筛选，旧预览路径和原图地址继续使用。[素材类型](../src/lib/assets.ts) · [素材服务](../src/server/modules/assets/assets.service.ts)
+素材类型由 `AI_ASSET_TYPES` 和数据库 `type` 字段定义，当前类型是 `image`，上传支持 PNG、JPEG 和 WebP（最多 12 MiB）。[素材类型](../src/lib/assets.ts) · [素材服务](../src/server/modules/assets/assets.service.ts)
 
 | 接口                                  | 用途                                                                                                                          |
 | ------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------- |
@@ -146,13 +144,13 @@ Base URL 校验账号密码、查询参数和片段，生产环境阻断内网�
 | `DELETE /api/ai/agents/:id`                                      | 提交 `{ revision }` 删除自定义 Agent，返回删除的 ID。                                                  |
 | `GET /api/ai/tools`                                              | 返回内置工具名称、用途与输入输出说明。                                                                 |
 
-原 `writer` ID 继续指向 `article`。旧版四字段配置请求及回包沿用 `modelConfigId: 'default'` 表示跟随全局默认。新版配置请求和清单用 `null` 表示跟随。新版请求传 `'default'` 是显式绑定迁移保留的文本模型记录。Agent 配置另含 `webSearchEnabled`、`mcpConnectionIds`、`skillIds`。旧客户端更新时省略这些字段，服务会保留已保存的设置。[Agent 路由](../src/server/modules/ai/agents/agents.route.ts)
+`modelConfigId` 为 `null` 时跟随全局默认，也可显式传入文本模型 ID 进行绑定。Agent 配置同时包含 `webSearchEnabled`、`mcpConnectionIds` 与 `skillIds`。[Agent 路由](../src/server/modules/ai/agents/agents.route.ts)
 
 ## 工具与技能
 
 从控制台打开「AI 工作台 → 工具与技能」(`/admin/ai?tab=capabilities`)，可在「MCP 连接」「Skills」「联网搜索」之间切换。到「Agent 管理」选中目标 Agent，在「工具与技能授权」启用联网搜索或勾选所需的 MCP 连接和 Skills，再保存。绑定清单支持搜索和「仅看已授权」，每个 Agent 最多绑定 16 个 Skills。回到临时会话选择该 Agent，使用支持工具调用的文本模型。[Agent 授权界面](<../src/app/(site)/_components/admin/ai/ai-agent-capabilities.tsx>)
 
-迁移后的旧 Agent、新建 Agent 和恢复默认后的内置 Agent 默认关闭联网搜索，MCP 和 Skill 清单为空。复制 Agent 会沿用原配置。全局停用 MCP 连接或 Skill 后，下一轮会话跳过该项，Agent 仍保留绑定。删除会同时移除所有 Agent 的对应绑定。[能力配置服务](../src/server/modules/ai/capabilities/capabilities.service.ts) · [迁移 SQL](../src/server/infra/db/migrations/0013_ai_agent_capabilities.sql)
+新建 Agent 和恢复默认后的内置 Agent 默认关闭联网搜索，MCP 和 Skill 清单为空。复制 Agent 会沿用原配置。全局停用 MCP 连接或 Skill 后，下一轮会话跳过该项，Agent 仍保留绑定。删除会同时移除所有 Agent 的对应绑定。[能力配置服务](../src/server/modules/ai/capabilities/capabilities.service.ts)
 
 ### 联网搜索
 
@@ -166,7 +164,7 @@ Base URL 校验账号密码、查询参数和片段，生产环境阻断内网�
 
 使用查询串或 Bearer Token 时需要 `AI_CREDENTIAL_ENCRYPTION_KEY`，其格式为 32 字节的 Base64 编码。本地通过 `.env.local` 配置，部署使用同名 Secret。应用加密保存完整查询串和 Bearer Token，验证和会话只向保存的端点发送凭据。后台显示去掉查询串的地址、查询串保存状态，以及 Bearer Token 的保存状态和掩码。[凭据加密](../src/server/infra/ai/credential-crypto.ts) · [部署环境配置](deployment.md#github-环境配置约定)
 
-迁移 `0014` 为现有 MCP 连接增加可空的查询串密文字段，保留旧地址和 Bearer Token。`pnpm dev` 默认自动应用迁移。手动维护时确认目标数据库，再运行 `pnpm db:migrate`。[迁移 SQL](../src/server/infra/db/migrations/0014_mcp_endpoint_query.sql) · [数据库维护命令](database.md#迁移与维护命令)
+查询串密文保存在 `site_ai_mcp_connections.endpoint_query_credential` 字段中。`pnpm dev` 默认自动应用迁移，手动维护见[数据库维护命令](database.md#迁移与维护命令)。
 
 点「保存并验证」先保存，再用已保存的地址完成握手并逐页读取工具目录。也可先点「仅保存」，需要时再点「验证连接」。进度显示连接服务、读取目录和保存结果，可点「停止验证」。验证成功会更新验证时间并打开「工具目录」，可按名称或说明搜索和分页浏览工具。验证失败时保留已保存的配置和现有验证记录。停用的连接也可以验证。需要核对哪些 Agent 可以使用该连接时，打开「Agent 授权」。[连接界面](<../src/app/(site)/_components/admin/ai/ai-capability-detail.tsx>)
 
@@ -212,7 +210,7 @@ Agent 可以按站长当前任务调用已授权的 MCP 工具，只发送本次
 
 续聊时，服务端把历史搜索和完整的 MCP 文本结果作为资料交给模型。历史 Skill 的读取记录仅传名称。每轮可调用的工具由最新的开关和绑定决定。[会话历史](../src/server/modules/ai/agents/agent-messages.ts)
 
-`POST /api/ai/agents/:id/chat` 接收 SDK 的 `{ messages, modelConfigId? }`，返回 UI message SSE。统一入口 `/api/ai/agents/chat` 另接收 `agentId`。省略 `modelConfigId` 时沿用该 Agent 的绑定。每轮开始读取 Agent 和模型配置，完成消息校验和模型准备后即开始输出 SSE，在 MCP 发现及其后的等待期间每 10 秒发送心跳。消息流附上实际配置 ID 及 revision。停止或断开会取消进行中的 MCP 发现和工具调用。MCP 工具调用受本轮总期限约束。[对话服务](../src/server/modules/ai/agents/agent-chat.service.ts)
+`POST /api/ai/agents/:id/chat` 接收 SDK 的 `{ messages, modelConfigId? }`，返回 UI message SSE。省略 `modelConfigId` 时沿用该 Agent 的绑定。每轮开始读取 Agent 和模型配置，完成消息校验和模型准备后即开始输出 SSE，在 MCP 发现及其后的等待期间每 10 秒发送心跳。消息流附上实际配置 ID 及 revision。停止或断开会取消进行中的 MCP 发现和工具调用。MCP 工具调用受本轮总期限约束。[对话服务](../src/server/modules/ai/agents/agent-chat.service.ts)
 
 对话请求最多 40 条消息，普通文字部分最多 32000 字符。计算 512 KiB 请求限额时排除 MCP 工具历史的参数和结果正文。创建或更新 Agent 时，计算同一限额时排除 `mcpConnectionIds`。上游明确拒绝超出模型上下文的请求时，会话提示 `AI_MODEL_CONTEXT_TOO_LONG`。[对话路由](../src/server/modules/ai/agents/agents.route.ts) · [MCP 历史格式](../src/lib/ai-capability-tools.ts)
 

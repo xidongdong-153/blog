@@ -1,7 +1,7 @@
 import type { ReadySummaryConfig } from './summary-config.service'
 import { createRestrictedFetch, createSummaryModel } from '@/server/infra/ai/summary-model'
 
-export { getReadySummaryConfig, getReadyTextModelConfig, type ReadySummaryConfig } from './summary-config.service'
+export { getReadyTextModelConfig, type ReadySummaryConfig } from './summary-config.service'
 export { classifyAiError, SummaryModelError } from '@/server/infra/ai/summary-model'
 
 export function createDefaultTextModel(

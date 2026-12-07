@@ -3,8 +3,6 @@
 /.pnp
 .pnp.*
 
-# 本地文章草稿
-/content/drafts/
 /data/ai-images/
 
 # next.js

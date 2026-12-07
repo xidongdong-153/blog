@@ -1,6 +1,12 @@
 'use client'
 
-import type { VisitorClientMessage, VisitorConnectionState, VisitorServerMessage } from '@/lib/visitor'
+import type {
+  VisitorBootstrapResponse,
+  VisitorClientMessage,
+  VisitorConnectionState,
+  VisitorServerMessage,
+} from '@/lib/visitor'
+import type { ApiResponse } from '@/server/shared/response'
 import { usePathname } from 'next/navigation'
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
 import { parseArticleSlug, VISITOR_HEARTBEAT_INTERVAL_MS, VISITOR_SOCKET_PATH } from '@/lib/visitor'
@@ -124,13 +130,9 @@ function TrackedVisitorPresenceProvider({ children }: { children: React.ReactNod
           if (!res.ok) {
             throw new Error(`Bootstrap HTTP error ${res.status}`)
           }
-          const payload = (await res.json()) as {
-            data?: { status?: string; uniqueVisitorCount?: number }
-            status?: string
-            uniqueVisitorCount?: number
-          } | null
+          const payload = (await res.json()) as ApiResponse<VisitorBootstrapResponse> | null
           if (connectionGenRef.current !== gen) return
-          const data = payload?.data ?? payload
+          const data = payload?.success ? payload.data : undefined
           if (typeof data?.uniqueVisitorCount === 'number') {
             setUniqueVisitorCount(data.uniqueVisitorCount)
           }

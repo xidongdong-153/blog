@@ -170,7 +170,7 @@ function CommentDeleteContent() {
 
           <div className="flex flex-col gap-4 pt-2">
             <div className="rounded-md border border-amber-500/20 bg-amber-500/5 p-3 text-xs text-amber-600 dark:text-amber-400">
-              提示：点击下方按钮后将立即执行软删除。被删评论的正文将被清空，但其已有的回复关系将被保留以维护讨论完整性。
+              提示：点击下方按钮后将立即执行软删除。评论将在公开页面隐藏（后台保留原正文以备恢复），其已有的回复关系也将保留以维护讨论完整性。
             </div>
 
             <div className="flex flex-wrap items-center gap-3">

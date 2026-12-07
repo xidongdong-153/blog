@@ -124,7 +124,7 @@ export function LivePulseRail({ initialTelemetry }: LivePulseRailProps) {
           </div>
 
           <div className="flex items-center justify-between gap-2">
-            <Link href="/admin/ai?tab=images" className="text-muted-foreground hover:text-primary">
+            <Link href="/admin/ai?tab=models&model=images" className="text-muted-foreground hover:text-primary">
               AI 生图模型
             </Link>
             <StatusPill tone={telemetry.pipelines.aiImage.configured ? 'ok' : 'muted'}>
