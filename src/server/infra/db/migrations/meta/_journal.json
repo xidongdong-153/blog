@@ -120,6 +120,13 @@
       "when": 1796357714794,
       "tag": "0016_system_log_events",
       "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "6",
+      "when": 1796953390911,
+      "tag": "0017_high_roulette",
+      "breakpoints": true
     }
   ]
 }

@@ -11,6 +11,7 @@ import { comments } from '@/server/infra/db/schema/comments'
 import { articleSummaries, posts } from '@/server/infra/db/schema/posts'
 import { shareImageAssets } from '@/server/modules/assets/assets.service'
 import { siteConfig } from '@/site.config'
+import { unfurlPostLinkPreviews } from './link-preview.service'
 
 export type PostWriteTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
 type PostDatabase = Pick<AppDatabase, 'select' | 'insert' | 'update' | 'delete'>
@@ -423,17 +424,22 @@ export async function getManagedPostMetadataPage(
 export async function createPost(input: unknown, database: PostDatabase = defaultDb): Promise<ManagedPost> {
   const data = parseInput(input)
   const now = new Date().toISOString()
+  let row: PostRecord | undefined
   try {
-    const [row] = await database
+    ;[row] = await database
       .insert(posts)
       .values({ id: randomUUID(), ...data, createdAt: now, updatedAt: now })
       .onConflictDoNothing({ target: posts.slug })
       .returning()
     if (!row) throw new PostServiceError(409, '文章地址已被使用', 'POST_SLUG_TAKEN')
-    return toManagedPost(row)
   } catch (error) {
     return mapWriteError(error)
   }
+  const created = toManagedPost(row)
+  if ('transaction' in database) {
+    await unfurlPostLinkPreviews(created.document.content, database as AppDatabase)
+  }
+  return created
 }
 
 function checkPostRevision(current: { revision: number }, revision: number, message: string): void {
@@ -476,8 +482,9 @@ export async function savePost(
   database: AppDatabase = defaultDb,
 ): Promise<ManagedPost> {
   const data = parseInput(input)
+  let saved: ManagedPost
   try {
-    return await database.transaction(async (tx) => {
+    saved = await database.transaction(async (tx) => {
       const [current] = await tx
         .select({ id: posts.id, revision: posts.revision, slug: posts.slug, slugLocked: posts.slugLocked })
         .from(posts)
@@ -490,6 +497,8 @@ export async function savePost(
   } catch (error) {
     return mapWriteError(error)
   }
+  await unfurlPostLinkPreviews(saved.document.content, database)
+  return saved
 }
 
 export async function patchPost(
@@ -569,12 +578,15 @@ export async function publishPost(
   revision: number,
   database: AppDatabase = defaultDb,
 ): Promise<ManagedPost> {
+  let published: ManagedPost
   try {
     const prepared = await preparePostPublication(id, revision, database)
-    return await database.transaction((tx) => commitPostPublication(prepared, tx))
+    published = await database.transaction((tx) => commitPostPublication(prepared, tx))
   } catch (error) {
     return mapWriteError(error)
   }
+  await unfurlPostLinkPreviews(published.published?.content ?? published.document.content, database)
+  return published
 }
 
 export async function withdrawPost(

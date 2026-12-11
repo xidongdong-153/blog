@@ -5,6 +5,7 @@ paths:
   - 'src/lib/content.ts'
   - 'src/lib/posts.ts'
   - 'src/lib/notes.ts'
+  - 'src/lib/link-cards.ts'
   - 'src/lib/date.ts'
   - 'src/lib/blog-meta.ts'
   - 'src/server/modules/posts/**'
@@ -62,7 +63,9 @@ paths:
 
 内部预览（`live-mdx-preview.tsx`）在正文变化后防抖 350ms，通过鉴权 Server Action 渲染当前 MDX，不保存工作稿；忽略过期响应，语法错误时保留并标记上次成功内容，在写作台内隐藏独立预览顶栏并将状态统一汇报至底栏，顶部同步渲染封面、元信息、标题、摘要与 `heroColor` 顶光。独立的「保存并外部预览」按钮保存后在新窗口打开工作稿预览页（`/admin/posts/[id]/preview`），仅站长可访问；该页置于纯净居中预览壳层（无站点与后台导航、不挂评论或触发访客登记），顶部展示「工作稿预览」与文章发布状态，不暴露 `rN`，若检测到工作稿版本变化则提示返回编辑器保存并刷新预览。内部预览接收服务端编译结果，由 `MDXRemote` 渲染；公开正文与外部预览继续使用 `MdxContent`。三处共用 `mdx-components.tsx` 组件映射及 `posts/mdx-options.ts` 编译配置，保持代码高亮、公式、表格、图片、目录锚点一致。
 
-MDX 允许 Markdown、预设 HTML 元素和现有 Callout、Collapse、Video；拒绝任意 JavaScript、import/export、属性表达式、展开属性、事件处理器、未知组件和危险 URL。布尔属性使用简写，例如 `<Collapse title="详情" defaultOpen>`。Callout type 只支持 note / tip / warning / important。校验基于 AST，发布时还需通过实际编译。
+MDX 允许 Markdown、预设 HTML 元素和现有 `Callout`、`Collapse`、`Figure`、`Video`、`LinkCard`；拒绝任意 JavaScript、import/export、属性表达式、展开属性、事件处理器、未知组件和危险 URL。布尔属性使用简写，例如 `<Collapse title="详情" defaultOpen>`。`Callout` `type` 只支持 `note` / `tip` / `warning` / `important`。`LinkCard` 仅允许块级空节点写法，必填字符串属性 `url`（HTTP/HTTPS，最长 2048 字符），支持可选 `title`、`description`、`platform`（`x` / `github` / `youtube` / `bilibili` / `web`），且不允许布尔简写或重复属性。校验基于 AST，发布时还需通过实际编译。
+
+- **链接预览卡片与元数据快照**：正文支持显式 `<LinkCard url="https://..." />` 与独占一行裸链（作为 `root`、`Callout` 或 `Collapse` 下段落的唯一非空节点）自动升格为 `<LinkCard>`；段落内行内链接及 `[url](url)` / `[label](url)` 保持普通 `<a>`。编辑器工具栏提供 `<LinkCard url="" />` 片段，粘贴独立 `http(s)://` 链接时非阻塞调用预览抓取接口预热缓存；文章创建、保存与发布时按最多 20 条、并发 3 的上限尽力抓取外链元数据并写入 `site_link_previews`（导入不发外网请求），超时或失败自动降级。页面渲染与后台预览通过 `createPostMdxOptions({ linkPreviews })` 注入单次只读数据库快照，作者显式传入的属性始终优先于缓存。
 
 ## 编辑器 AI
 
@@ -97,4 +100,4 @@ MDX 允许 Markdown、预设 HTML 元素和现有 Callout、Collapse、Video；�
 
 内容变更的真实路径需覆盖工作/公开版本隔离、版本冲突、发布失败保留旧内容、撤回后的公开接口、关联删除、MDX 约束、导入事务与正文往返保真。编辑器同时核对中文输入、撤销、键盘保存和窄屏预览；不为这些要求新增测试文件。
 
-源码入口：[公开内容读取](../src/lib/content.ts)、[文章输入 Schema](../src/lib/posts.ts)、[文章 Service](../src/server/modules/posts/posts.service.ts)、[笔记输入 Schema](../src/lib/notes.ts)、[笔记 Service](../src/server/modules/notes/notes.service.ts)、[导入导出](../src/server/modules/posts/posts-transfer.ts)、[MDX 校验](../src/server/modules/posts/posts-mdx.ts)。
+源码入口：[公开内容读取](../src/lib/content.ts)、[文章输入 Schema](../src/lib/posts.ts)、[文章 Service](../src/server/modules/posts/posts.service.ts)、[链接卡片工具](../src/lib/link-cards.ts)、[链接预览服务](../src/server/modules/posts/link-preview.service.ts)、[笔记输入 Schema](../src/lib/notes.ts)、[笔记 Service](../src/server/modules/notes/notes.service.ts)、[导入导出](../src/server/modules/posts/posts-transfer.ts)、[MDX 校验](../src/server/modules/posts/posts-mdx.ts)。

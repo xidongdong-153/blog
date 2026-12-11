@@ -1,18 +1,22 @@
 import type { Context } from 'hono'
+import type { LinkPreviewData } from '@/lib/link-cards'
 import type { AppDatabase } from '@/server/infra/db/client'
 import type { AuthSession } from '@/server/modules/auth/auth.service'
 import { Hono } from 'hono'
 import { z } from 'zod/v3'
+import { canonicalizeLinkUrl } from '@/lib/link-cards'
 import { MAX_IMPORT_BYTES, MAX_POST_BYTES } from '@/lib/posts'
 import { getReadyTextModelConfig } from '@/server/modules/ai/text-model/text-model.service'
 import { requireSiteAdmin } from '@/server/modules/auth/admin-middleware'
 import {
   createRouteErrorHandler,
+  jsonFailure,
   jsonSuccess,
   PayloadTooLargeError,
   readJsonBody,
   readLimitedFormData,
 } from '@/server/shared/http'
+import { resolveLinkPreview } from './link-preview.service'
 import { generatePostDraft, PostDraftServiceError } from './posts-draft.service'
 import { generateSummaryForPost } from './posts-summary.service'
 import { exportPosts, importPosts, preflightImport } from './posts-transfer'
@@ -35,6 +39,18 @@ const MAX_DRAFT_BODY_BYTES = 32 * 1024
 const MAX_WRITING_BODY_BYTES = MAX_POST_BYTES * 6 + 1024
 const MAX_ACTION_BODY_BYTES = 64 * 1024
 const MAX_IMPORT_BODY_BYTES = MAX_IMPORT_BYTES + 128 * 1024
+const MAX_UNFURL_BATCH = 10
+const UNFURL_ROUTE_CONCURRENCY = 3
+
+const unfurlLinkPreviewsSchema = z.union([
+  z.object({ url: z.string().trim().min(1).max(2048), forceRefresh: z.boolean().optional() }).strict(),
+  z
+    .object({
+      urls: z.array(z.string().trim().min(1).max(2048)).max(MAX_UNFURL_BATCH),
+      forceRefresh: z.boolean().optional(),
+    })
+    .strict(),
+])
 
 async function readJsonWithLimit(c: Context, maxBytes: number, tooLargeMessage?: string): Promise<unknown> {
   try {
@@ -104,6 +120,46 @@ export function createPostsRoute(
         signal: c.req.raw.signal,
       }),
     )
+  })
+
+  route.post('/link-previews/unfurl', async (c) => {
+    const body = unfurlLinkPreviewsSchema.parse(await readJsonWithLimit(c, MAX_ACTION_BODY_BYTES))
+    const rawUrls = 'url' in body ? [body.url] : body.urls
+    const canonicalUrls: string[] = []
+    const seen = new Set<string>()
+
+    for (const rawUrl of rawUrls) {
+      const canonical = canonicalizeLinkUrl(rawUrl)
+      if (!canonical) {
+        return jsonFailure(c, '仅支持有效的 HTTP(S) 链接地址', 400, 'INVALID_LINK_URL')
+      }
+      if (!seen.has(canonical)) {
+        seen.add(canonical)
+        canonicalUrls.push(canonical)
+      }
+    }
+
+    if (canonicalUrls.length === 0) {
+      return jsonSuccess(c, { previews: [] })
+    }
+
+    const results = Array.from({ length: canonicalUrls.length }) as Array<LinkPreviewData | null>
+    let cursor = 0
+    async function worker() {
+      for (;;) {
+        const index = cursor++
+        if (index >= canonicalUrls.length) return
+        results[index] = await resolveLinkPreview(canonicalUrls[index], {
+          forceRefresh: body.forceRefresh,
+          database,
+        })
+      }
+    }
+
+    await Promise.all(Array.from({ length: Math.min(UNFURL_ROUTE_CONCURRENCY, canonicalUrls.length) }, worker))
+    return jsonSuccess(c, {
+      previews: results.filter((item): item is LinkPreviewData => item !== null),
+    })
   })
 
   route.post('/import/preview', async (c) => {

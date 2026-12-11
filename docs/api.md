@@ -61,6 +61,10 @@ paths:
 
 `content` 为非空正文，沿用文章正文的 1 MiB UTF-8 限制。`range` 为 `{ from, to }`，以 JS UTF-16 偏移指定左闭右开的选区，省略时润色整篇。服务端校验替换后的完整 MDX，再返回候选。默认模型尚未启用时返回 `AI_MODEL_NOT_READY`。[编辑器 AI](content.md#编辑器-ai) · [文章写作服务](../src/server/modules/posts/posts-writing.service.ts)
 
+### 链接预览抓取接口
+
+`POST /api/admin/posts/link-previews/unfurl`（挂载于 `posts/posts.route.ts`，需站长登录鉴权）接收 `{ url, forceRefresh? }` 或 `{ urls, forceRefresh? }`（单次最多 10 个 HTTP/HTTPS 链接），规范化为标准 URL 并返回 `ApiResponse<{ previews: LinkPreviewData[] }>`。服务端复用 [ssrf.ts](../src/server/infra/ssrf.ts)（规范化去除 IPv6 方括号与末尾点号再校验公网 IP）、限制手动重定向最多 3 跳、单链接 8 秒超时及响应字节上限（JSON 128 KiB / HTML 512 KiB 遇 `</head>` 截断），按平台 `oEmbed` → `OGP` → `<title>` → 降级顺序提取并持久化至 `site_link_previews`。[链接预览服务](../src/server/modules/posts/link-preview.service.ts) · [内容管理](content.md#编辑预览与-mdx)
+
 ## 站长文章 MCP
 
 在支持远程 MCP 和 OAuth 的客户端中选择 Streamable HTTP，填写 `BETTER_AUTH_URL` 对应站点的 `/api/mcp` 地址。后台「MCP 授权」页可复制完整地址。客户端通过 `401` 响应里的 `WWW-Authenticate` 找到授权服务器，通过客户端元数据文档（CIMD）或动态注册（DCR）登记。站长在博客里用已启用的 GitHub 或 Google 账号登录，核对客户端、回调地址和权限后同意。

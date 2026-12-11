@@ -5,6 +5,7 @@ import { CodeDiv, CodeFigure, CodePre, CodeTitle } from './code-block'
 import { Collapse, MdxDetails } from './collapse'
 import { Figure } from './figure'
 import { ImageZoom } from './image-zoom'
+import { LinkCard } from './link-card'
 import { Video } from './video'
 
 function CustomAnchor({ href = '', children, ...props }: ComponentProps<'a'>) {
@@ -56,4 +57,5 @@ export const mdxComponents = {
   Callout,
   Collapse,
   Figure,
+  LinkCard,
 }

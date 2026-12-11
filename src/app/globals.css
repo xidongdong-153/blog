@@ -861,7 +861,7 @@ textarea {
   background: var(--surface-hairline);
 }
 
-.field-note-prose a {
+.field-note-prose a:not([data-link-card]) {
   color: hsl(var(--foreground));
   text-decoration: none;
   background-image: linear-gradient(
@@ -875,7 +875,7 @@ textarea {
   transition: background-size 0.16s ease;
 }
 
-.field-note-prose a:hover {
+.field-note-prose a:not([data-link-card]):hover {
   color: hsl(var(--primary));
   background-image: repeating-linear-gradient(
     to right,
@@ -1406,7 +1406,7 @@ html[data-theme='dark'] [data-rehype-pretty-code-figure] code[data-theme*=' '] s
   color: hsl(var(--foreground));
 }
 
-.prose :where(a) {
+.prose :where(a:not([data-link-card])) {
   font-weight: 500;
   color: hsl(var(--foreground));
   text-decoration-color: color-mix(in oklch, hsl(var(--primary)) 45%, transparent);
@@ -1416,7 +1416,7 @@ html[data-theme='dark'] [data-rehype-pretty-code-figure] code[data-theme*=' '] s
     text-decoration-color 0.15s ease;
 }
 
-.prose :where(a):hover {
+.prose :where(a:not([data-link-card])):hover {
   color: hsl(var(--primary));
   text-decoration-color: hsl(var(--primary));
 }

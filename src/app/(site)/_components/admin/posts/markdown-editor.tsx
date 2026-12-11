@@ -30,6 +30,7 @@ import {
 } from 'lucide-react'
 import { useCallback, useEffect, useRef } from 'react'
 import { imageMarkdown } from '@/lib/assets'
+import { isHttpUrl } from '@/lib/link-cards'
 import { cn } from '@/lib/utils'
 import { AiImagePicker } from '../ai/ai-image-picker'
 import { Button } from '../ui/button'
@@ -210,6 +211,12 @@ const COMPONENT_ITEMS: SnippetSpec[] = [
     after: '内容 | 内容 |\n\n</Figure>\n',
     block: true,
   },
+  {
+    label: '链接卡片 (<LinkCard>)',
+    before: '\n<LinkCard url="',
+    after: '" />\n',
+    block: true,
+  },
 ]
 
 const SHORTCUTS = [
@@ -295,7 +302,16 @@ export function MarkdownEditor({
       handlePaste(view, event) {
         if (!view.editable || !event.clipboardData) return false
         event.preventDefault()
-        view.dispatch(view.state.tr.insertText(event.clipboardData.getData('text/plain')))
+        const pastedText = event.clipboardData.getData('text/plain')
+        view.dispatch(view.state.tr.insertText(pastedText))
+        const trimmed = pastedText.trim()
+        if (trimmed && !/\s/.test(trimmed) && isHttpUrl(trimmed)) {
+          void fetch('/api/admin/posts/link-previews/unfurl', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ url: trimmed }),
+          }).catch(() => {})
+        }
         return true
       },
     },

@@ -5,7 +5,8 @@ import { serialize } from 'next-mdx-remote/serialize'
 import { headers } from 'next/headers'
 import { MAX_POST_BYTES } from '@/lib/posts'
 import { getSession, isSiteAdmin } from '@/server/modules/auth/auth.service'
-import { postMdxOptions } from '@/server/modules/posts/mdx-options'
+import { extractLinkCardUrlsFromMdx, getLinkPreviewMap } from '@/server/modules/posts/link-preview.service'
+import { createPostMdxOptions } from '@/server/modules/posts/mdx-options'
 
 export async function renderMdxPreview(
   source: string,
@@ -18,8 +19,13 @@ export async function renderMdxPreview(
   if (!source.trim()) return { content: null, error: '' }
 
   try {
+    const linkUrls = extractLinkCardUrlsFromMdx(source)
+    const linkPreviews = await getLinkPreviewMap(linkUrls)
     return {
-      content: await serialize(source, { parseFrontmatter: false, mdxOptions: postMdxOptions }),
+      content: await serialize(source, {
+        parseFrontmatter: false,
+        mdxOptions: createPostMdxOptions({ linkPreviews }),
+      }),
       error: '',
     }
   } catch (cause) {

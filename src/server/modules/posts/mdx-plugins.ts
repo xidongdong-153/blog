@@ -1,6 +1,8 @@
 import type { BlockContent, Blockquote, DefinitionContent, Root as MdastRoot, Paragraph, PhrasingContent } from 'mdast'
 import type { Plugin } from 'unified'
-import { visit } from 'unist-util-visit'
+import type { LinkPreviewData } from '@/lib/link-cards'
+import { SKIP, visit } from 'unist-util-visit'
+import { buildFallbackLinkPreview, canonicalizeLinkUrl, isHttpUrl } from '@/lib/link-cards'
 
 interface UnistNode {
   type: string
@@ -54,6 +56,8 @@ const ALERT_TYPE_MAP: Record<string, 'note' | 'tip' | 'warning' | 'important'> =
 
 const ALERT_HEADING_RE = /^\[!(NOTE|TIP|WARNING|IMPORTANT|CAUTION)\](?:[ \t]+(\S[^\n]*))?(?:\n|$)/i
 const ATTRIBUTION_PREFIX_RE = /^(?:—|--)[ \t]+/
+const LINK_CARD_PROMOTABLE_PARENTS = new Set(['Callout', 'Collapse'])
+const LINK_CARD_MAX_URL_LENGTH = 2048
 
 /**
  * 将 GitHub 风格引用提示（`> [!NOTE]` / `> [!TIP]` / `> [!WARNING]` / `> [!IMPORTANT]` / `> [!CAUTION]`）
@@ -105,6 +109,123 @@ export const remarkGfmAlerts: Plugin<[], MdastRoot> = () => (tree) => {
     }
 
     parent.children.splice(index, 1, calloutNode as unknown as BlockContent)
+  })
+}
+
+function isLinkCardPromotableParent(parent: unknown): boolean {
+  if (!parent || typeof parent !== 'object') return false
+  const candidate = parent as { type?: unknown; name?: unknown }
+  if (candidate.type === 'root') return true
+  return (
+    candidate.type === 'mdxJsxFlowElement' &&
+    typeof candidate.name === 'string' &&
+    LINK_CARD_PROMOTABLE_PARENTS.has(candidate.name)
+  )
+}
+
+function getStandaloneBareUrl(paragraph: Paragraph): string | null {
+  const meaningful = paragraph.children.filter((child) => !(child.type === 'text' && child.value.trim() === ''))
+  if (meaningful.length !== 1) return null
+  const onlyChild = meaningful[0]
+  if (onlyChild.type !== 'link') return null
+  if (onlyChild.children.length !== 1) return null
+  const textChild = onlyChild.children[0]
+  if (textChild.type !== 'text' || textChild.value !== onlyChild.url) return null
+  const startOffset = onlyChild.position?.start?.offset
+  const endOffset = onlyChild.position?.end?.offset
+  if (typeof startOffset !== 'number' || typeof endOffset !== 'number') return null
+  if (endOffset - startOffset !== onlyChild.url.length) return null
+  if (onlyChild.url.length > LINK_CARD_MAX_URL_LENGTH || !isHttpUrl(onlyChild.url)) return null
+  if (!canonicalizeLinkUrl(onlyChild.url)) return null
+  return onlyChild.url
+}
+
+function getExplicitLinkCardUrl(node: unknown): string | null {
+  if (!node || typeof node !== 'object') return null
+  const candidate = node as MdxJsxElementNode
+  if (candidate.type !== 'mdxJsxFlowElement' || candidate.name !== 'LinkCard') return null
+  const urlAttr = candidate.attributes?.find(
+    (attr) => attr.type === 'mdxJsxAttribute' && attr.name === 'url' && typeof attr.value === 'string',
+  )
+  if (!urlAttr || typeof urlAttr.value !== 'string') return null
+  if (urlAttr.value.length > LINK_CARD_MAX_URL_LENGTH || !isHttpUrl(urlAttr.value)) return null
+  return urlAttr.value
+}
+
+/**
+ * 使用与 `remarkLinkCards` 完全一致的 AST 规则收集正文中需要展示链接卡片的规范化 URL。
+ */
+export function collectLinkCardUrlsFromTree(tree: MdastRoot): string[] {
+  const seen = new Set<string>()
+  visit(tree, (node, _index, parent) => {
+    let rawUrl: string | null = null
+    if (node.type === 'paragraph' && isLinkCardPromotableParent(parent)) {
+      rawUrl = getStandaloneBareUrl(node as Paragraph)
+    } else {
+      rawUrl = getExplicitLinkCardUrl(node)
+    }
+    if (!rawUrl) return
+    const canonical = canonicalizeLinkUrl(rawUrl)
+    if (canonical) seen.add(canonical)
+  })
+  return [...seen]
+}
+
+function backfillLinkCardAttributes(
+  node: MdxJsxElementNode,
+  rawUrl: string,
+  linkPreviews?: ReadonlyMap<string, LinkPreviewData>,
+): void {
+  const canonical = canonicalizeLinkUrl(rawUrl) ?? rawUrl
+  const preview = linkPreviews?.get(canonical) ?? buildFallbackLinkPreview(canonical)
+
+  const existingNames = new Set(
+    (node.attributes ?? [])
+      .filter(
+        (attr) => attr.type === 'mdxJsxAttribute' && typeof attr.name === 'string' && typeof attr.value === 'string',
+      )
+      .map((attr) => attr.name as string),
+  )
+
+  const nextAttributes = [...(node.attributes ?? [])]
+  if (!existingNames.has('title')) {
+    nextAttributes.push({ type: 'mdxJsxAttribute', name: 'title', value: preview.title })
+  }
+  if (!existingNames.has('description')) {
+    nextAttributes.push({ type: 'mdxJsxAttribute', name: 'description', value: preview.description })
+  }
+  if (!existingNames.has('platform')) {
+    nextAttributes.push({ type: 'mdxJsxAttribute', name: 'platform', value: preview.platform })
+  }
+  node.attributes = nextAttributes
+}
+
+/**
+ * 将独占一行的裸 URL 段落提升为 `<LinkCard>`，并为未显式指定标题/描述/平台的卡片回填元数据。
+ */
+export const remarkLinkCards: Plugin<[ReadonlyMap<string, LinkPreviewData>?], MdastRoot> = (linkPreviews) => (tree) => {
+  visit(tree, (node, index, parent) => {
+    if (!parent || index === undefined || !('children' in parent)) return
+
+    if (node.type === 'paragraph' && isLinkCardPromotableParent(parent)) {
+      const bareUrl = getStandaloneBareUrl(node as Paragraph)
+      if (!bareUrl) return
+      const linkCardNode: MdxJsxElementNode = {
+        type: 'mdxJsxFlowElement',
+        name: 'LinkCard',
+        attributes: [{ type: 'mdxJsxAttribute', name: 'url', value: bareUrl }],
+        children: [],
+      }
+      backfillLinkCardAttributes(linkCardNode, bareUrl, linkPreviews)
+      ;(parent as UnistParent).children.splice(index, 1, linkCardNode as unknown as UnistNode)
+      return SKIP
+    }
+
+    const explicitUrl = getExplicitLinkCardUrl(node)
+    if (explicitUrl) {
+      backfillLinkCardAttributes(node as unknown as MdxJsxElementNode, explicitUrl, linkPreviews)
+      return SKIP
+    }
   })
 }
 

@@ -2,6 +2,7 @@ import * as aiSchema from './ai'
 import * as assetsSchema from './assets'
 import * as authSchema from './auth'
 import * as commentsSchema from './comments'
+import * as linkPreviewsSchema from './link-previews'
 import * as linksSchema from './links'
 import * as mcpAuthSchema from './mcp-auth'
 import * as mcpPostSchema from './mcp-posts'
@@ -18,6 +19,7 @@ export const schema = {
   ...assetsSchema,
   ...authSchema,
   ...commentsSchema,
+  ...linkPreviewsSchema,
   ...linksSchema,
   ...mcpAuthSchema,
   ...mcpPostSchema,
@@ -34,6 +36,7 @@ export * from './ai'
 export * from './assets'
 export * from './auth'
 export * from './comments'
+export * from './link-previews'
 export * from './links'
 export * from './mcp-auth'
 export * from './mcp-posts'
