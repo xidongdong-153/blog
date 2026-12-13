@@ -6,6 +6,7 @@ import { z } from 'zod/v3'
 import { MAX_IMPORT_NOTE_BYTES, MAX_IMPORT_NOTES, MAX_NOTE_BYTES, noteVisibilitySchema } from '@/lib/notes'
 import { requireSiteAdmin } from '@/server/modules/auth/admin-middleware'
 import { createRouteErrorHandler, jsonSuccess, readJsonBody } from '@/server/shared/http'
+import { generateNoteDescription, NoteDescriptionError } from './notes-description.service'
 import { exportNotes, importNoteArchive, importNotes, preflightNoteImport } from './notes-transfer'
 import {
   createNote,
@@ -44,7 +45,7 @@ export function createAdminNotesRoute(
       logTag: 'AdminNotes',
       defaultMessage: '笔记操作失败，请稍后重试',
       mapError: (error) =>
-        error instanceof NoteServiceError
+        error instanceof NoteServiceError || error instanceof NoteDescriptionError
           ? { message: error.message, status: error.statusCode, code: error.code }
           : null,
     }),
@@ -84,6 +85,12 @@ export function createAdminNotesRoute(
   })
 
   // 固定路径声明在 /:id 之前
+  route.post('/generate-description', async (c) => {
+    // 与文章 AI 写作一致，允许 JSON 将每个 ASCII 字符转义为六个字节。
+    const body = await readJsonBody(c, MAX_NOTE_BYTES * 6 + 2048)
+    return jsonSuccess(c, await generateNoteDescription(body, { database, signal: c.req.raw.signal }))
+  })
+
   route.post('/import/preview', async (c) => {
     const form = await c.req.formData()
     const file = form.get('file')

@@ -96,6 +96,8 @@ MDX 允许 Markdown、预设 HTML 元素和现有 `Callout`、`Collapse`、`Figu
 - `site_notes` 保存笔记稳定 ID、唯一 `slug`、标题（非空，最多 240 字符）、简介（最多 1000 字符）、日期（合法 `YYYY-MM-DD`）、进度状态（`in-progress` / `incomplete` / `ready` / `archived`）、标签（最多 30 项）、`draft` 开关、Markdown/MDX 正文（UTF-8 不超过 1 MiB）以及 ISO 创建和更新时间。校验规则见 [notes.ts](../src/lib/notes.ts)。
 - 公开页面通过 `getAllNotes()` 和 `getNote(slug)` 从数据库读取 `draft = false` 的记录，按日期与更新时间倒序排列，采用动态 SSR（`force-dynamic`）。
 - 站长在 `/admin/notes` 管理笔记：支持按进度状态、公开状态、标签和关键词筛选与分页，支持新建与编辑页双栏实时预览、`⌘S` 保存及属性抽屉；草稿/公开切换与导入在公开前校验正文 MDX 编译。
+- 在标题下方选择「AI 生成简介」，[编辑器](<../src/app/(site)/_components/admin/notes/note-description-field.tsx>)将当前标题和正文交给[站长接口](api.md#站长笔记简介接口)。接口提取文字后调用已验证的默认文本模型，建议生成一至两句、约 30 至 80 字的中文简介。可以停止、重新生成或取消。修改标题、正文或手写简介会使旧候选失效。选择「填入简介」或「替换简介」后仍可编辑，保存笔记时才写入 `description`。
+- [公开列表](<../src/app/(site)/_components/notes/note-card.tsx>)最多显示两行简介。未填写或仅含空白时，从 [MDX 语法树](../src/server/modules/notes/note-text.ts)摘录正文，跳过链接卡片、代码块和媒体。没有正文时可使用卡片标题或描述，只有网址时列表显示域名，AI 生成需要补充文字。无可用摘录时隐藏简介。浏览和普通保存不会触发生成。
 - 笔记支持 `.md` / `.mdx` 单篇或 `.zip` 批量导入导出（单次最多 100 篇、总大小不超过 20 MiB），先预检再整体事务写入，重名不可自动覆盖。
 
 内容变更的真实路径需覆盖工作/公开版本隔离、版本冲突、发布失败保留旧内容、撤回后的公开接口、关联删除、MDX 约束、导入事务与正文往返保真。编辑器同时核对中文输入、撤销、键盘保存和窄屏预览；不为这些要求新增测试文件。

@@ -65,6 +65,12 @@ paths:
 
 `POST /api/admin/posts/link-previews/unfurl`（挂载于 `posts/posts.route.ts`，需站长登录鉴权）接收 `{ url, forceRefresh? }` 或 `{ urls, forceRefresh? }`（单次最多 10 个 HTTP/HTTPS 链接），规范化为标准 URL 并返回 `ApiResponse<{ previews: LinkPreviewData[] }>`。服务端复用 [ssrf.ts](../src/server/infra/ssrf.ts)（规范化去除 IPv6 方括号与末尾点号再校验公网 IP）、限制手动重定向最多 3 跳、单链接 8 秒超时及响应字节上限（JSON 128 KiB / HTML 512 KiB 遇 `</head>` 截断），按平台 `oEmbed` → `OGP` → `<title>` → 降级顺序提取并持久化至 `site_link_previews`。[链接预览服务](../src/server/modules/posts/link-preview.service.ts) · [内容管理](content.md#编辑预览与-mdx)
 
+## 站长笔记简介接口
+
+`POST /api/admin/notes/generate-description` 仅供站长使用，严格接收 `{ title: string, content: string }`。标题可以是空串，正文沿用笔记的 1 MiB UTF-8 限制。接口返回 `ApiResponse<{ description: string }>`，不写入笔记或文章摘要缓存。
+
+缺少可概括的文字返回 `400 NOTE_INVALID_INPUT`。默认文本模型未就绪或配置无效时，分别返回 `400 AI_MODEL_NOT_READY` 或 `400 AI_MODEL_CONFIG_INVALID`。上游未正常完成或候选不符合中文纯文本要求时返回 `502`，请求超时返回 `504`。[生成服务](../src/server/modules/notes/notes-description.service.ts) · [笔记编辑与展示](content.md#笔记)
+
 ## 站长文章 MCP
 
 在支持远程 MCP 和 OAuth 的客户端中选择 Streamable HTTP，填写 `BETTER_AUTH_URL` 对应站点的 `/api/mcp` 地址。后台「MCP 授权」页可复制完整地址。客户端通过 `401` 响应里的 `WWW-Authenticate` 找到授权服务器，通过客户端元数据文档（CIMD）或动态注册（DCR）登记。站长在博客里用已启用的 GitHub 或 Google 账号登录，核对客户端、回调地址和权限后同意。

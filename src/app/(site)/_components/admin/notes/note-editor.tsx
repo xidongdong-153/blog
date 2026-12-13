@@ -39,6 +39,7 @@ import { Switch } from '../ui/switch'
 import { Tooltip, TooltipContent, TooltipTrigger } from '../ui/tooltip'
 import { noteRequest } from './note-api'
 import { NoteConfirmDialog } from './note-confirm-dialog'
+import { NoteDescriptionField } from './note-description-field'
 import { NoteLivePreview } from './note-live-preview'
 
 const MarkdownEditor = dynamic(() => import('../posts/markdown-editor').then((module) => module.MarkdownEditor), {
@@ -547,19 +548,13 @@ export function NoteEditor({ initial, availableTags = [] }: { initial?: ManagedN
         className="w-full resize-none [field-sizing:content] border-0 bg-transparent p-0 font-serif text-2xl leading-[1.25] font-medium tracking-tight text-foreground caret-primary selection:bg-primary/20 placeholder:text-muted-foreground/60 focus:outline-none sm:text-3xl"
       />
 
-      <label htmlFor="note-description" className="sr-only">
-        笔记简介
-      </label>
-      <textarea
-        ref={descriptionRef}
-        id="note-description"
-        rows={1}
-        maxLength={1000}
+      <NoteDescriptionField
+        inputRef={descriptionRef}
+        title={input.title}
+        content={input.content}
+        description={input.description}
         disabled={saving}
-        value={input.description}
-        placeholder="添加一句简介或备忘说明（可选）"
-        onChange={(event) => setField('description', event.target.value)}
-        className="w-full resize-none [field-sizing:content] border-0 bg-transparent p-0 text-sm leading-relaxed text-muted-foreground caret-primary selection:bg-primary/20 placeholder:text-muted-foreground/60 focus:outline-none"
+        onChange={(value) => setField('description', value)}
       />
     </div>
   )

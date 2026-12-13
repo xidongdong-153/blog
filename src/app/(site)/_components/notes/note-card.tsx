@@ -2,19 +2,7 @@ import type { Note } from '@/lib/content'
 import { ArrowUpRight } from 'lucide-react'
 import Link from 'next/link'
 import { formatDate, NOTE_STATUS_LABELS } from '@/lib/content'
-
-function extractExcerptText(content: string): string {
-  return content
-    .replace(/```[\s\S]*?```/g, '')
-    .split('\n')
-    .filter((line) => !line.trimStart().startsWith('#'))
-    .join(' ')
-    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
-    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
-    .replace(/[*_`>~-]/g, '')
-    .replace(/\s+/g, ' ')
-    .trim()
-}
+import { extractNoteText } from '@/server/modules/notes/note-text'
 
 const STATUS_DOT_STYLES: Record<Note['status'], string> = {
   'in-progress': 'text-amber-700 dark:text-amber-400',
@@ -28,7 +16,7 @@ const STATUS_DOT_STYLES: Record<Note['status'], string> = {
  * 左侧等宽编号、日期与状态，右侧标题与正文摘要；悬停左侧墨线生长并轻柔右移。
  */
 export function NoteCard({ note, index = 0 }: { note: Note; index?: number }) {
-  const excerpt = note.description || extractExcerptText(note.content)
+  const excerpt = note.description.trim() || extractNoteText(note.content, 'list')
   const serial = String(index + 1).padStart(3, '0')
 
   return (
@@ -63,10 +51,10 @@ export function NoteCard({ note, index = 0 }: { note: Note; index?: number }) {
               />
             </div>
 
-            {excerpt ? (
-              <p className="mt-2 line-clamp-3 text-sm leading-relaxed text-muted-foreground">{excerpt}</p>
-            ) : (
-              <p className="mt-2 text-sm text-muted-foreground">点击阅读本篇笔记全文。</p>
+            {excerpt && (
+              <p className="mt-2 line-clamp-2 text-sm leading-relaxed text-muted-foreground [overflow-wrap:anywhere]">
+                {excerpt}
+              </p>
             )}
           </div>
 
