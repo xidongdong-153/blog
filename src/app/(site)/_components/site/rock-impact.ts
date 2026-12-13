@@ -5,7 +5,7 @@ interface Point {
   y: number
 }
 
-type CrackKind = 'ray' | 'branch' | 'bridge'
+type CrackKind = 'ray' | 'branch' | 'bridge' | 'trail'
 
 interface CrackPolyline {
   points: Point[]
@@ -57,6 +57,7 @@ interface FractureSite {
   branches: CrackPolyline[]
   bridges: CrackPolyline[]
   spalls: SpallFacet[]
+  tear?: { startedAt: number; strength: number }
 }
 
 interface ShockTick {
@@ -124,6 +125,10 @@ export interface RockImpactStepResult {
 export interface RockImpactEngine {
   /** 在屏幕视口坐标 (x, y) 处敲击一次岩石；同处连敲会逐步深化裂纹并震落积灰。 */
   strike: (x: number, y: number, now: number) => void
+  /** 长按时从敲击点向周围续裂，拖动时按路程追加主缝与侧枝，松手后从末端向起点愈合。 */
+  beginTear: (x: number, y: number, now: number) => void
+  pullTear: (x: number, y: number, now: number) => void
+  endTear: (now: number) => void
   /** 推进裂纹生长、微震、冲击波、粒子与由外向内愈合计时。 */
   step: (dtSeconds: number, now: number) => RockImpactStepResult
   /** 在背景画布绘制所有现存裂纹、微凿痕与石面起伏。 */
@@ -149,6 +154,8 @@ const MAX_RAYS_PER_SITE = 9
 const MAX_BRANCHES_PER_SITE = 16
 const MAX_BRIDGES_PER_SITE = 12
 const MAX_SPALLS_PER_SITE = 7
+const TRAIL_STEP = 16
+const MAX_TRAIL_POINTS = 1025
 
 // 与 rock-texture.ts 保持完全一致的矿物粉尘色板
 const LIGHT_PARTICLE_RGB: readonly [ParticleRgb, ParticleRgb, ParticleRgb] = [
@@ -342,10 +349,12 @@ function sampleSubPath(points: Point[], endT: number): number {
   return count
 }
 
+const SNAP_EXPONENT = 2.45
+
 function evalSnapCurve(u: number): number {
   if (u <= 0) return 0
   if (u >= 1) return 1
-  return 1 - (1 - u) ** 2.45
+  return 1 - (1 - u) ** SNAP_EXPONENT
 }
 
 function computeHoldDurationMs(hits: number): number {
@@ -396,19 +405,30 @@ function createRayCrack(
     y: site.y + Math.sin(angle) * totalDist,
   }
   const points = fractureLine(start, end, 22 + random() * 20, 6, random)
+  return createMainCrack('ray', points, angle, targetReveal, now, random)
+}
+
+function createMainCrack(
+  kind: 'ray' | 'trail',
+  points: Point[],
+  angle: number,
+  targetReveal: number,
+  now: number,
+  random: () => number,
+): CrackPolyline {
   const { cumLengths, totalLength } = computeArcLengths(points)
   const phase = random() * 9
   return {
     points,
     cumLengths,
     totalLength,
-    baseWidth: 0.75 + random() * 0.55,
+    baseWidth: kind === 'trail' ? 2.55 : 0.75 + random() * 0.55,
     phase,
-    kind: 'ray',
+    kind,
     angle,
     startReveal: 0,
     targetReveal,
-    currentReveal: 0,
+    currentReveal: kind === 'trail' ? 1 : 0,
     animStartMs: now,
     animDurationMs: 110 + random() * 60,
     healScale: 1,
@@ -431,17 +451,26 @@ function createBranchCrack(
   now: number,
   random: () => number,
 ): CrackPolyline {
-  const attachArcRatio = clamp(rawAttachRatio, 0.12, Math.max(0.14, parent.targetReveal * 0.85))
+  const isTrail = parent.kind === 'trail'
+  const attachArcRatio = isTrail
+    ? rawAttachRatio
+    : clamp(rawAttachRatio, 0.12, Math.max(0.14, parent.targetReveal * 0.85))
   const t = arcRatioToIndexT(parent.cumLengths, parent.totalLength, attachArcRatio)
   const origin = samplePointAt(parent.points, t)
-  const tangentAngle = Math.atan2(origin.ny, -origin.nx)
+  const tangentAngle = isTrail ? Math.atan2(-origin.nx, origin.ny) : Math.atan2(origin.ny, -origin.nx)
   const branchAngle = tangentAngle + sideSign * (0.42 + random() * 0.56)
   const length = 26 + random() * 44
   const end: Point = {
     x: origin.x + Math.cos(branchAngle) * length,
     y: origin.y + Math.sin(branchAngle) * length,
   }
-  const points = fractureLine({ x: origin.x, y: origin.y }, end, length * 0.28, 5, random)
+  const points = fractureLine(
+    { x: origin.x, y: origin.y },
+    end,
+    length * (isTrail ? 0.36 : 0.28),
+    isTrail ? 4 : 5,
+    random,
+  )
   const { cumLengths, totalLength } = computeArcLengths(points)
   const phase = random() * 9
   return {
@@ -611,7 +640,10 @@ function fillCrackPolygon(
       const t = sampleBufT[i]
       const localRatio = endT > 1e-4 ? clamp(t / endT, 0, 1) : 1
       let taper = 1
-      if (crack.kind === 'bridge') {
+      if (crack.kind === 'trail') {
+        // 仅在当前裂尖收细，已经画出的部分不随轨迹加长而重新变形。
+        taper = 0.25 + 0.75 * Math.min(1, (count - 1 - i) / 5)
+      } else if (crack.kind === 'bridge') {
         taper = Math.sin(localRatio * Math.PI) ** 0.55
       } else if (crack.kind === 'branch') {
         taper = (1 - localRatio * 0.94) ** 0.65
@@ -620,7 +652,9 @@ function fillCrackPolygon(
       }
 
       const growthScale = settling ? computeTipGrowthScale(localGrowth, Math.max(0, endT - t), 0.1, 0.35, 0.18) : 1
-      const variation = 0.65 + 0.2 * Math.sin(t * 42 + crack.phase) + 0.15 * Math.sin(t * 137 + crack.phase * 2)
+      const wave = crack.kind === 'trail' ? sampleBufX[i] * 0.16 + sampleBufY[i] * 0.22 : t * 42
+      const grain = crack.kind === 'trail' ? sampleBufY[i] * 0.47 - sampleBufX[i] * 0.59 : t * 137
+      const variation = 0.65 + 0.2 * Math.sin(wave + crack.phase) + 0.15 * Math.sin(grain + crack.phase * 2)
       const halfWidth = crack.baseWidth * taper * variation * growthScale * widthScale * healWidthFactor
       const normal = (side ? -1 : 1) * halfWidth
       const x = sampleBufX[i] + nx * normal + offsetX
@@ -636,7 +670,7 @@ function fillCrackPolygon(
 }
 
 /**
- * 创建全站「点击敲石开裂」Pure Canvas 引擎。
+ * 创建全站敲击与拖裂岩石的 Canvas 引擎。
  * 裂纹细度、明暗双通道描边与矿物粉尘色板严格对齐全站岩石细纹（rock-texture.ts）；
  * 同一处多次敲击会沿分形折线逐步延伸、长出分支与环向横裂并伴随敲击应力与落灰，
  * 停留结束后从外圈横裂与分叉向主脉及击打中心逐层「由外到内」收拢愈合至无痕，
@@ -657,6 +691,7 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
   let disposed = false
   let cracksDirty = false
   let effectsActivePrev = false
+  let activeTear: { site: FractureSite; line: CrackPolyline; nextFork: number; side: number } | null = null
   const tremor: TremorState = {
     startMs: 0,
     durationMs: 0,
@@ -753,7 +788,8 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
     const sides = particleRand() < 0.45 ? 3 : particleRand() < 0.8 ? 4 : 5
     const chipRadii = new Float64Array(sides)
     const chipAngles = new Float64Array(sides)
-    const baseSize = 1.1 + particleRand() * 1.0
+    const chipScale = activeTear ? 1.35 : 1
+    const baseSize = (1.1 + particleRand()) * chipScale
     for (let i = 0; i < sides; i++) {
       chipAngles[i] = (i / sides) * Math.PI * 2 + (particleRand() - 0.5) * 0.35
       chipRadii[i] = baseSize * (0.62 + particleRand() * 0.65)
@@ -768,7 +804,7 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
       gravity: 190 + particleRand() * 130,
       drag: 1.15,
       size: baseSize,
-      alpha: 0.36 + particleRand() * 0.16,
+      alpha: (0.36 + particleRand() * 0.16) * chipScale,
       age: 0,
       life: 0.5 + particleRand() * 0.45,
       kind: 'chip',
@@ -878,7 +914,7 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
     let best: FractureSite | null = null
     let bestDist = Infinity
     for (const site of sites) {
-      if (site.healOverrideStartMs !== null || site.healProgress >= 0.7) continue
+      if (site.tear || site.healOverrideStartMs !== null || site.healProgress >= 0.7) continue
       const radius = 72 + Math.min(24, site.hits * 4)
       const dist = Math.hypot(x - site.x, y - site.y)
       if (dist <= radius && dist < bestDist) {
@@ -892,48 +928,53 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
   const getSortedRayEntries = (rays: CrackPolyline[]) =>
     rays.map((ray, index) => ({ ray, index })).sort((a, b) => a.ray.angle - b.ray.angle)
 
+  const createSite = (x: number, y: number, now: number) => {
+    if (sites.length >= MAX_SITES) {
+      let oldest = sites[0]
+      for (const candidate of sites) {
+        if (candidate.lastHitMs < oldest.lastHitMs) oldest = candidate
+      }
+      if (oldest && oldest.healOverrideStartMs === null) {
+        oldest.healOverrideStartMs = now
+      }
+    }
+
+    const baseAngle = rand() * Math.PI * 2
+    const site: FractureSite = {
+      id: nextSiteId++,
+      x,
+      y,
+      hits: 1,
+      lastHitMs: now,
+      holdMs: computeHoldDurationMs(1),
+      healMs: computeHealDurationMs(1),
+      healOverrideStartMs: null,
+      healProgress: 0,
+      pitRadius: 2.2 + rand() * 0.8,
+      baseAngle,
+      rays: [],
+      branches: [],
+      bridges: [],
+      spalls: [],
+    }
+
+    // Hit 1：4 条不规则分布主细纹（即刻可见 30%–38%）
+    const rayCount = 4
+    for (let i = 0; i < rayCount; i++) {
+      const angle = baseAngle + (i / rayCount) * Math.PI * 2 + (rand() - 0.5) * 0.42
+      site.rays.push(createRayCrack(site, angle, 0.3 + rand() * 0.08, now, rand))
+    }
+    sites.push(site)
+    return site
+  }
+
   return {
     strike(x: number, y: number, now: number) {
       if (disposed || !Number.isFinite(x) || !Number.isFinite(y)) return
       const existing = findClusterSite(x, y)
 
       if (!existing) {
-        if (sites.length >= MAX_SITES) {
-          let oldest = sites[0]
-          for (const candidate of sites) {
-            if (candidate.lastHitMs < oldest.lastHitMs) oldest = candidate
-          }
-          if (oldest && oldest.healOverrideStartMs === null) {
-            oldest.healOverrideStartMs = now
-          }
-        }
-
-        const baseAngle = rand() * Math.PI * 2
-        const site: FractureSite = {
-          id: nextSiteId++,
-          x,
-          y,
-          hits: 1,
-          lastHitMs: now,
-          holdMs: computeHoldDurationMs(1),
-          healMs: computeHealDurationMs(1),
-          healOverrideStartMs: null,
-          healProgress: 0,
-          pitRadius: 2.2 + rand() * 0.8,
-          baseAngle,
-          rays: [],
-          branches: [],
-          bridges: [],
-          spalls: [],
-        }
-
-        // Hit 1：4 条不规则分布主细纹（即刻可见 30%–38%）
-        const rayCount = 4
-        for (let i = 0; i < rayCount; i++) {
-          const angle = baseAngle + (i / rayCount) * Math.PI * 2 + (rand() - 0.5) * 0.42
-          site.rays.push(createRayCrack(site, angle, 0.3 + rand() * 0.08, now, rand))
-        }
-        sites.push(site)
+        createSite(x, y, now)
 
         pushShockwave(x, y, 0.9, now)
         triggerTremor(1.3, now)
@@ -1095,6 +1136,107 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
       cracksDirty = true
     },
 
+    beginTear(x, y, now) {
+      if (disposed || activeTear) return
+      const hit = findClusterSite(x, y)
+      // 连击会合并附近的敲击点，拖裂则要从鼠标实际按下处开始。
+      const site = hit && Math.hypot(hit.x - x, hit.y - y) < 12 ? hit : createSite(x, y, now)
+      site.tear = { startedAt: now, strength: 0 }
+      if (site.rays.length < MAX_RAYS_PER_SITE) {
+        const angle = pickWidestGapAngle(site.rays, site.baseAngle, rand)
+        site.rays.push(createRayCrack(site, angle, 0, now, rand))
+      }
+      for (const [index, ray] of site.rays.entries()) {
+        extendCrackTarget(ray, 0.9 + rand() * 0.1, now, 900 + rand() * 760)
+        const side = rand() < 0.5 ? -1 : 1
+        for (const ratio of [0.3 + rand() * 0.14, 0.56 + rand() * 0.18]) {
+          if (site.branches.length >= MAX_BRANCHES_PER_SITE) break
+          const branch = createBranchCrack(ray, index, ratio, ratio < 0.5 ? side : -side, now, rand)
+          // 反解主裂纹的伸展曲线，保证裂尖抵达分叉口时才长出侧枝。
+          const fraction = clamp(
+            (branch.attachArcRatio - ray.currentReveal) / Math.max(0.001, ray.targetReveal - ray.currentReveal),
+            0,
+            1,
+          )
+          branch.animStartMs += ray.animDurationMs * (1 - (1 - fraction) ** (1 / SNAP_EXPONENT))
+          branch.animDurationMs = 280 + rand() * 360
+          site.branches.push(branch)
+        }
+      }
+      const line = createMainCrack('trail', [{ x, y }], 0, 1, now, rand)
+      site.rays.push(line)
+      activeTear = { site, line, nextFork: 20 + rand() * 16, side: rand() < 0.5 ? -1 : 1 }
+      for (let i = 0; i < 5; i++) spawnChip(x, y, 1.25)
+      spawnMist(x, y, 1)
+      cracksDirty = true
+    },
+
+    pullTear(x, y, now) {
+      if (!activeTear) return
+      const { site, line } = activeTear
+      const points = line.points
+      const start = points[points.length - 1]
+      const dx = x - start.x
+      const dy = y - start.y
+      const distance = Math.hypot(dx, dy)
+      if (distance < 10) return
+
+      // 疏密取决于移动距离，快速扫过时补齐中间的折线和飞屑。
+      const steps = Math.min(Math.ceil(distance / TRAIL_STEP), Math.floor(MAX_TRAIL_POINTS / 4))
+      for (let i = 1; i <= steps; i++) {
+        const offset = (rand() - 0.5) * 8
+        const end = {
+          x: start.x + dx * (i / steps) - (dy / distance) * offset,
+          y: start.y + dy * (i / steps) + (dx / distance) * offset,
+        }
+        const segment = fractureLine(points[points.length - 1], end, (distance / steps) * 0.52, 2, rand)
+        points.push(...segment.slice(1))
+        spawnChip(end.x, end.y, 1.1 + particleRand() * 0.6)
+        spawnGrain(end.x, end.y, 1.4)
+        if (particleRand() < 0.35) spawnMist(end.x, end.y, 0.85)
+      }
+
+      // 轨迹有长度上限。延长或裁掉最早的段落时，按弧长保持已有分叉的着生点不动。
+      const oldLength = line.totalLength
+      const { cumLengths, totalLength } = computeArcLengths(points)
+      const trim = Math.max(0, points.length - MAX_TRAIL_POINTS)
+      const removed = cumLengths[trim]
+      if (trim) {
+        points.splice(0, trim)
+        for (let i = trim; i < cumLengths.length; i++) cumLengths[i] -= removed
+      }
+      line.cumLengths = cumLengths.subarray(trim)
+      line.totalLength = totalLength - removed
+      const parentIndex = site.rays.length - 1
+      for (let i = site.branches.length - 1; i >= 0; i--) {
+        const branch = site.branches[i]
+        if (branch.parentRayIndex !== parentIndex) continue
+        const distanceAlong = branch.attachArcRatio * oldLength - removed
+        if (distanceAlong <= 0) site.branches.splice(i, 1)
+        else branch.attachArcRatio = distanceAlong / line.totalLength
+      }
+      activeTear.nextFork -= removed
+      while (activeTear.nextFork <= line.totalLength) {
+        const ratio = activeTear.nextFork / line.totalLength
+        const branch = createBranchCrack(line, parentIndex, ratio, activeTear.side, now, rand)
+        site.branches.push(branch)
+        activeTear.side = rand() < 0.78 ? -activeTear.side : activeTear.side
+        activeTear.nextFork += 36 + rand() * 48
+      }
+      cracksDirty = true
+    },
+
+    endTear(now) {
+      if (!activeTear) return
+      const { site } = activeTear
+      activeTear = null
+      site.healOverrideStartMs = now
+      // 松开后停止向外扩展，不再冒出尚未萌发的侧枝。
+      for (const ray of site.rays) ray.targetReveal = ray.currentReveal
+      site.branches = site.branches.filter((branch) => branch.animStartMs <= now)
+      cracksDirty = true
+    },
+
     step(dtSeconds: number, now: number): RockImpactStepResult {
       if (disposed) {
         return { needsNextFrame: false, nextWakeDelayMs: null, cracksDirty: false, hasActiveEffects: false }
@@ -1124,6 +1266,11 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
 
       for (let i = sites.length - 1; i >= 0; i--) {
         const site = sites[i]
+        if (site.tear && site.tear.strength < 1) {
+          site.tear.strength = smoothstep(0, 160, now - site.tear.startedAt)
+          if (site.tear.strength < 1) animatingCracks = true
+          cracksDirty = true
+        }
         const updateCrackList = (list: CrackPolyline[]) => {
           for (const crack of list) {
             if (crack.currentReveal >= crack.targetReveal - 1e-4) continue
@@ -1134,6 +1281,18 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
             const u = clamp((now - crack.animStartMs) / Math.max(1, crack.animDurationMs), 0, 1)
             const nextReveal = crack.startReveal + (crack.targetReveal - crack.startReveal) * evalSnapCurve(u)
             if (Math.abs(nextReveal - crack.currentReveal) > 1e-4) {
+              if (activeTear?.site === site) {
+                const spacing = crack.kind === 'ray' ? 22 : 34
+                const length = crack.totalLength / spacing
+                if (Math.floor(nextReveal * length) > Math.floor(crack.currentReveal * length)) {
+                  const tip = samplePointAt(
+                    crack.points,
+                    arcRatioToIndexT(crack.cumLengths, crack.totalLength, nextReveal),
+                  )
+                  spawnChip(tip.x, tip.y, 1.15)
+                  spawnGrain(tip.x, tip.y, 1.2)
+                }
+              }
               crack.currentReveal = nextReveal
               cracksDirty = true
             }
@@ -1161,6 +1320,8 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
           if (u < 1) animatingCracks = true
         }
 
+        // 按住期间保留裂痕，生长与飞屑落定后休眠，由下一次移动或松手唤醒。
+        if (activeTear?.site === site) continue
         const healStartMs = site.healOverrideStartMs ?? site.lastHitMs + site.holdMs
         if (now >= healStartMs) {
           const effectiveHealMs = site.healOverrideStartMs !== null ? Math.min(site.healMs, EVICT_HEAL_MS) : site.healMs
@@ -1204,7 +1365,7 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
           for (const branch of site.branches) {
             const parent = site.rays[branch.parentRayIndex]
             let nextHealScale: number
-            if (!parent || parent.currentReveal <= branch.attachArcRatio + 0.04) {
+            if (!parent || (!site.tear && parent.currentReveal <= branch.attachArcRatio + 0.04)) {
               nextHealScale = 1 - smoothstep(0, 0.25, healProgress)
             } else {
               const parentVisible = parent.currentReveal * parent.healScale
@@ -1336,6 +1497,7 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
       const creviceAlphaBase = dark ? 0.4 : 0.6175
 
       for (const site of sites) {
+        const pressure = site.tear?.strength ?? 0
         const depthBoost = dark
           ? clamp(1.0 + (site.hits - 1) * 0.055, 1.0, 1.22)
           : clamp(0.95 + (site.hits - 1) * 0.06, 0.95, 1.18)
@@ -1376,10 +1538,10 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
               count,
               endT,
               0.82 * widthBoost,
-              0.34,
-              0.238,
+              0.34 + 0.32 * pressure,
+              0.238 + 0.4 * pressure,
               highlightColor,
-              highlightAlphaBase * alphaScale,
+              highlightAlphaBase * alphaScale * (1 + (dark ? 8 : 2.5) * pressure),
               true,
             )
             fillCrackPolygon(
@@ -1392,20 +1554,20 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
               0,
               0,
               creviceColor,
-              creviceAlphaBase * alphaScale,
+              creviceAlphaBase * alphaScale * (1 + (dark ? 4.5 : 1.9) * pressure),
               false,
             )
           }
         }
 
         renderCrackList(site.bridges, 0.9, depthBoost * 0.88)
-        renderCrackList(site.branches, 0.95, depthBoost * 0.94)
-        renderCrackList(site.rays, clamp(1 + (site.hits - 1) * 0.04, 1, 1.15), depthBoost)
+        renderCrackList(site.branches, 0.95 + 1.45 * pressure, depthBoost * 0.94)
+        renderCrackList(site.rays, clamp(1 + (site.hits - 1) * 0.04, 1, 1.15) + pressure * 0.54, depthBoost)
 
         // 3. 压轴愈合：待周围细纹均已收回中心后，中心微凿痕再平滑收缩抚平
         const pitFactor = site.healProgress > 0 ? 1 - smoothstep(0.74, 1, site.healProgress) : 1
         if (pitFactor > 0.01) {
-          const effectivePitRadius = site.pitRadius * (0.35 + 0.65 * pitFactor)
+          const effectivePitRadius = (site.pitRadius + 2.2 * pressure) * (0.35 + 0.65 * pitFactor)
           const pitGrad = ctx.createRadialGradient(
             site.x - effectivePitRadius * 0.2,
             site.y - effectivePitRadius * 0.2,
@@ -1564,6 +1726,7 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
     },
 
     clear() {
+      activeTear = null
       sites.length = 0
       shockwaves.length = 0
       particles.length = 0
@@ -1577,6 +1740,7 @@ export function createRockImpactEngine(seed = createBackdropSeed()): RockImpactE
     dispose() {
       if (disposed) return
       disposed = true
+      activeTear = null
       sites.length = 0
       shockwaves.length = 0
       particles.length = 0
