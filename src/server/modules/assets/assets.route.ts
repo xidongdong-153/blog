@@ -11,7 +11,6 @@ import {
   MAX_AI_IMAGE_UPLOAD_BYTES,
 } from '@/lib/assets'
 import { detectImageMediaType } from '@/lib/image-media'
-import { db } from '@/server/infra/db/client'
 import { requireSiteAdmin } from '@/server/modules/auth/admin-middleware'
 import { getSession, isSiteAdmin } from '@/server/modules/auth/auth.service'
 import {
@@ -118,7 +117,7 @@ export const assetsRoute = new Hono()
     if (!mediaType || !AI_ASSET_TYPES[type.data].mediaTypes.includes(mediaType)) {
       return jsonFailure(c, '请选择 PNG、JPEG 或 WebP 图片', 400, 'AI_ASSET_UNSUPPORTED_TYPE')
     }
-    const asset = await saveImageAsset({ bytes, mediaType }, alt.data, db, c.req.raw.signal)
+    const asset = await saveImageAsset({ bytes, mediaType }, alt.data, undefined, c.req.raw.signal)
     return jsonSuccess(c, asset, 201)
   })
   .use('/:assetId', async (c, next) => {
