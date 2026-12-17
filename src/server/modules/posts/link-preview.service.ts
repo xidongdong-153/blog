@@ -1,10 +1,9 @@
 import type { Root as MdastRoot } from 'mdast'
 import type { Agent } from 'undici'
 import type { LinkPlatform, LinkPreviewData } from '@/lib/link-cards'
-import type { AppDatabase } from '@/server/infra/db/client'
+import type { DbExecutor } from '@/server/infra/db/client'
 import type { LinkPreviewRecord } from '@/server/infra/db/schema/link-previews'
 import net from 'node:net'
-import { eq, inArray } from 'drizzle-orm'
 import remarkCjkFriendly from 'remark-cjk-friendly'
 import remarkGfm from 'remark-gfm'
 import remarkMath from 'remark-math'
@@ -14,8 +13,13 @@ import { fetch } from 'undici'
 import { unified } from 'unified'
 import { buildFallbackLinkPreview, canonicalizeLinkUrl, matchLinkPlatform } from '@/lib/link-cards'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { linkPreviews } from '@/server/infra/db/schema/link-previews'
 import { createSsrfSafeAgent, isPublicIpAddress } from '@/server/infra/ssrf'
+import {
+  findLinkPreviewByUrl,
+  listLinkPreviewsByUrls,
+  refreshLinkPreviewRetryWindow,
+  upsertLinkPreviewRecord,
+} from './link-preview.repository'
 import { collectLinkCardUrlsFromTree, remarkGfmAlerts } from './mdx-plugins'
 
 const MAX_REDIRECTS = 3
@@ -741,7 +745,7 @@ export function extractLinkCardUrlsFromMdx(source: string): string[] {
  */
 export async function getLinkPreviewMap(
   urls: readonly string[],
-  database: AppDatabase = defaultDb,
+  database: DbExecutor = defaultDb,
 ): Promise<ReadonlyMap<string, LinkPreviewData>> {
   const canonicalUrls = new Set<string>()
   for (const rawUrl of urls) {
@@ -751,10 +755,7 @@ export async function getLinkPreviewMap(
 
   if (canonicalUrls.size === 0) return new Map()
 
-  const rows = await database
-    .select()
-    .from(linkPreviews)
-    .where(inArray(linkPreviews.url, [...canonicalUrls]))
+  const rows = await listLinkPreviewsByUrls([...canonicalUrls], database)
 
   const map = new Map<string, LinkPreviewData>()
   for (const row of rows) {
@@ -768,7 +769,7 @@ export async function getLinkPreviewMap(
  */
 export async function resolveLinkPreview(
   rawUrl: string,
-  options?: { forceRefresh?: boolean; database?: AppDatabase },
+  options?: { forceRefresh?: boolean; database?: DbExecutor },
 ): Promise<LinkPreviewData | null> {
   const canonicalUrl = canonicalizeLinkUrl(rawUrl)
   if (!canonicalUrl) return null
@@ -776,7 +777,7 @@ export async function resolveLinkPreview(
   const database = options?.database ?? defaultDb
   const forceRefresh = options?.forceRefresh ?? false
 
-  const [existing] = await database.select().from(linkPreviews).where(eq(linkPreviews.url, canonicalUrl)).limit(1)
+  const existing = await findLinkPreviewByUrl(canonicalUrl, database)
 
   const nowMs = Date.now()
   const nowIso = new Date(nowMs).toISOString()
@@ -790,14 +791,15 @@ export async function resolveLinkPreview(
   // 已有 ok 记录遇瞬时上游故障且非强制刷新时，保留原元数据并延后重试，不自动降级。
   if (existing && existing.status === 'ok' && fetched.status !== 'ok' && fetched.transient && !forceRefresh) {
     const retryExpiresAt = new Date(nowMs + DEGRADED_TTL_MS).toISOString()
-    await database
-      .update(linkPreviews)
-      .set({
+    await refreshLinkPreviewRetryWindow(
+      {
+        url: canonicalUrl,
         fetchedAt: nowIso,
         expiresAt: retryExpiresAt,
         errorCode: fetched.errorCode,
-      })
-      .where(eq(linkPreviews.url, canonicalUrl))
+      },
+      database,
+    )
     return rowToLinkPreviewData(existing)
   }
 
@@ -813,21 +815,7 @@ export async function resolveLinkPreview(
     errorCode: fetched.errorCode,
   }
 
-  await database
-    .insert(linkPreviews)
-    .values(nextRecord)
-    .onConflictDoUpdate({
-      target: linkPreviews.url,
-      set: {
-        platform: nextRecord.platform,
-        status: nextRecord.status,
-        title: nextRecord.title,
-        description: nextRecord.description,
-        fetchedAt: nextRecord.fetchedAt,
-        expiresAt: nextRecord.expiresAt,
-        errorCode: nextRecord.errorCode,
-      },
-    })
+  await upsertLinkPreviewRecord(nextRecord, database)
 
   return rowToLinkPreviewData(nextRecord)
 }
@@ -835,7 +823,7 @@ export async function resolveLinkPreview(
 /**
  * 尽力预解析正文中的链接卡片（最多 20 条，并发上限 3，失败静默忽略）。
  */
-export async function unfurlPostLinkPreviews(source: string, database: AppDatabase = defaultDb): Promise<void> {
+export async function unfurlPostLinkPreviews(source: string, database: DbExecutor = defaultDb): Promise<void> {
   try {
     const urls = extractLinkCardUrlsFromMdx(source).slice(0, MAX_UNFURL_URLS)
     if (urls.length === 0) return

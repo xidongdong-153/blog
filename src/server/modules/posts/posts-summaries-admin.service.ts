@@ -1,10 +1,9 @@
-import type { AppDatabase } from '@/server/infra/db/client'
-import { desc, eq } from 'drizzle-orm'
+import type { AppDatabase, DbExecutor } from '@/server/infra/db/client'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { articleSummaries } from '@/server/infra/db/schema/posts'
 import { classifyAiError, getReadyTextModelConfig } from '@/server/modules/ai/text-model/text-model.service'
 import { recordSystemLog } from '@/server/modules/system/system-log.service'
 import { computeArticleContentHash, getArticleSummaryBySlug } from './posts-summary-cache'
+import { deleteArticleSummaryBySlug, listArticleSummaryRecords } from './posts-summary.repository'
 import { generateSummaryForPost } from './posts-summary.service'
 import { getManagedPost, listPublishedPosts, PostServiceError } from './posts.service'
 
@@ -107,11 +106,11 @@ export class SummaryAdminServiceError extends Error {
 
 export async function getAdminSummaryOverview(
   options: { status?: AdminSummaryFilter; q?: string } = {},
-  database: AppDatabase = defaultDb,
+  database: DbExecutor = defaultDb,
 ): Promise<AdminSummaryOverview> {
   const [publishedPosts, summaryRows, readyConfig] = await Promise.all([
     listPublishedPosts(database),
-    database.select().from(articleSummaries).orderBy(desc(articleSummaries.updatedAt)),
+    listArticleSummaryRecords(database),
     getReadyTextModelConfig(null, database),
   ])
 
@@ -353,19 +352,16 @@ export async function generateSinglePostSummary(
 
 export async function deleteSummaryCacheBySlug(
   slug: string,
-  database: AppDatabase = defaultDb,
+  database: DbExecutor = defaultDb,
 ): Promise<DeleteSummaryCacheResult> {
   const normalizedSlug = slug.trim()
   if (!normalizedSlug) {
     throw new SummaryAdminServiceError(400, '无效的文章地址', 'INVALID_SLUG')
   }
 
-  const deleted = await database
-    .delete(articleSummaries)
-    .where(eq(articleSummaries.slug, normalizedSlug))
-    .returning({ slug: articleSummaries.slug })
+  const deleted = await deleteArticleSummaryBySlug(normalizedSlug, database)
 
-  if (deleted.length === 0) {
+  if (!deleted) {
     throw new SummaryAdminServiceError(404, '未找到对应的摘要缓存记录', 'SUMMARY_NOT_FOUND')
   }
 

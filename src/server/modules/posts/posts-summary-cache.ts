@@ -1,10 +1,9 @@
 import type { BlogPost } from '@/lib/content'
-import type { AppDatabase } from '@/server/infra/db/client'
+import type { DbExecutor } from '@/server/infra/db/client'
 import type { ArticleSummaryRecord } from '@/server/infra/db/schema/posts'
 import { createHash } from 'node:crypto'
-import { eq } from 'drizzle-orm'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { articleSummaries } from '@/server/infra/db/schema/posts'
+import { findArticleSummaryBySlug } from './posts-summary.repository'
 
 /**
  * 对文章正文（MDX 原文，不含 frontmatter）计算稳定 SHA-256 十六进制哈希。
@@ -16,9 +15,9 @@ export function computeArticleContentHash(content: string): string {
 
 export async function getArticleSummaryBySlug(
   slug: string,
-  database: AppDatabase = defaultDb,
+  database: DbExecutor = defaultDb,
 ): Promise<ArticleSummaryRecord | null> {
-  const [record] = await database.select().from(articleSummaries).where(eq(articleSummaries.slug, slug)).limit(1)
+  const record = await findArticleSummaryBySlug(slug, database)
   return record ?? null
 }
 

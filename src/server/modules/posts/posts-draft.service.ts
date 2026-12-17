@@ -1,18 +1,17 @@
 import type { GeneratedPostDraft } from '@/lib/post-draft'
-import type { AppDatabase } from '@/server/infra/db/client'
+import type { DbExecutor } from '@/server/infra/db/client'
 import type { ReadySummaryConfig } from '@/server/modules/ai/text-model/text-model.service'
 import { randomUUID } from 'node:crypto'
 import { generateText, stepCountIs, ToolChoiceViolationError } from 'ai'
-import { eq } from 'drizzle-orm'
 import { generatedPostDraftSchema, postDraftRequestSchema } from '@/lib/post-draft'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { posts } from '@/server/infra/db/schema/posts'
 import {
   classifyAiError,
   createDefaultTextModel,
   getReadyTextModelConfig,
 } from '@/server/modules/ai/text-model/text-model.service'
 import { postDraftTool } from './posts-draft.tool'
+import { findPostIdBySlug } from './posts.repository'
 
 const DRAFT_TIMEOUT_MS = 120_000
 const MAX_DRAFT_ATTEMPTS = 2
@@ -47,12 +46,12 @@ function checkAborted(signal: AbortSignal): void {
   }
 }
 
-async function availableDraftSlug(slug: string, database: AppDatabase, signal: AbortSignal): Promise<string> {
+async function availableDraftSlug(slug: string, database: DbExecutor, signal: AbortSignal): Promise<string> {
   let candidate = slug
   for (let attempt = 0; attempt < 4; attempt++) {
     checkAborted(signal)
-    const [existing] = await database.select({ id: posts.id }).from(posts).where(eq(posts.slug, candidate)).limit(1)
-    if (!existing) return candidate
+    const existingId = await findPostIdBySlug(candidate, database)
+    if (!existingId) return candidate
     const suffix = randomUUID().slice(0, 8)
     candidate = `${slug.slice(0, 119).replace(/-+$/, '')}-${suffix}`
   }
@@ -61,7 +60,7 @@ async function availableDraftSlug(slug: string, database: AppDatabase, signal: A
 
 export async function generatePostDraft(
   input: unknown,
-  options: { database?: AppDatabase; signal?: AbortSignal; config?: ReadySummaryConfig } = {},
+  options: { database?: DbExecutor; signal?: AbortSignal; config?: ReadySummaryConfig } = {},
 ): Promise<GeneratedPostDraft> {
   const { overview } = postDraftRequestSchema.parse(input)
   const database = options.database ?? defaultDb
@@ -88,7 +87,7 @@ export async function generatePostDraft(
 
 async function generatePostDraftWithinDeadline(
   overview: string,
-  database: AppDatabase,
+  database: DbExecutor,
   signal: AbortSignal,
   configSnapshot?: ReadySummaryConfig,
 ): Promise<GeneratedPostDraft> {

@@ -1,13 +1,14 @@
 import type { PostExportVersion, PostInput } from '@/lib/posts'
-import type { AppDatabase } from '@/server/infra/db/client'
+import type { AppDatabase, DbExecutor } from '@/server/infra/db/client'
 import { randomUUID } from 'node:crypto'
 import { strFromU8, strToU8, Unzip, UnzipInflate, zipSync } from 'fflate'
 import matter from 'gray-matter'
 import { JSON_SCHEMA, load } from 'js-yaml'
 import { MAX_IMPORT_BYTES, MAX_IMPORT_POSTS, postInputSchema } from '@/lib/posts'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { posts } from '@/server/infra/db/schema/posts'
+import { isUniqueConstraintError } from '@/server/infra/db/errors'
 import { validatePostMdx } from './posts-mdx'
+import { insertPostRecord } from './posts.repository'
 import { getManagedPost, listAllPostSlugs, listManagedPosts, PostServiceError } from './posts.service'
 
 export interface ImportCandidate {
@@ -104,7 +105,7 @@ function readArchive(data: Uint8Array): Record<string, Uint8Array> {
 export async function preflightImport(
   filename: string,
   data: Uint8Array,
-  database: AppDatabase = defaultDb,
+  database: DbExecutor = defaultDb,
 ): Promise<ImportCandidate[]> {
   if (data.length > MAX_IMPORT_BYTES) throw new PostServiceError(413, '导入文件不能超过 20 MiB')
   let files: Record<string, Uint8Array>
@@ -194,14 +195,12 @@ export async function importPosts(inputs: unknown[], database: AppDatabase = def
   const now = new Date().toISOString()
   try {
     await database.transaction(async (tx) => {
-      for (const item of data)
-        await tx.insert(posts).values({ id: randomUUID(), ...item, createdAt: now, updatedAt: now })
+      for (const item of data) {
+        await insertPostRecord({ id: randomUUID(), ...item, createdAt: now, updatedAt: now }, tx)
+      }
     })
   } catch (error) {
-    if (
-      error instanceof Error &&
-      /unique constraint|SQLITE_CONSTRAINT_UNIQUE/i.test(error.message + String(error.cause))
-    ) {
+    if (isUniqueConstraintError(error)) {
       throw new PostServiceError(409, '文章地址重复，未导入任何文章')
     }
     throw error
@@ -212,7 +211,7 @@ export async function importPosts(inputs: unknown[], database: AppDatabase = def
 export async function exportPosts(
   version: PostExportVersion,
   id?: string,
-  database: AppDatabase = defaultDb,
+  database: DbExecutor = defaultDb,
 ): Promise<{ filename: string; data: Uint8Array; contentType: string }> {
   const selected = id ? [await getManagedPost(id, database)] : await listManagedPosts(database)
   const files: Record<string, Uint8Array> = Object.create(null)

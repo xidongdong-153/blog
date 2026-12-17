@@ -3,13 +3,13 @@ import type { ArticleSummaryRecord } from '@/server/infra/db/schema/posts'
 import type { ReadySummaryConfig } from '@/server/modules/ai/text-model/text-model.service'
 import { generateText } from 'ai'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { articleSummaries } from '@/server/infra/db/schema/posts'
 import {
   classifyAiError,
   createDefaultTextModel,
   SummaryModelError,
 } from '@/server/modules/ai/text-model/text-model.service'
 import { computeArticleContentHash } from './posts-summary-cache'
+import { upsertArticleSummaryRecord } from './posts-summary.repository'
 import { getManagedPost, PostServiceError } from './posts.service'
 
 export const SUMMARY_SYSTEM_PROMPT =
@@ -60,29 +60,6 @@ export function validateSummaryText(text: string): SummaryValidationResult {
   }
 
   return { valid: true }
-}
-
-/**
- * 插入或更新单篇文章的摘要缓存。
- */
-async function upsertArticleSummary(
-  data: {
-    slug: string
-    contentHash: string
-    summary: string
-    protocol: ReadySummaryConfig['protocol']
-    model: string
-  },
-  database: Pick<AppDatabase, 'insert'>,
-): Promise<ArticleSummaryRecord> {
-  const now = new Date()
-
-  const [updated] = await database
-    .insert(articleSummaries)
-    .values({ ...data, createdAt: now, updatedAt: now })
-    .onConflictDoUpdate({ target: articleSummaries.slug, set: { ...data, updatedAt: now } })
-    .returning()
-  return updated
 }
 
 export interface GenerateSummaryOptions {
@@ -165,6 +142,6 @@ export async function generateSummaryForPost(
       throw new PostServiceError(409, '公开版本已变化，请重新生成摘要')
     }
     options?.signal?.throwIfAborted()
-    return upsertArticleSummary(data, tx)
+    return upsertArticleSummaryRecord(data, tx)
   })
 }
