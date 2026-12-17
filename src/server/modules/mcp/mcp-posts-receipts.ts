@@ -1,15 +1,13 @@
 import type { McpPostFailedReceipt, McpPostToolContext, McpPostWriteReceipt } from './mcp-posts-types'
-import type { AppDatabase } from '@/server/infra/db/client'
-import type { PostWriteTransaction } from '@/server/modules/posts/posts.service'
+import type { AppDatabase, AppTransaction, DbExecutor } from '@/server/infra/db/client'
 import { createHash } from 'node:crypto'
 import { setTimeout } from 'node:timers/promises'
-import { and, eq } from 'drizzle-orm'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { mcpPostRequests } from '@/server/infra/db/schema/mcp-posts'
 import { isPostWriteBusy, PostServiceError } from '@/server/modules/posts/posts.service'
 import { McpPostToolError } from './mcp-posts-types'
+import { findMcpPostRequest, insertMcpPostRequestIfAbsent, updateMcpPostRequestReceipts } from './mcp-posts.repository'
 
-type ApplyPostWrite = (tx: PostWriteTransaction) => Promise<McpPostWriteReceipt>
+type ApplyPostWrite = (tx: AppTransaction) => Promise<McpPostWriteReceipt>
 export type PreparePostWrite = (database: AppDatabase, requestedAt: string) => ApplyPostWrite | Promise<ApplyPostWrite>
 
 function hashRequest(tool: string, input: unknown): string {
@@ -55,15 +53,10 @@ export async function executeIdempotentPostWrites(
 ): Promise<McpPostWriteReceipt[]> {
   const { ownerId, clientId, database = defaultDb, signal } = context
   const key = { ownerId, clientId, requestId }
-  const match = and(
-    eq(mcpPostRequests.ownerId, ownerId),
-    eq(mcpPostRequests.clientId, clientId),
-    eq(mcpPostRequests.requestId, requestId),
-  )
   const requestHash = hashRequest(tool, input)
 
-  async function readRequest(reader: Pick<AppDatabase, 'select'>) {
-    const [row] = await reader.select().from(mcpPostRequests).where(match).limit(1)
+  async function readRequest(reader: DbExecutor) {
+    const row = await findMcpPostRequest(key, reader)
     if (row && row.requestHash !== requestHash) {
       throw new McpPostToolError('MCP_REQUEST_ID_REUSED', '这个请求号已用于其他参数或工具。请为新操作使用新的请求号。')
     }
@@ -73,11 +66,10 @@ export async function executeIdempotentPostWrites(
   const initialRequest = await retryDatabaseWrite(async () => {
     const existing = await readRequest(database)
     if (existing) return existing
-    const [inserted] = await database
-      .insert(mcpPostRequests)
-      .values({ ...key, requestHash, receipts: [], createdAt: new Date().toISOString() })
-      .onConflictDoNothing()
-      .returning()
+    const inserted = await insertMcpPostRequestIfAbsent(
+      { ...key, requestHash, receipts: [], createdAt: new Date().toISOString() },
+      database,
+    )
     if (inserted) return inserted
     const concurrent = await readRequest(database)
     if (!concurrent) throw new Error('MCP 文章请求记录缺失')
@@ -94,10 +86,7 @@ export async function executeIdempotentPostWrites(
           if (request.receipts.length !== index) throw new Error('MCP 文章请求缺少前一项回执')
           signal?.throwIfAborted()
           const receipt = await write(tx)
-          await tx
-            .update(mcpPostRequests)
-            .set({ receipts: [...request.receipts, receipt] })
-            .where(match)
+          await updateMcpPostRequestReceipts({ ...key, receipts: [...request.receipts, receipt] }, tx)
           return receipt
         }),
       signal,
