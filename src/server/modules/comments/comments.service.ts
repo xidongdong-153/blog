@@ -1,11 +1,9 @@
-import type { SQL } from 'drizzle-orm'
+import type { AdminCommentRow, PublicCommentRow } from './comments.repository'
 import type {
   AdminCommentItem,
   AdminCommentList,
   AdminCommentListQuery,
   AdminCommentPostOption,
-  AdminCommentStatus,
-  AdminCommentStatusCounts,
   AdminCommentThread,
   AdminReplyInput,
   AdminReplyResult,
@@ -23,15 +21,37 @@ import type {
   RestoreCommentResult,
   TogglePinResult,
 } from './comments.types'
+import type { AppDatabase, DbExecutor } from '@/server/infra/db/client'
 import crypto from 'node:crypto'
-import { and, asc, desc, eq, inArray, isNotNull, isNull, notInArray, or, sql } from 'drizzle-orm'
 import { getAllBlogPostMetadata, resolvePostCommentKey } from '@/lib/content'
-import { db } from '@/server/infra/db/client'
-import { account, user } from '@/server/infra/db/schema/auth'
-import { comments } from '@/server/infra/db/schema/comments'
+import { db as defaultDb } from '@/server/infra/db/client'
 import { sendCommentNotifyEmail } from '@/server/infra/email'
 import { isSiteAdmin } from '@/server/modules/auth/auth.service'
 import { findPublishedPostId, findPublishedPostReference } from '@/server/modules/posts/posts.service'
+import {
+  clearReplyToReferencesByTargetIds,
+  countAdminComments,
+  countRepliesByParentIds,
+  deleteCascadedRepliesForParents,
+  deleteCommentById,
+  deleteCommentsByIds,
+  deleteRepliesByParentId,
+  findActiveCommentPreviewByDeleteTokenHash,
+  findActiveCommentTokenByDeleteTokenHash,
+  findAdminCommentById,
+  findCommentById,
+  findReplyTargetById,
+  insertCommentRecord,
+  listAccountProvidersByUserIds,
+  listAdminCommentRepliesByParentId,
+  listAdminCommentRows,
+  listCommentAuthorsByIds,
+  listCommentCountsByTargetKey,
+  listCommentHierarchyByIds,
+  listPublicCommentsByTargetKey,
+  softDeleteActiveCommentsByIds,
+  updateCommentById,
+} from './comments.repository'
 import { ADMIN_COMMENT_BATCH_LIMIT, ADMIN_COMMENT_PAGE_SIZE } from './comments.types'
 
 export class CommentServiceError extends Error {
@@ -67,8 +87,9 @@ export async function getCommentsBySlug(
   slug: string,
   sort: CommentSortOrder = 'default',
   currentUserEmail?: string | null,
+  database: AppDatabase = defaultDb,
 ): Promise<CommentsResult> {
-  const postId = await findPublishedPostId(slug)
+  const postId = await findPublishedPostId(slug, database)
   if (postId === undefined) {
     throw new CommentServiceError(404, `文章不存在: ${slug}`)
   }
@@ -77,40 +98,14 @@ export async function getCommentsBySlug(
   const isOwner = isSiteAdmin(currentUserEmail)
 
   // 1. 获取该文章下的所有评论
-  const allComments = await db
-    .select({
-      id: comments.id,
-      targetKey: comments.targetKey,
-      parentId: comments.parentId,
-      replyToId: comments.replyToId,
-      userId: comments.userId,
-      content: comments.content,
-      isPinned: comments.isPinned,
-      deletedAt: comments.deletedAt,
-      createdAt: comments.createdAt,
-      updatedAt: comments.updatedAt,
-      authorId: user.id,
-      authorName: user.name,
-      authorImage: user.image,
-      authorEmail: user.email,
-      authorEmailVerified: user.emailVerified,
-    })
-    .from(comments)
-    .innerJoin(user, eq(comments.userId, user.id))
-    .where(eq(comments.targetKey, targetKey))
+  const allComments = await listPublicCommentsByTargetKey(targetKey, database)
 
   // 2. 获取涉及的所有用户的 OAuth Providers
   const userIds = Array.from(new Set(allComments.map((c) => c.userId)))
   const userProvidersMap = new Map<string, string[]>()
 
   if (userIds.length > 0) {
-    const accounts = await db
-      .select({
-        userId: account.userId,
-        providerId: account.providerId,
-      })
-      .from(account)
-      .where(inArray(account.userId, userIds))
+    const accounts = await listAccountProvidersByUserIds(userIds, database)
 
     for (const acc of accounts) {
       const list = userProvidersMap.get(acc.userId) || []
@@ -120,7 +115,7 @@ export async function getCommentsBySlug(
   }
 
   // 构建作者视图对象工具函数
-  const toAuthorView = (c: (typeof allComments)[0]): CommentAuthor => {
+  const toAuthorView = (c: PublicCommentRow): CommentAuthor => {
     const rawProviders = userProvidersMap.get(c.userId) || []
     return {
       id: c.authorId,
@@ -237,8 +232,11 @@ export async function getCommentsBySlug(
 /**
  * 创建新评论或回复。
  */
-export async function createComment(params: CreateCommentInput): Promise<CreateCommentResult> {
-  const post = await findPublishedPostReference(params.slug)
+export async function createComment(
+  params: CreateCommentInput,
+  database: AppDatabase = defaultDb,
+): Promise<CreateCommentResult> {
+  const post = await findPublishedPostReference(params.slug, database)
   if (!post) {
     throw new CommentServiceError(404, `文章不存在: ${params.slug}`)
   }
@@ -255,18 +253,7 @@ export async function createComment(params: CreateCommentInput): Promise<CreateC
   let replyToAuthorName: string | undefined
 
   if (params.replyToId) {
-    const targetComment = await db
-      .select({
-        id: comments.id,
-        targetKey: comments.targetKey,
-        parentId: comments.parentId,
-        deletedAt: comments.deletedAt,
-        authorName: user.name,
-      })
-      .from(comments)
-      .innerJoin(user, eq(comments.userId, user.id))
-      .where(eq(comments.id, params.replyToId))
-      .get()
+    const targetComment = await findReplyTargetById(params.replyToId, database)
 
     if (!targetComment || targetComment.targetKey !== targetKey) {
       throw new CommentServiceError(400, '回复的目标评论不存在或不属于当前文章')
@@ -296,9 +283,8 @@ export async function createComment(params: CreateCommentInput): Promise<CreateC
   const tokenExpiresAt = new Date(Date.now() + 7 * 24 * 60 * 60 * 1000) // 7 天有效期
   const now = new Date()
 
-  const [inserted] = await db
-    .insert(comments)
-    .values({
+  const inserted = await insertCommentRecord(
+    {
       targetKey,
       parentId: resolvedParentId,
       replyToId: resolvedReplyToId,
@@ -309,8 +295,9 @@ export async function createComment(params: CreateCommentInput): Promise<CreateC
       tokenExpiresAt,
       createdAt: now,
       updatedAt: now,
-    })
-    .returning({ id: comments.id })
+    },
+    database,
+  )
 
   // 异步发送邮件提醒站长，失败不回滚评论创建
   void sendCommentNotifyEmail({
@@ -336,21 +323,16 @@ export async function createComment(params: CreateCommentInput): Promise<CreateC
 /**
  * 站长切换置顶状态（仅限顶级评论）。
  */
-export async function togglePinComment(commentId: number, isOwner: boolean): Promise<TogglePinResult> {
+export async function togglePinComment(
+  commentId: number,
+  isOwner: boolean,
+  database: AppDatabase = defaultDb,
+): Promise<TogglePinResult> {
   if (!isOwner) {
     throw new CommentServiceError(403, '无权进行此操作，仅站长可置顶评论')
   }
 
-  const comment = await db
-    .select({
-      id: comments.id,
-      parentId: comments.parentId,
-      isPinned: comments.isPinned,
-      deletedAt: comments.deletedAt,
-    })
-    .from(comments)
-    .where(eq(comments.id, commentId))
-    .get()
+  const comment = await findCommentById(commentId, database)
 
   if (!comment) {
     throw new CommentServiceError(404, '评论不存在')
@@ -365,13 +347,14 @@ export async function togglePinComment(commentId: number, isOwner: boolean): Pro
   }
 
   const nextPinned = !comment.isPinned
-  await db
-    .update(comments)
-    .set({
+  await updateCommentById(
+    commentId,
+    {
       isPinned: nextPinned,
       updatedAt: new Date(),
-    })
-    .where(eq(comments.id, commentId))
+    },
+    database,
+  )
 
   return { id: comment.id, isPinned: nextPinned }
 }
@@ -379,19 +362,16 @@ export async function togglePinComment(commentId: number, isOwner: boolean): Pro
 /**
  * 站长软删除评论。
  */
-export async function softDeleteCommentByOwner(commentId: number, isOwner: boolean): Promise<DeleteCommentResult> {
+export async function softDeleteCommentByOwner(
+  commentId: number,
+  isOwner: boolean,
+  database: AppDatabase = defaultDb,
+): Promise<DeleteCommentResult> {
   if (!isOwner) {
     throw new CommentServiceError(403, '无权进行此操作，仅站长可删除评论')
   }
 
-  const comment = await db
-    .select({
-      id: comments.id,
-      deletedAt: comments.deletedAt,
-    })
-    .from(comments)
-    .where(eq(comments.id, commentId))
-    .get()
+  const comment = await findCommentById(commentId, database)
 
   if (!comment) {
     throw new CommentServiceError(404, '评论不存在')
@@ -401,7 +381,7 @@ export async function softDeleteCommentByOwner(commentId: number, isOwner: boole
     return { success: true }
   }
 
-  await db.update(comments).set(buildSoftDeletePatch()).where(eq(comments.id, commentId))
+  await updateCommentById(commentId, buildSoftDeletePatch(), database)
 
   return { success: true }
 }
@@ -409,26 +389,16 @@ export async function softDeleteCommentByOwner(commentId: number, isOwner: boole
 /**
  * 使用邮件删除 Token 查询确认信息（GET 只读接口，不执行任何写操作）。
  */
-export async function getCommentDeletePreviewByToken(token: string): Promise<CommentDeletePreview> {
+export async function getCommentDeletePreviewByToken(
+  token: string,
+  database: AppDatabase = defaultDb,
+): Promise<CommentDeletePreview> {
   if (!token || token.trim() === '') {
     throw new CommentServiceError(400, '缺少删除凭证')
   }
 
   const hashed = hashToken(token)
-  const comment = await db
-    .select({
-      id: comments.id,
-      targetKey: comments.targetKey,
-      content: comments.content,
-      tokenExpiresAt: comments.tokenExpiresAt,
-      deletedAt: comments.deletedAt,
-      createdAt: comments.createdAt,
-      authorName: user.name,
-    })
-    .from(comments)
-    .innerJoin(user, eq(comments.userId, user.id))
-    .where(and(eq(comments.deleteTokenHash, hashed), isNull(comments.deletedAt)))
-    .get()
+  const comment = await findActiveCommentPreviewByDeleteTokenHash(hashed, database)
 
   if (!comment) {
     throw new CommentServiceError(404, '删除凭证无效、已使用或评论已被删除')
@@ -461,21 +431,16 @@ export async function getCommentDeletePreviewByToken(token: string): Promise<Com
 /**
  * 使用邮件删除 Token 确认执行软删除（POST 写入操作）。
  */
-export async function confirmDeleteCommentByToken(token: string): Promise<DeleteCommentResult> {
+export async function confirmDeleteCommentByToken(
+  token: string,
+  database: AppDatabase = defaultDb,
+): Promise<DeleteCommentResult> {
   if (!token || token.trim() === '') {
     throw new CommentServiceError(400, '缺少删除凭证')
   }
 
   const hashed = hashToken(token)
-  const comment = await db
-    .select({
-      id: comments.id,
-      tokenExpiresAt: comments.tokenExpiresAt,
-      deletedAt: comments.deletedAt,
-    })
-    .from(comments)
-    .where(and(eq(comments.deleteTokenHash, hashed), isNull(comments.deletedAt)))
-    .get()
+  const comment = await findActiveCommentTokenByDeleteTokenHash(hashed, database)
 
   if (!comment) {
     throw new CommentServiceError(404, '删除凭证无效、已使用或评论已被删除')
@@ -489,7 +454,7 @@ export async function confirmDeleteCommentByToken(token: string): Promise<Delete
     throw new CommentServiceError(400, '删除凭证已过期或无效')
   }
 
-  await db.update(comments).set(buildSoftDeletePatch()).where(eq(comments.id, comment.id))
+  await updateCommentById(comment.id, buildSoftDeletePatch(), database)
 
   return { success: true }
 }
@@ -497,40 +462,6 @@ export async function confirmDeleteCommentByToken(token: string): Promise<Delete
 // ---------------------------------------------------------------------------
 // 站长后台评论管理
 // ---------------------------------------------------------------------------
-
-interface AdminCommentRow {
-  id: number
-  targetKey: string
-  parentId: number | null
-  replyToId: number | null
-  content: string
-  isPinned: boolean
-  deletedAt: Date | null
-  createdAt: Date
-  updatedAt: Date
-  authorId: string
-  authorName: string
-  authorEmail: string
-  authorEmailVerified: boolean
-  authorImage: string | null
-}
-
-const adminCommentSelection = {
-  id: comments.id,
-  targetKey: comments.targetKey,
-  parentId: comments.parentId,
-  replyToId: comments.replyToId,
-  content: comments.content,
-  isPinned: comments.isPinned,
-  deletedAt: comments.deletedAt,
-  createdAt: comments.createdAt,
-  updatedAt: comments.updatedAt,
-  authorId: user.id,
-  authorName: user.name,
-  authorEmail: user.email,
-  authorEmailVerified: user.emailVerified,
-  authorImage: user.image,
-}
 
 type PostLookup = Map<string, { title: string; slug: string }>
 
@@ -548,17 +479,17 @@ function canRestoreComment(row: { deletedAt: Date | null; content: string }): bo
 }
 
 /** 批量补齐回复数与被回复对象，组装后台评论视图。 */
-async function hydrateAdminComments(rows: AdminCommentRow[], postLookup: PostLookup): Promise<AdminCommentItem[]> {
+async function hydrateAdminComments(
+  rows: AdminCommentRow[],
+  postLookup: PostLookup,
+  db: DbExecutor = defaultDb,
+): Promise<AdminCommentItem[]> {
   if (rows.length === 0) return []
 
   const topIds = rows.filter((row) => row.parentId === null).map((row) => row.id)
   const replyCountMap = new Map<number, number>()
   if (topIds.length > 0) {
-    const counted = await db
-      .select({ parentId: comments.parentId, count: sql<number>`count(*)` })
-      .from(comments)
-      .where(inArray(comments.parentId, topIds))
-      .groupBy(comments.parentId)
+    const counted = await countRepliesByParentIds(topIds, db)
     for (const item of counted) {
       if (item.parentId !== null) replyCountMap.set(item.parentId, Number(item.count))
     }
@@ -569,11 +500,7 @@ async function hydrateAdminComments(rows: AdminCommentRow[], postLookup: PostLoo
   )
   const replyTargetMap = new Map<number, { id: string; name: string }>()
   if (replyTargetIds.length > 0) {
-    const targets = await db
-      .select({ id: comments.id, authorId: user.id, authorName: user.name })
-      .from(comments)
-      .innerJoin(user, eq(comments.userId, user.id))
-      .where(inArray(comments.id, replyTargetIds))
+    const targets = await listCommentAuthorsByIds(replyTargetIds, db)
     for (const target of targets) {
       replyTargetMap.set(target.id, { id: target.authorId, name: target.authorName })
     }
@@ -609,78 +536,40 @@ async function hydrateAdminComments(rows: AdminCommentRow[], postLookup: PostLoo
   })
 }
 
-function buildAdminFilterConditions(query: Omit<AdminCommentListQuery, 'status' | 'page'>): SQL[] {
-  const conditions: SQL[] = []
-  if (query.targetKey) conditions.push(eq(comments.targetKey, query.targetKey))
-  if (query.type === 'top') conditions.push(isNull(comments.parentId))
-  if (query.type === 'reply') conditions.push(isNotNull(comments.parentId))
-  const needle = query.q?.trim().toLowerCase()
-  if (needle) {
-    const keyword = or(
-      sql`instr(lower(${comments.content}), ${needle}) > 0`,
-      sql`instr(lower(${user.name}), ${needle}) > 0`,
-      sql`instr(lower(${user.email}), ${needle}) > 0`,
-    )
-    if (keyword) conditions.push(keyword)
-  }
-  return conditions
-}
-
-function buildAdminStatusCondition(status: AdminCommentStatus): SQL | undefined {
-  switch (status) {
-    case 'active':
-      return isNull(comments.deletedAt)
-    case 'pinned':
-      return and(isNull(comments.deletedAt), isNull(comments.parentId), eq(comments.isPinned, true))
-    case 'deleted':
-      return isNotNull(comments.deletedAt)
-    default:
-      return undefined
-  }
-}
-
 /**
  * 后台评论列表：状态计数随文章、层级、关键词筛选联动，分页固定每页 20 条。
  */
-export async function getAdminCommentList(query: AdminCommentListQuery): Promise<AdminCommentList> {
-  const filters = buildAdminFilterConditions(query)
+export async function getAdminCommentList(
+  query: AdminCommentListQuery,
+  database: AppDatabase = defaultDb,
+): Promise<AdminCommentList> {
   const page = Math.max(1, Math.floor(query.page) || 1)
 
-  const [countRow] = await db
-    .select({
-      all: sql<number>`count(*)`,
-      active: sql<number>`coalesce(sum(case when ${comments.deletedAt} is null then 1 else 0 end), 0)`,
-      pinned: sql<number>`coalesce(sum(case when ${comments.deletedAt} is null and ${comments.parentId} is null and ${comments.isPinned} = 1 then 1 else 0 end), 0)`,
-      deleted: sql<number>`coalesce(sum(case when ${comments.deletedAt} is not null then 1 else 0 end), 0)`,
-    })
-    .from(comments)
-    .innerJoin(user, eq(comments.userId, user.id))
-    .where(and(...filters))
-
-  const counts: AdminCommentStatusCounts = {
-    active: Number(countRow?.active ?? 0),
-    pinned: Number(countRow?.pinned ?? 0),
-    deleted: Number(countRow?.deleted ?? 0),
-    all: Number(countRow?.all ?? 0),
-  }
+  const counts = await countAdminComments(
+    {
+      targetKey: query.targetKey,
+      type: query.type,
+      q: query.q,
+    },
+    database,
+  )
   const total = counts[query.status]
   const totalPages = Math.max(1, Math.ceil(total / ADMIN_COMMENT_PAGE_SIZE))
 
-  const statusCondition = buildAdminStatusCondition(query.status)
-  const rows: AdminCommentRow[] = await db
-    .select(adminCommentSelection)
-    .from(comments)
-    .innerJoin(user, eq(comments.userId, user.id))
-    .where(and(...filters, ...(statusCondition ? [statusCondition] : [])))
-    .orderBy(desc(comments.createdAt), desc(comments.id))
-    .limit(ADMIN_COMMENT_PAGE_SIZE)
-    .offset((page - 1) * ADMIN_COMMENT_PAGE_SIZE)
+  const rows = await listAdminCommentRows(
+    {
+      status: query.status,
+      targetKey: query.targetKey,
+      type: query.type,
+      q: query.q,
+      limit: ADMIN_COMMENT_PAGE_SIZE,
+      offset: (page - 1) * ADMIN_COMMENT_PAGE_SIZE,
+    },
+    database,
+  )
 
   const postLookup = await loadPostLookup()
-  const grouped = await db
-    .select({ targetKey: comments.targetKey, count: sql<number>`count(*)` })
-    .from(comments)
-    .groupBy(comments.targetKey)
+  const grouped = await listCommentCountsByTargetKey(database)
 
   const posts: AdminCommentPostOption[] = grouped
     .map((item) => {
@@ -695,7 +584,7 @@ export async function getAdminCommentList(query: AdminCommentListQuery): Promise
     .sort((a, b) => b.count - a.count || a.title.localeCompare(b.title, 'zh-CN'))
 
   return {
-    items: await hydrateAdminComments(rows, postLookup),
+    items: await hydrateAdminComments(rows, postLookup, database),
     total,
     page,
     pageSize: ADMIN_COMMENT_PAGE_SIZE,
@@ -708,32 +597,21 @@ export async function getAdminCommentList(query: AdminCommentListQuery): Promise
 /**
  * 根据任意评论定位所在楼层，返回顶级评论与全部平铺回复（含软删原正文）。
  */
-export async function getAdminCommentThread(commentId: number): Promise<AdminCommentThread> {
-  const target = await db
-    .select({ id: comments.id, parentId: comments.parentId })
-    .from(comments)
-    .where(eq(comments.id, commentId))
-    .get()
+export async function getAdminCommentThread(
+  commentId: number,
+  database: AppDatabase = defaultDb,
+): Promise<AdminCommentThread> {
+  const target = await findCommentById(commentId, database)
   if (!target) throw new CommentServiceError(404, '评论不存在')
 
   const rootId = target.parentId ?? target.id
-  const rootRow: AdminCommentRow | undefined = await db
-    .select(adminCommentSelection)
-    .from(comments)
-    .innerJoin(user, eq(comments.userId, user.id))
-    .where(eq(comments.id, rootId))
-    .get()
+  const rootRow = await findAdminCommentById(rootId, database)
   if (!rootRow) throw new CommentServiceError(404, '所在楼层的顶级评论不存在')
 
-  const replyRows: AdminCommentRow[] = await db
-    .select(adminCommentSelection)
-    .from(comments)
-    .innerJoin(user, eq(comments.userId, user.id))
-    .where(eq(comments.parentId, rootId))
-    .orderBy(asc(comments.createdAt), asc(comments.id))
+  const replyRows = await listAdminCommentRepliesByParentId(rootId, database)
 
   const postLookup = await loadPostLookup()
-  const [root, ...replies] = await hydrateAdminComments([rootRow, ...replyRows], postLookup)
+  const [root, ...replies] = await hydrateAdminComments([rootRow, ...replyRows], postLookup, database)
 
   return {
     targetKey: root.targetKey,
@@ -748,42 +626,40 @@ export async function getAdminCommentThread(commentId: number): Promise<AdminCom
 /**
  * 恢复软删除评论（不自动恢复置顶）。历史上已清空正文的记录无法恢复。
  */
-export async function restoreComment(commentId: number): Promise<RestoreCommentResult> {
-  const comment = await db
-    .select({ id: comments.id, content: comments.content, deletedAt: comments.deletedAt })
-    .from(comments)
-    .where(eq(comments.id, commentId))
-    .get()
+export async function restoreComment(
+  commentId: number,
+  database: AppDatabase = defaultDb,
+): Promise<RestoreCommentResult> {
+  const comment = await findCommentById(commentId, database)
   if (!comment) throw new CommentServiceError(404, '评论不存在')
   if (!comment.deletedAt) return { id: comment.id, restored: false }
   if (comment.content.trim() === '') {
     throw new CommentServiceError(400, '该评论的正文已在历史删除中清空，无法恢复')
   }
 
-  await db.update(comments).set({ deletedAt: null, updatedAt: new Date() }).where(eq(comments.id, commentId))
+  await updateCommentById(commentId, { deletedAt: null, updatedAt: new Date() }, database)
   return { id: comment.id, restored: true }
 }
 
 /**
  * 彻底删除单条评论：顶级评论级联删除全部回复；回复先解除同楼层对它的 replyToId 引用。
  */
-export async function hardDeleteComment(commentId: number): Promise<HardDeleteCommentResult> {
-  return db.transaction(async (tx) => {
-    const comment = await tx
-      .select({ id: comments.id, parentId: comments.parentId })
-      .from(comments)
-      .where(eq(comments.id, commentId))
-      .get()
+export async function hardDeleteComment(
+  commentId: number,
+  database: AppDatabase = defaultDb,
+): Promise<HardDeleteCommentResult> {
+  return database.transaction(async (tx) => {
+    const comment = await findCommentById(commentId, tx)
     if (!comment) throw new CommentServiceError(404, '评论不存在')
 
     if (comment.parentId === null) {
-      const cascaded = await tx.delete(comments).where(eq(comments.parentId, comment.id)).returning({ id: comments.id })
-      await tx.delete(comments).where(eq(comments.id, comment.id))
-      return { deletedCount: cascaded.length + 1, cascadedReplyCount: cascaded.length }
+      const cascadedReplyCount = await deleteRepliesByParentId(comment.id, tx)
+      await deleteCommentById(comment.id, tx)
+      return { deletedCount: cascadedReplyCount + 1, cascadedReplyCount }
     }
 
-    await tx.update(comments).set({ replyToId: null }).where(eq(comments.replyToId, comment.id))
-    await tx.delete(comments).where(eq(comments.id, comment.id))
+    await clearReplyToReferencesByTargetIds([comment.id], tx)
+    await deleteCommentById(comment.id, tx)
     return { deletedCount: 1, cascadedReplyCount: 0 }
   })
 }
@@ -800,23 +676,20 @@ function normalizeBatchIds(ids: number[]): number[] {
 /**
  * 批量删除评论。soft 仅标记未删除记录并保留正文；hard 在事务内级联删除所选顶级评论的全部回复。
  */
-export async function batchDeleteComments(rawIds: number[], mode: 'soft' | 'hard'): Promise<BatchDeleteCommentsResult> {
+export async function batchDeleteComments(
+  rawIds: number[],
+  mode: 'soft' | 'hard',
+  database: AppDatabase = defaultDb,
+): Promise<BatchDeleteCommentsResult> {
   const ids = normalizeBatchIds(rawIds)
 
   if (mode === 'soft') {
-    const affected = await db
-      .update(comments)
-      .set(buildSoftDeletePatch())
-      .where(and(inArray(comments.id, ids), isNull(comments.deletedAt)))
-      .returning({ id: comments.id })
-    return { mode: 'soft', affectedCount: affected.length }
+    const affectedCount = await softDeleteActiveCommentsByIds(ids, buildSoftDeletePatch(), database)
+    return { mode: 'soft', affectedCount }
   }
 
-  const result = await db.transaction(async (tx) => {
-    const selected = await tx
-      .select({ id: comments.id, parentId: comments.parentId })
-      .from(comments)
-      .where(inArray(comments.id, ids))
+  const result = await database.transaction(async (tx) => {
+    const selected = await listCommentHierarchyByIds(ids, tx)
     if (selected.length === 0) throw new CommentServiceError(404, '所选评论不存在或已被删除')
 
     const selectedIds = selected.map((item) => item.id)
@@ -825,19 +698,15 @@ export async function batchDeleteComments(rawIds: number[], mode: 'soft' | 'hard
 
     let cascadedReplyCount = 0
     if (topIds.length > 0) {
-      const cascaded = await tx
-        .delete(comments)
-        .where(and(inArray(comments.parentId, topIds), notInArray(comments.id, selectedIds)))
-        .returning({ id: comments.id })
-      cascadedReplyCount = cascaded.length
+      cascadedReplyCount = await deleteCascadedRepliesForParents({ parentIds: topIds, excludeIds: selectedIds }, tx)
     }
 
     if (replyIds.length > 0) {
-      await tx.update(comments).set({ replyToId: null }).where(inArray(comments.replyToId, replyIds))
+      await clearReplyToReferencesByTargetIds(replyIds, tx)
     }
 
-    const removed = await tx.delete(comments).where(inArray(comments.id, selectedIds)).returning({ id: comments.id })
-    return { deletedCount: removed.length + cascadedReplyCount, cascadedReplyCount }
+    const removedCount = await deleteCommentsByIds(selectedIds, tx)
+    return { deletedCount: removedCount + cascadedReplyCount, cascadedReplyCount }
   })
 
   return { mode: 'hard', ...result }
@@ -846,22 +715,16 @@ export async function batchDeleteComments(rawIds: number[], mode: 'soft' | 'hard
 /**
  * 站长在后台直接回复：沿用两层平铺规则，不发送通知邮件，也不经过访客频控。
  */
-export async function createAdminReply(input: AdminReplyInput): Promise<AdminReplyResult> {
+export async function createAdminReply(
+  input: AdminReplyInput,
+  database: AppDatabase = defaultDb,
+): Promise<AdminReplyResult> {
   const trimmed = input.content.trim()
   if (trimmed.length < 1 || trimmed.length > 1000) {
     throw new CommentServiceError(400, '回复内容去除首尾空白后长度需在 1 到 1000 字之间')
   }
 
-  const target = await db
-    .select({
-      id: comments.id,
-      targetKey: comments.targetKey,
-      parentId: comments.parentId,
-      deletedAt: comments.deletedAt,
-    })
-    .from(comments)
-    .where(eq(comments.id, input.targetId))
-    .get()
+  const target = await findCommentById(input.targetId, database)
   if (!target) throw new CommentServiceError(404, '回复的目标评论不存在')
   if (target.deletedAt) throw new CommentServiceError(400, '不能回复已被删除的评论')
 
@@ -869,9 +732,8 @@ export async function createAdminReply(input: AdminReplyInput): Promise<AdminRep
   const replyToId = target.parentId === null ? null : target.id
   const now = new Date()
 
-  const [inserted] = await db
-    .insert(comments)
-    .values({
+  const inserted = await insertCommentRecord(
+    {
       targetKey: target.targetKey,
       parentId,
       replyToId,
@@ -882,8 +744,9 @@ export async function createAdminReply(input: AdminReplyInput): Promise<AdminRep
       tokenExpiresAt: null,
       createdAt: now,
       updatedAt: now,
-    })
-    .returning({ id: comments.id })
+    },
+    database,
+  )
 
   return { id: inserted.id, parentId, replyToId }
 }
