@@ -7,7 +7,8 @@ import matter from 'gray-matter'
 import { JSON_SCHEMA, load } from 'js-yaml'
 import { MAX_IMPORT_NOTE_BYTES, MAX_IMPORT_NOTES, NOTE_STATUSES, noteInputSchema, suggestNoteSlug } from '@/lib/notes'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { notes } from '@/server/infra/db/schema/notes'
+import { isUniqueConstraintError } from '@/server/infra/db/errors'
+import { insertNoteRecord } from './notes.repository'
 import { getManagedNote, listManagedNotes, NoteServiceError, validateNoteContent } from './notes.service'
 
 const VALID_STATUS_SET = new Set<string>(NOTE_STATUSES)
@@ -316,19 +317,19 @@ export async function importNotes(
   try {
     await database.transaction(async (tx) => {
       for (const item of validInputs) {
-        await tx.insert(notes).values({
-          id: randomUUID(),
-          ...item,
-          createdAt: now,
-          updatedAt: now,
-        })
+        await insertNoteRecord(
+          {
+            id: randomUUID(),
+            ...item,
+            createdAt: now,
+            updatedAt: now,
+          },
+          tx,
+        )
       }
     })
   } catch (error) {
-    if (
-      error instanceof Error &&
-      /unique constraint|SQLITE_CONSTRAINT_UNIQUE/i.test(`${error.message} ${error.cause}`)
-    ) {
+    if (isUniqueConstraintError(error)) {
       throw new NoteServiceError(409, '笔记地址重复，未导入任何笔记', 'NOTE_SLUG_TAKEN')
     }
     throw error

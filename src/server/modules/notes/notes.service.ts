@@ -1,12 +1,24 @@
 import type { ManagedNoteListQuery } from './notes.types'
-import type { ManagedNote, ManagedNoteList, ManagedNoteListCounts, NoteInput, NoteStatus } from '@/lib/notes'
+import type { ManagedNote, ManagedNoteList, NoteInput, NoteStatus } from '@/lib/notes'
 import type { AppDatabase } from '@/server/infra/db/client'
 import type { NoteRecord } from '@/server/infra/db/schema/notes'
 import { randomUUID } from 'node:crypto'
-import { and, count, desc, eq, inArray, sql } from 'drizzle-orm'
 import { NOTE_STATUSES, noteInputSchema } from '@/lib/notes'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { notes } from '@/server/infra/db/schema/notes'
+import { isUniqueConstraintError } from '@/server/infra/db/errors'
+import {
+  countManagedNotes,
+  deleteNoteRecordById,
+  findNoteById,
+  findPublicNoteBySlug,
+  insertNoteRecord,
+  listAllNoteRecords,
+  listManagedNoteSummaries,
+  listNoteRecordsByIds,
+  listNoteTagRows,
+  listPublicNoteRecords,
+  updateNoteRecordById,
+} from './notes.repository'
 
 export interface PublicNote {
   slug: string
@@ -87,7 +99,7 @@ function parseNoteInput(input: unknown): NoteInput {
 }
 
 function mapWriteError(error: unknown): never {
-  if (error instanceof Error && /unique constraint|SQLITE_CONSTRAINT_UNIQUE/i.test(`${error.message} ${error.cause}`)) {
+  if (isUniqueConstraintError(error)) {
     throw new NoteServiceError(409, '笔记地址已被使用', 'NOTE_SLUG_TAKEN')
   }
   throw error
@@ -110,33 +122,25 @@ export async function validateNoteContent(content: string, compileCheck: boolean
 
 /** 读取所有公开笔记（draft = false），按日期与更新时间倒序。 */
 export async function listPublicNotes(database: AppDatabase = defaultDb): Promise<PublicNote[]> {
-  const rows = await database
-    .select()
-    .from(notes)
-    .where(eq(notes.draft, false))
-    .orderBy(desc(notes.date), desc(notes.updatedAt))
+  const rows = await listPublicNoteRecords(database)
   return rows.map(toPublicNote)
 }
 
 /** 根据 slug 读取单篇公开笔记（draft = false）。 */
 export async function findPublicNote(slug: string, database: AppDatabase = defaultDb): Promise<PublicNote | undefined> {
-  const [row] = await database
-    .select()
-    .from(notes)
-    .where(and(eq(notes.slug, slug), eq(notes.draft, false)))
-    .limit(1)
+  const row = await findPublicNoteBySlug(slug, database)
   return row ? toPublicNote(row) : undefined
 }
 
 /** 读取后台全部笔记（用于导出或全局标签/重复检测）。 */
 export async function listManagedNotes(database: AppDatabase = defaultDb): Promise<ManagedNote[]> {
-  const rows = await database.select().from(notes).orderBy(desc(notes.date), desc(notes.updatedAt), desc(notes.id))
+  const rows = await listAllNoteRecords(database)
   return rows.map(toManagedNote)
 }
 
 /** 汇总所有笔记使用过的标签，按出现次数倒序。 */
 export async function listAllNoteTags(database: AppDatabase = defaultDb): Promise<string[]> {
-  const rows = await database.select({ tags: notes.tags }).from(notes)
+  const rows = await listNoteTagRows(database)
   const counts = new Map<string, number>()
   for (const row of rows) {
     for (const tag of Array.isArray(row.tags) ? row.tags : []) {
@@ -147,7 +151,7 @@ export async function listAllNoteTags(database: AppDatabase = defaultDb): Promis
 }
 
 async function getNoteRecord(id: string, database: AppDatabase): Promise<NoteRecord> {
-  const [row] = await database.select().from(notes).where(eq(notes.id, id)).limit(1)
+  const row = await findNoteById(id, database)
   if (!row) throw new NoteServiceError(404, '笔记不存在')
   return row
 }
@@ -158,22 +162,6 @@ export async function getManagedNote(id: string, database: AppDatabase = default
 
 const VALID_NOTE_STATUS_SET = new Set<string>(NOTE_STATUSES)
 const MANAGED_NOTE_PAGE_SIZE = 20
-
-async function getManagedNoteCounts(database: AppDatabase): Promise<ManagedNoteListCounts> {
-  const [row] = await database
-    .select({
-      all: count(),
-      publicCount: sql<number>`coalesce(sum(case when ${notes.draft} = 0 then 1 else 0 end), 0)`,
-      draftCount: sql<number>`coalesce(sum(case when ${notes.draft} = 1 then 1 else 0 end), 0)`,
-    })
-    .from(notes)
-
-  return {
-    all: Number(row?.all ?? 0),
-    public: Number(row?.publicCount ?? 0),
-    draft: Number(row?.draftCount ?? 0),
-  }
-}
 
 /** 后台笔记列表查询，支持搜索词、进度状态、公开/草稿筛选、标签筛选与分页。 */
 export async function getManagedNoteList(
@@ -186,30 +174,9 @@ export async function getManagedNoteList(
   const visibility = options.visibility === 'public' || options.visibility === 'draft' ? options.visibility : 'all'
   const tag = options.tag?.trim() ?? ''
 
-  const conditions = []
-  if (status) conditions.push(eq(notes.status, status))
-  if (visibility === 'public') conditions.push(eq(notes.draft, false))
-  if (visibility === 'draft') conditions.push(eq(notes.draft, true))
-
-  const whereClause = conditions.length > 0 ? and(...conditions) : undefined
-
   const [rows, counts, availableTags] = await Promise.all([
-    database
-      .select({
-        id: notes.id,
-        slug: notes.slug,
-        title: notes.title,
-        description: notes.description,
-        tags: notes.tags,
-        date: notes.date,
-        status: notes.status,
-        draft: notes.draft,
-        updatedAt: notes.updatedAt,
-      })
-      .from(notes)
-      .where(whereClause)
-      .orderBy(desc(notes.date), desc(notes.updatedAt), desc(notes.id)),
-    getManagedNoteCounts(database),
+    listManagedNoteSummaries({ status, visibility }, database),
+    countManagedNotes(database),
     listAllNoteTags(database),
   ])
 
@@ -232,14 +199,7 @@ export async function getManagedNoteList(
   const offset = (page - 1) * MANAGED_NOTE_PAGE_SIZE
   const pageIds = filtered.slice(offset, offset + MANAGED_NOTE_PAGE_SIZE).map((note) => note.id)
 
-  const pageRows =
-    pageIds.length > 0
-      ? await database
-          .select()
-          .from(notes)
-          .where(inArray(notes.id, pageIds))
-          .orderBy(desc(notes.date), desc(notes.updatedAt), desc(notes.id))
-      : []
+  const pageRows = await listNoteRecordsByIds(pageIds, database)
 
   return {
     notes: pageRows.map(toManagedNote),
@@ -257,15 +217,15 @@ export async function createNote(rawInput: unknown, database: AppDatabase = defa
   const now = new Date().toISOString()
   const id = randomUUID()
   try {
-    const [created] = await database
-      .insert(notes)
-      .values({
+    const created = await insertNoteRecord(
+      {
         id,
         ...input,
         createdAt: now,
         updatedAt: now,
-      })
-      .returning()
+      },
+      database,
+    )
     return toManagedNote(created)
   } catch (error) {
     mapWriteError(error)
@@ -282,14 +242,14 @@ export async function updateNote(
   await validateNoteContent(input.content, !input.draft)
   const now = new Date().toISOString()
   try {
-    const [updated] = await database
-      .update(notes)
-      .set({
+    const updated = await updateNoteRecordById(
+      id,
+      {
         ...input,
         updatedAt: now,
-      })
-      .where(eq(notes.id, id))
-      .returning()
+      },
+      database,
+    )
     if (!updated) throw new NoteServiceError(404, '笔记不存在')
     return { note: toManagedNote(updated), previousSlug: existing.slug }
   } catch (error) {
@@ -307,13 +267,13 @@ export async function setNoteVisibility(
     await validateNoteContent(existing.content, true)
   }
   const now = new Date().toISOString()
-  const [updated] = await database.update(notes).set({ draft, updatedAt: now }).where(eq(notes.id, id)).returning()
+  const updated = await updateNoteRecordById(id, { draft, updatedAt: now }, database)
   if (!updated) throw new NoteServiceError(404, '笔记不存在')
   return toManagedNote(updated)
 }
 
 export async function deleteNote(id: string, database: AppDatabase = defaultDb): Promise<{ id: string; slug: string }> {
-  const [deleted] = await database.delete(notes).where(eq(notes.id, id)).returning({ id: notes.id, slug: notes.slug })
+  const deleted = await deleteNoteRecordById(id, database)
   if (!deleted) throw new NoteServiceError(404, '笔记不存在')
   return deleted
 }

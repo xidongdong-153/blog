@@ -73,6 +73,8 @@ const defaultBundle = createDatabase()
 
 export const { client, db, config: databaseConfig } = defaultBundle
 export type AppDatabase = typeof db
+export type AppTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
+export type DbExecutor = Pick<AppDatabase, 'select' | 'insert' | 'update' | 'delete'>
 
 /**
  * 服务启动初始化：为本地 SQLite 配置并发 PRAGMA，并按开关执行自动迁移。
