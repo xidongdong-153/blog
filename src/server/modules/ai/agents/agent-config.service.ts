@@ -1,17 +1,22 @@
+import type { AiAgentConfigRecord } from './agent-config.repository'
 import type { AgentCapabilities, AgentDefinition, AgentRegistry } from './agent-definition'
 import type { AiAgentDto, AiAgentFields } from '@/lib/ai-agent'
-import type { AppDatabase } from '@/server/infra/db/client'
+import type { AppDatabase, AppTransaction, DbExecutor } from '@/server/infra/db/client'
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { aiAgentRevisionSchema, createAiAgentFieldsSchema, MAX_AI_AGENT_NAME_LENGTH } from '@/lib/ai-agent'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { aiAgentConfigs, aiMcpConnections, aiSkills, aiSummaryConfig } from '@/server/infra/db/schema/ai'
+import { isDatabaseBusyError } from '@/server/infra/db/errors'
 import { AiAgentServiceError } from '@/server/modules/ai/shared/agents.errors'
+import { listExistingMcpConnectionIds, listExistingSkillIds } from '../capabilities/capabilities.repository'
+import { findTextModelIdById } from '../text-model/summary-config.repository'
+import {
+  deleteAgentConfigByRevision,
+  findAgentConfigById,
+  insertAgentConfigIfAvailable,
+  listAgentConfigRecords,
+  updateAgentConfigByRevision,
+} from './agent-config.repository'
 import { findBuiltInAgent } from './agent-definition'
-
-type AgentRow = typeof aiAgentConfigs.$inferSelect
-type AgentTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
-type AgentReader = Pick<AppDatabase, 'select'>
 
 function agentNotFound() {
   return new AiAgentServiceError('AI_AGENT_NOT_FOUND', 'Agent 不存在', 404)
@@ -31,7 +36,7 @@ function restrictTools<ToolId extends string>(toolIds: string[], capabilities: A
 }
 
 function toStoredAgent<ToolId extends string>(
-  row: AgentRow,
+  row: AiAgentConfigRecord,
   capabilities: AgentCapabilities<ToolId>,
   definition?: AgentDefinition<ToolId>,
 ): AiAgentDto<ToolId> {
@@ -53,7 +58,10 @@ function toStoredAgent<ToolId extends string>(
   }
 }
 
-function builtInAgent<ToolId extends string>(definition: AgentDefinition<ToolId>, row?: AgentRow): AiAgentDto<ToolId> {
+function builtInAgent<ToolId extends string>(
+  definition: AgentDefinition<ToolId>,
+  row?: AiAgentConfigRecord,
+): AiAgentDto<ToolId> {
   if (row) return toStoredAgent(row, definition, definition)
   const { defaults } = definition
   return {
@@ -91,12 +99,9 @@ function fieldsOf<ToolId extends string>(agent: AiAgentDto<ToolId>): AiAgentFiel
 
 export async function listAiAgents<ToolId extends string>(
   registry: AgentRegistry<ToolId>,
-  database: AgentReader = defaultDb,
+  database: DbExecutor = defaultDb,
 ): Promise<AiAgentDto<ToolId>[]> {
-  const rows = await database
-    .select()
-    .from(aiAgentConfigs)
-    .orderBy(asc(aiAgentConfigs.createdAt), asc(aiAgentConfigs.id))
+  const rows = await listAgentConfigRecords(database)
   const stored = new Map(rows.map((row) => [row.id, row]))
   const builtIns = registry.builtIns.map((definition) => builtInAgent(definition, stored.get(definition.defaults.id)))
   const builtInIds = new Set(builtIns.map(({ id }) => id))
@@ -109,55 +114,43 @@ export async function listAiAgents<ToolId extends string>(
 export async function resolveAiAgent<ToolId extends string>(
   registry: AgentRegistry<ToolId>,
   id: string,
-  database: AgentReader = defaultDb,
+  database: DbExecutor = defaultDb,
 ): Promise<{ agent: AiAgentDto<ToolId>; capabilities: AgentCapabilities<ToolId> }> {
   const definition = findBuiltInAgent(registry, id)
-  const row = await database
-    .select()
-    .from(aiAgentConfigs)
-    .where(eq(aiAgentConfigs.id, definition?.defaults.id ?? id))
-    .get()
+  const row = await findAgentConfigById(definition?.defaults.id ?? id, database)
   if (definition) return { agent: builtInAgent(definition, row), capabilities: definition }
   if (!row || row.isBuiltIn) throw agentNotFound()
   return { agent: toStoredAgent(row, registry.custom), capabilities: registry.custom }
 }
 
-async function mutateAgent<T>(database: AppDatabase, mutation: (tx: AgentTransaction) => Promise<T>): Promise<T> {
+async function mutateAgent<T>(database: AppDatabase, mutation: (tx: AppTransaction) => Promise<T>): Promise<T> {
   try {
     return await database.transaction(mutation)
   } catch (error) {
-    if (
-      error instanceof Error &&
-      /SQLITE_BUSY|SQLITE_LOCKED|TRANSACTION_ACTIVE/.test(`${error.message} ${String(error.cause)}`)
-    ) {
+    if (isDatabaseBusyError(error)) {
       throw revisionConflict()
     }
     throw error
   }
 }
 
-async function writeAgent<ToolId extends string>(database: AgentTransaction, agent: AiAgentDto<ToolId>) {
+async function writeAgent<ToolId extends string>(database: AppTransaction, agent: AiAgentDto<ToolId>) {
   const { id, modelConfigId, isBuiltIn, revision } = agent
   if (modelConfigId !== null) {
-    const model = await database
-      .select({ id: aiSummaryConfig.id })
-      .from(aiSummaryConfig)
-      .where(eq(aiSummaryConfig.id, modelConfigId))
-      .get()
-    if (!model) throw new AiAgentServiceError('AI_AGENT_MODEL_NOT_FOUND', '绑定的模型已不存在，请重新选择', 409)
+    const existingModelId = await findTextModelIdById(modelConfigId, database)
+    if (!existingModelId) {
+      throw new AiAgentServiceError('AI_AGENT_MODEL_NOT_FOUND', '绑定的模型已不存在，请重新选择', 409)
+    }
   }
   if (agent.mcpConnectionIds.length > 0) {
-    const connections = await database
-      .select({ id: aiMcpConnections.id })
-      .from(aiMcpConnections)
-      .where(sql`${aiMcpConnections.id} IN (SELECT value FROM json_each(${JSON.stringify(agent.mcpConnectionIds)}))`)
-    if (connections.length !== agent.mcpConnectionIds.length) {
+    const existingConnectionIds = await listExistingMcpConnectionIds(agent.mcpConnectionIds, database)
+    if (existingConnectionIds.length !== agent.mcpConnectionIds.length) {
       throw new AiAgentServiceError('AI_AGENT_MCP_NOT_FOUND', 'Agent 绑定的 MCP 连接已不存在，请重新选择', 409)
     }
   }
   if (agent.skillIds.length > 0) {
-    const skills = await database.select({ id: aiSkills.id }).from(aiSkills).where(inArray(aiSkills.id, agent.skillIds))
-    if (skills.length !== agent.skillIds.length) {
+    const existingSkillIds = await listExistingSkillIds(agent.skillIds, database)
+    if (existingSkillIds.length !== agent.skillIds.length) {
       throw new AiAgentServiceError('AI_AGENT_SKILL_NOT_FOUND', 'Agent 绑定的 Skill 已不存在，请重新选择', 409)
     }
   }
@@ -165,18 +158,8 @@ async function writeAgent<ToolId extends string>(database: AgentTransaction, age
   const values = { ...fieldsOf(agent), revision: revision + 1, updatedAt: now }
   const row =
     revision === 0
-      ? await database
-          .insert(aiAgentConfigs)
-          .values({ ...values, id, isBuiltIn, createdAt: now })
-          .onConflictDoNothing()
-          .returning({ id: aiAgentConfigs.id })
-          .get()
-      : await database
-          .update(aiAgentConfigs)
-          .set(values)
-          .where(and(eq(aiAgentConfigs.id, id), eq(aiAgentConfigs.revision, revision)))
-          .returning({ id: aiAgentConfigs.id })
-          .get()
+      ? await insertAgentConfigIfAvailable({ ...values, id, isBuiltIn, createdAt: now }, database)
+      : await updateAgentConfigByRevision({ id, revision, patch: values }, database)
   if (!row) throw revisionConflict()
   return { ...agent, ...values }
 }
@@ -274,11 +257,7 @@ export async function deleteAiAgent<ToolId extends string>(
     const { agent } = await resolveAiAgent(registry, id, tx)
     if (agent.isBuiltIn) throw new AiAgentServiceError('AI_AGENT_DELETE_FORBIDDEN', '内置 Agent 不可删除', 403)
     if (agent.revision !== revision) throw revisionConflict()
-    const deleted = await tx
-      .delete(aiAgentConfigs)
-      .where(and(eq(aiAgentConfigs.id, agent.id), eq(aiAgentConfigs.revision, revision)))
-      .returning({ id: aiAgentConfigs.id })
-      .get()
+    const deleted = await deleteAgentConfigByRevision(agent.id, revision, tx)
     if (!deleted) throw revisionConflict()
     return deleted
   })

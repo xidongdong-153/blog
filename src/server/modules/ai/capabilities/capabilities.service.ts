@@ -1,18 +1,29 @@
+import type { AiMcpConnectionRecord, AiSkillRecord } from './capabilities.repository'
 import type { AiMcpCheckStage, AiMcpConnectionDto, AiSkillDto } from '@/lib/ai-capabilities'
-import type { AppDatabase } from '@/server/infra/db/client'
+import type { AppDatabase, DbExecutor } from '@/server/infra/db/client'
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, inArray, sql } from 'drizzle-orm'
 import { decryptCredential, encryptCredential } from '@/server/infra/ai/credential-crypto'
 import { inspectMcpConnection } from '@/server/infra/ai/mcp-client'
 import { validateMcpEndpoint } from '@/server/infra/ai/mcp-endpoint'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { aiAgentConfigs, aiMcpConnections, aiSkills } from '@/server/infra/db/schema/ai'
+import { isDatabaseBusyError } from '@/server/infra/db/errors'
 import { AiAgentServiceError } from '@/server/modules/ai/shared/agents.errors'
+import { removeAgentCapabilityBinding } from '../agents/agent-config.repository'
+import {
+  deleteMcpConnectionByRevision,
+  deleteSkillByRevision,
+  findMcpConnectionById,
+  findSkillRevisionById,
+  insertMcpConnectionRecord,
+  insertSkillRecord,
+  listEnabledSkillRecordsByIds,
+  listMcpConnectionRecords,
+  listReadyMcpConnectionRecordsByIds,
+  listSkillRecords,
+  updateMcpConnectionByRevision,
+  updateSkillByRevision,
+} from './capabilities.repository'
 
-type McpRow = typeof aiMcpConnections.$inferSelect
-type SkillRow = typeof aiSkills.$inferSelect
-type CapabilityReader = Pick<AppDatabase, 'select'>
-type CapabilityTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
 type Capability = 'MCP' | 'SKILL'
 
 export interface AiMcpConnectionTarget {
@@ -50,10 +61,7 @@ async function writeCapability<T>(capability: Capability, write: () => Promise<T
   try {
     return await write()
   } catch (error) {
-    if (
-      error instanceof Error &&
-      /SQLITE_BUSY|SQLITE_LOCKED|TRANSACTION_ACTIVE/.test(`${error.message} ${error.cause}`)
-    ) {
+    if (isDatabaseBusyError(error)) {
       throw revisionConflict(capability)
     }
     throw error
@@ -75,7 +83,7 @@ function encryptedEndpointFields(endpoint: string) {
   }
 }
 
-function getMcpEndpoint(row: McpRow) {
+function getMcpEndpoint(row: AiMcpConnectionRecord) {
   if (!row.endpointQueryCredential) return row.endpoint
   try {
     return row.endpoint + decryptCredential(row.endpointQueryCredential)
@@ -84,7 +92,7 @@ function getMcpEndpoint(row: McpRow) {
   }
 }
 
-function isSameMcpEndpoint(row: McpRow, endpoint: string) {
+function isSameMcpEndpoint(row: AiMcpConnectionRecord, endpoint: string) {
   try {
     return getMcpEndpoint(row) === endpoint
   } catch {
@@ -93,7 +101,7 @@ function isSameMcpEndpoint(row: McpRow, endpoint: string) {
   }
 }
 
-function getEncryptedToken(row: McpRow) {
+function getEncryptedToken(row: AiMcpConnectionRecord) {
   const { credentialCiphertext: ciphertext, credentialIv: iv, credentialAuthTag: authTag } = row
   return ciphertext && iv && authTag ? { ciphertext, iv, authTag } : null
 }
@@ -112,7 +120,7 @@ function encryptedTokenFields(token?: string | null) {
   }
 }
 
-function toMcpTarget(row: McpRow): AiMcpConnectionTarget {
+function toMcpTarget(row: AiMcpConnectionRecord): AiMcpConnectionTarget {
   return {
     id: row.id,
     name: row.name,
@@ -129,7 +137,7 @@ function toMcpTarget(row: McpRow): AiMcpConnectionTarget {
   }
 }
 
-function toMcpDto(row: McpRow): AiMcpConnectionDto {
+function toMcpDto(row: AiMcpConnectionRecord): AiMcpConnectionDto {
   const { id, name, endpoint, endpointQueryCredential, enabled, status, checkedAt, tools, revision, updatedAt } = row
   const hasCredential = getEncryptedToken(row) !== null
   const queryStart = endpoint.indexOf('?')
@@ -149,89 +157,54 @@ function toMcpDto(row: McpRow): AiMcpConnectionDto {
   }
 }
 
-function toSkillDto(row: SkillRow): AiSkillDto {
+function toSkillDto(row: AiSkillRecord): AiSkillDto {
   const { id, name, description, instructions, enabled, revision, updatedAt } = row
   return { id, name, description, instructions, enabled, revision, updatedAt }
 }
 
-async function requireMcpRow(database: CapabilityReader, id: string) {
-  const row = await database.select().from(aiMcpConnections).where(eq(aiMcpConnections.id, id)).get()
+async function requireMcpRow(database: DbExecutor, id: string) {
+  const row = await findMcpConnectionById(id, database)
   if (!row) throw notFound('MCP')
   return row
 }
 
-async function requireSkillRevision(database: CapabilityReader, id: string, revision: number) {
-  const row = await database.select({ revision: aiSkills.revision }).from(aiSkills).where(eq(aiSkills.id, id)).get()
-  if (!row) throw notFound('SKILL')
-  if (row.revision !== revision) throw revisionConflict('SKILL')
+async function requireSkillRevision(database: DbExecutor, id: string, revision: number) {
+  const currentRevision = await findSkillRevisionById(id, database)
+  if (currentRevision === undefined) throw notFound('SKILL')
+  if (currentRevision !== revision) throw revisionConflict('SKILL')
 }
 
-async function removeAgentBinding(
-  transaction: CapabilityTransaction,
-  field: 'mcpConnectionIds' | 'skillIds',
-  id: string,
-) {
-  const column = aiAgentConfigs[field]
-  await transaction
-    .update(aiAgentConfigs)
-    .set({
-      [field]: sql`(SELECT json_group_array(binding.value) FROM json_each(${column}) AS binding WHERE binding.value != ${id})`,
-      revision: sql`${aiAgentConfigs.revision} + 1`,
-      updatedAt: new Date().toISOString(),
-    })
-    .where(sql`EXISTS (SELECT 1 FROM json_each(${column}) AS binding WHERE binding.value = ${id})`)
-}
-
-export async function listAiMcpConnections(database: CapabilityReader = defaultDb): Promise<AiMcpConnectionDto[]> {
-  const rows = await database
-    .select()
-    .from(aiMcpConnections)
-    .orderBy(asc(aiMcpConnections.createdAt), asc(aiMcpConnections.id))
+export async function listAiMcpConnections(database: DbExecutor = defaultDb): Promise<AiMcpConnectionDto[]> {
+  const rows = await listMcpConnectionRecords(database)
   return rows.map(toMcpDto)
 }
 
-export async function listAiSkills(database: CapabilityReader = defaultDb): Promise<AiSkillDto[]> {
-  const rows = await database.select().from(aiSkills).orderBy(asc(aiSkills.createdAt), asc(aiSkills.id))
+export async function listAiSkills(database: DbExecutor = defaultDb): Promise<AiSkillDto[]> {
+  const rows = await listSkillRecords(database)
   return rows.map(toSkillDto)
 }
 
 export async function listAgentMcpConnections(
   ids: readonly string[],
-  database: CapabilityReader = defaultDb,
+  database: DbExecutor = defaultDb,
 ): Promise<AiMcpConnectionTarget[]> {
   if (ids.length === 0) return []
-  const rows = await database
-    .select()
-    .from(aiMcpConnections)
-    .where(
-      and(
-        sql`${aiMcpConnections.id} IN (SELECT value FROM json_each(${JSON.stringify(ids)}))`,
-        eq(aiMcpConnections.enabled, true),
-        eq(aiMcpConnections.status, 'ready'),
-      ),
-    )
+  const rows = await listReadyMcpConnectionRecordsByIds(ids, database)
   const byId = new Map(rows.map((row) => [row.id, toMcpTarget(row)]))
   return ids.flatMap((id) => byId.get(id) ?? [])
 }
 
-export async function listAgentSkills(
-  ids: readonly string[],
-  database: CapabilityReader = defaultDb,
-): Promise<AiSkillDto[]> {
+export async function listAgentSkills(ids: readonly string[], database: DbExecutor = defaultDb): Promise<AiSkillDto[]> {
   if (ids.length === 0) return []
-  const rows = await database
-    .select()
-    .from(aiSkills)
-    .where(and(inArray(aiSkills.id, ids), eq(aiSkills.enabled, true)))
+  const rows = await listEnabledSkillRecordsByIds(ids, database)
   const byId = new Map(rows.map((row) => [row.id, toSkillDto(row)]))
   return ids.flatMap((id) => byId.get(id) ?? [])
 }
 
-export async function createAiMcpConnection(input: McpInput, database: AppDatabase = defaultDb) {
+export async function createAiMcpConnection(input: McpInput, database: DbExecutor = defaultDb) {
   const now = new Date().toISOString()
-  const row = await database
-    .insert(aiMcpConnections)
-    .values({
+  const row = await insertMcpConnectionRecord(
+    {
       id: randomUUID(),
       name: input.name,
       enabled: input.enabled,
@@ -240,13 +213,13 @@ export async function createAiMcpConnection(input: McpInput, database: AppDataba
       revision: 1,
       createdAt: now,
       updatedAt: now,
-    })
-    .returning()
-    .get()
+    },
+    database,
+  )
   return toMcpDto(row)
 }
 
-export async function updateAiMcpConnection(id: string, input: McpUpdateInput, database: AppDatabase = defaultDb) {
+export async function updateAiMcpConnection(id: string, input: McpUpdateInput, database: DbExecutor = defaultDb) {
   const { name, enabled, bearerToken, revision } = input
   const endpoint = input.endpoint === undefined ? undefined : validateMcpEndpoint(input.endpoint)
   const existing = await requireMcpRow(database, id)
@@ -258,20 +231,22 @@ export async function updateAiMcpConnection(id: string, input: McpUpdateInput, d
   const changedCredential =
     typeof bearerToken === 'string' || (bearerToken === null && existing.credentialCiphertext !== null)
   const row = await writeCapability('MCP', () => {
-    return database
-      .update(aiMcpConnections)
-      .set({
-        name,
-        enabled,
-        ...(moved ? encryptedEndpointFields(endpoint) : {}),
-        ...(changedCredential ? encryptedTokenFields(bearerToken) : {}),
-        ...(moved || changedCredential ? { status: 'needs_check', checkedAt: null, tools: [] } : {}),
-        revision: revision + 1,
-        updatedAt: new Date().toISOString(),
-      })
-      .where(and(eq(aiMcpConnections.id, id), eq(aiMcpConnections.revision, revision)))
-      .returning()
-      .get()
+    return updateMcpConnectionByRevision(
+      {
+        id,
+        revision,
+        patch: {
+          name,
+          enabled,
+          ...(moved ? encryptedEndpointFields(endpoint) : {}),
+          ...(changedCredential ? encryptedTokenFields(bearerToken) : {}),
+          ...(moved || changedCredential ? { status: 'needs_check', checkedAt: null, tools: [] } : {}),
+          revision: revision + 1,
+          updatedAt: new Date().toISOString(),
+        },
+      },
+      database,
+    )
   })
   if (!row) throw revisionConflict('MCP')
   return toMcpDto(row)
@@ -305,12 +280,14 @@ export async function verifyAiMcpConnection(
   const row = await writeCapability('MCP', () => {
     return database.transaction(async (transaction) => {
       assertMcpCheckActive(signal)
-      const updated = await transaction
-        .update(aiMcpConnections)
-        .set({ status: 'ready', checkedAt: now, tools, revision: revision + 1, updatedAt: now })
-        .where(and(eq(aiMcpConnections.id, id), eq(aiMcpConnections.revision, revision)))
-        .returning()
-        .get()
+      const updated = await updateMcpConnectionByRevision(
+        {
+          id,
+          revision,
+          patch: { status: 'ready', checkedAt: now, tools, revision: revision + 1, updatedAt: now },
+        },
+        transaction,
+      )
       assertMcpCheckActive(signal)
       if (!updated) throw revisionConflict('MCP')
       return updated
@@ -324,42 +301,42 @@ export async function deleteAiMcpConnection(id: string, revision: number, databa
     return database.transaction(async (transaction) => {
       const existing = await requireMcpRow(transaction, id)
       if (existing.revision !== revision) throw revisionConflict('MCP')
-      const deleted = await transaction
-        .delete(aiMcpConnections)
-        .where(and(eq(aiMcpConnections.id, id), eq(aiMcpConnections.revision, revision)))
-        .returning({ id: aiMcpConnections.id })
-        .get()
+      const deleted = await deleteMcpConnectionByRevision(id, revision, transaction)
       if (!deleted) throw revisionConflict('MCP')
-      await removeAgentBinding(transaction, 'mcpConnectionIds', id)
+      await removeAgentCapabilityBinding(
+        { field: 'mcpConnectionIds', id, updatedAt: new Date().toISOString() },
+        transaction,
+      )
       return deleted
     })
   })
 }
 
-export async function createAiSkill(input: SkillInput, database: AppDatabase = defaultDb) {
+export async function createAiSkill(input: SkillInput, database: DbExecutor = defaultDb) {
   const now = new Date().toISOString()
-  const row = await database
-    .insert(aiSkills)
-    .values({ ...input, id: randomUUID(), revision: 1, createdAt: now, updatedAt: now })
-    .returning()
-    .get()
+  const row = await insertSkillRecord(
+    { ...input, id: randomUUID(), revision: 1, createdAt: now, updatedAt: now },
+    database,
+  )
   return toSkillDto(row)
 }
 
 export async function updateAiSkill(
   id: string,
   input: SkillInput & { revision: number },
-  database: AppDatabase = defaultDb,
+  database: DbExecutor = defaultDb,
 ) {
   const { revision, ...fields } = input
   await requireSkillRevision(database, id, revision)
   const row = await writeCapability('SKILL', () => {
-    return database
-      .update(aiSkills)
-      .set({ ...fields, revision: revision + 1, updatedAt: new Date().toISOString() })
-      .where(and(eq(aiSkills.id, id), eq(aiSkills.revision, revision)))
-      .returning()
-      .get()
+    return updateSkillByRevision(
+      {
+        id,
+        revision,
+        patch: { ...fields, revision: revision + 1, updatedAt: new Date().toISOString() },
+      },
+      database,
+    )
   })
   if (!row) throw revisionConflict('SKILL')
   return toSkillDto(row)
@@ -369,13 +346,9 @@ export async function deleteAiSkill(id: string, revision: number, database: AppD
   return writeCapability('SKILL', () => {
     return database.transaction(async (transaction) => {
       await requireSkillRevision(transaction, id, revision)
-      const deleted = await transaction
-        .delete(aiSkills)
-        .where(and(eq(aiSkills.id, id), eq(aiSkills.revision, revision)))
-        .returning({ id: aiSkills.id })
-        .get()
+      const deleted = await deleteSkillByRevision(id, revision, transaction)
       if (!deleted) throw revisionConflict('SKILL')
-      await removeAgentBinding(transaction, 'skillIds', id)
+      await removeAgentCapabilityBinding({ field: 'skillIds', id, updatedAt: new Date().toISOString() }, transaction)
       return deleted
     })
   })

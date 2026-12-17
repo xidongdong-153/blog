@@ -8,10 +8,9 @@ import type {
   UpdateAiTextModelInput,
 } from './summary-config.types'
 import type { SummaryProtocol } from '@/server/infra/ai/types'
-import type { AppDatabase } from '@/server/infra/db/client'
+import type { AppDatabase, AppTransaction, DbExecutor } from '@/server/infra/db/client'
 import type { AiSummaryConfigRecord } from '@/server/infra/db/schema/ai'
 import { randomUUID } from 'node:crypto'
-import { and, asc, eq, sql } from 'drizzle-orm'
 import { AI_AGENT_ID, AI_AGENT_NAME } from '@/lib/ai-article-agent'
 import {
   CredentialCryptoError,
@@ -28,7 +27,16 @@ import {
 } from '@/server/infra/ai/summary-model'
 import { isSupportedProtocol } from '@/server/infra/ai/types'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { aiAgentConfigs, aiSummaryConfig } from '@/server/infra/db/schema/ai'
+import { isDatabaseBusyError } from '@/server/infra/db/errors'
+import { clearAgentModelConfigReferences, listAgentModelBindings } from '../agents/agent-config.repository'
+import {
+  deleteTextModelRecordById,
+  findTextModelRecordByIdOrDefault,
+  hasAnyTextModelRecord,
+  insertTextModelRecord,
+  listTextModelRecords,
+  updateTextModelRecordByRevision,
+} from './summary-config.repository'
 
 type AiConfigErrorCode =
   | 'CONFIG_NOT_FOUND'
@@ -60,9 +68,6 @@ export interface ReadySummaryConfig {
   modelId: string
   apiKey: string
 }
-
-type ReadDatabase = Pick<AppDatabase, 'select'>
-type ModelTransaction = Parameters<Parameters<AppDatabase['transaction']>[0]>[0]
 
 interface ConfigOptions {
   database?: AppDatabase
@@ -126,23 +131,7 @@ function toTextModelDto(
   }
 }
 
-async function readModel(database: ReadDatabase, id: string | null) {
-  const [record] = await database
-    .select()
-    .from(aiSummaryConfig)
-    .where(id === null ? eq(aiSummaryConfig.isDefault, true) : eq(aiSummaryConfig.id, id))
-    .limit(1)
-  return record
-}
-
-function listAgentBindings(database: ReadDatabase) {
-  return database
-    .select({ id: aiAgentConfigs.id, name: aiAgentConfigs.name, modelConfigId: aiAgentConfigs.modelConfigId })
-    .from(aiAgentConfigs)
-    .orderBy(asc(aiAgentConfigs.name), asc(aiAgentConfigs.id))
-}
-
-type AgentBindings = Awaited<ReturnType<typeof listAgentBindings>>
+type AgentBindings = Awaited<ReturnType<typeof listAgentModelBindings>>
 
 function withBuiltInAgent(bindings: AgentBindings): AgentBindings {
   if (bindings.some(({ id }) => id === AI_AGENT_ID)) return bindings
@@ -154,12 +143,8 @@ function getAgentReferences(bindings: AgentBindings, modelConfigId: string | nul
 }
 
 async function describeModel(record: AiSummaryConfigRecord, options?: ConfigOptions) {
-  const bindings = withBuiltInAgent(await listAgentBindings(options?.database ?? defaultDb))
+  const bindings = withBuiltInAgent(await listAgentModelBindings(options?.database ?? defaultDb))
   return toTextModelDto(record, bindings, isAiMasterKeyAvailable(options?.masterKeyOverride))
-}
-
-function listModelRecords(database: ReadDatabase) {
-  return database.select().from(aiSummaryConfig).orderBy(asc(aiSummaryConfig.createdAt), asc(aiSummaryConfig.id))
 }
 
 function toModelList(records: AiSummaryConfigRecord[], persistedBindings: AgentBindings): AiTextModelListDto {
@@ -173,7 +158,7 @@ function toModelList(records: AiSummaryConfigRecord[], persistedBindings: AgentB
 }
 
 export async function listAiTextModels(database: AppDatabase = defaultDb): Promise<AiTextModelListDto> {
-  const [records, bindings] = await database.batch([listModelRecords(database), listAgentBindings(database)])
+  const [records, bindings] = await database.batch([listTextModelRecords(database), listAgentModelBindings(database)])
   return toModelList(records, bindings)
 }
 
@@ -191,14 +176,11 @@ function isReady(record?: AiSummaryConfigRecord) {
   return Boolean(record?.status === 'ready' && getEncryptedCredential(record) && isSupportedProtocol(record.protocol))
 }
 
-async function runWriteTransaction<T>(database: AppDatabase, operation: (tx: ModelTransaction) => Promise<T>) {
+async function runWriteTransaction<T>(database: AppDatabase, operation: (tx: AppTransaction) => Promise<T>) {
   try {
     return await database.transaction(operation)
   } catch (error) {
-    if (
-      error instanceof Error &&
-      /SQLITE_BUSY|SQLITE_LOCKED|TRANSACTION_ACTIVE/.test(`${error.message} ${String(error.cause)}`)
-    ) {
+    if (isDatabaseBusyError(error)) {
       throw configConflict()
     }
     throw error
@@ -258,15 +240,18 @@ function modelCredentialFields(
 }
 
 async function updateModelRecord(
-  database: Pick<AppDatabase, 'update'>,
+  database: DbExecutor,
   record: AiSummaryConfigRecord,
-  values: Partial<AiSummaryConfigRecord>,
+  values: Partial<Omit<AiSummaryConfigRecord, 'id' | 'createdAt'>>,
 ) {
-  const [saved] = await database
-    .update(aiSummaryConfig)
-    .set({ ...values, revision: record.revision + 1, updatedAt: new Date() })
-    .where(and(eq(aiSummaryConfig.id, record.id), eq(aiSummaryConfig.revision, record.revision)))
-    .returning()
+  const saved = await updateTextModelRecordByRevision(
+    {
+      id: record.id,
+      revision: record.revision,
+      patch: { ...values, revision: record.revision + 1, updatedAt: new Date() },
+    },
+    database,
+  )
   if (!saved) throw configConflict()
   return saved
 }
@@ -276,21 +261,20 @@ export async function createAiTextModel(input: SaveAiTextModelInput, options?: C
   const fields = await normalizeModelFields(input)
   const credential = modelCredentialFields(fields.baseUrl, input.apiKey, undefined, options)
   const record = await runWriteTransaction(database, async (tx) => {
-    const [first] = await tx.select({ id: aiSummaryConfig.id }).from(aiSummaryConfig).limit(1)
+    const hasExisting = await hasAnyTextModelRecord(tx)
     const now = new Date()
-    const [saved] = await tx
-      .insert(aiSummaryConfig)
-      .values({
+    return insertTextModelRecord(
+      {
         ...fields,
         ...credential,
         id: randomUUID(),
         name: input.name.trim(),
-        isDefault: !first,
+        isDefault: !hasExisting,
         createdAt: now,
         updatedAt: now,
-      })
-      .returning()
-    return saved
+      },
+      tx,
+    )
   })
   return describeModel(record, options)
 }
@@ -298,7 +282,7 @@ export async function createAiTextModel(input: SaveAiTextModelInput, options?: C
 export async function updateAiTextModel(id: string, input: UpdateAiTextModelInput, options?: ConfigOptions) {
   const database = options?.database ?? defaultDb
   const fields = await normalizeModelFields(input)
-  const current = requireModel(await readModel(database, id), input.revision)
+  const current = requireModel(await findTextModelRecordByIdOrDefault(id, database), input.revision)
   const credential = modelCredentialFields(fields.baseUrl, input.apiKey, current, options)
   const connectionChanged =
     fields.baseUrl !== current.baseUrl ||
@@ -316,7 +300,7 @@ export async function updateAiTextModel(id: string, input: UpdateAiTextModelInpu
 
 async function checkModel(id: string | null, revision: number | undefined, options?: ConfigOptions) {
   const database = options?.database ?? defaultDb
-  const current = requireModel(await readModel(database, id), revision)
+  const current = requireModel(await findTextModelRecordByIdOrDefault(id, database), revision)
   const apiKey = readApiKey(current, '请先保存 API Key，再测试文本模型', options?.masterKeyOverride)
   try {
     await testSummaryModelConnection(
@@ -342,8 +326,8 @@ export async function checkAiTextModel(id: string, revision: number, options?: C
   return describeModel(await checkModel(id, revision, options), options)
 }
 
-async function clearCredential(id: string | null, revision: number | undefined, database: AppDatabase) {
-  const current = requireModel(await readModel(database, id), revision)
+async function clearCredential(id: string | null, revision: number | undefined, database: DbExecutor) {
+  const current = requireModel(await findTextModelRecordByIdOrDefault(id, database), revision)
   return updateModelRecord(database, current, { ...emptyCredential, status: 'needs_check', checkedAt: null })
 }
 
@@ -376,12 +360,15 @@ async function fetchModelList(
 
 export async function getAvailableTextModels(input: GetAvailableTextModelsInput, options?: ConfigOptions) {
   const database = options?.database ?? defaultDb
-  const saved = input.id === undefined ? undefined : requireModel(await readModel(database, input.id), input.revision)
+  const saved =
+    input.id === undefined
+      ? undefined
+      : requireModel(await findTextModelRecordByIdOrDefault(input.id, database), input.revision)
   return fetchModelList(input, saved, options)
 }
 
 async function changeDefault(
-  tx: ModelTransaction,
+  tx: AppTransaction,
   current: AiSummaryConfigRecord | undefined,
   next: AiSummaryConfigRecord,
 ) {
@@ -400,12 +387,12 @@ export async function setAiTextModelDefault(
   database: AppDatabase = defaultDb,
 ) {
   return runWriteTransaction(database, async (tx) => {
-    const current = await readModel(tx, null)
+    const current = await findTextModelRecordByIdOrDefault(null, tx)
     requireExpectedDefault(current, input.expectedDefaultModelId)
-    const next = requireModel(await readModel(tx, id), input.revision)
+    const next = requireModel(await findTextModelRecordByIdOrDefault(id, tx), input.revision)
     if (!isReady(next)) throw new AiSummaryConfigError('NOT_READY', '请先验证此模型，再设为全局默认')
     await changeDefault(tx, current, next)
-    return toModelList(await listModelRecords(tx), await listAgentBindings(tx))
+    return toModelList(await listTextModelRecords(tx), await listAgentModelBindings(tx))
   })
 }
 
@@ -448,14 +435,14 @@ function requireReplacement(
 
 export async function deleteAiTextModel(id: string, input: DeleteAiTextModelInput, database: AppDatabase = defaultDb) {
   return runWriteTransaction(database, async (tx) => {
-    const records = await listModelRecords(tx)
+    const records = await listTextModelRecords(tx)
     const currentDefault = records.find((record) => record.isDefault)
     requireExpectedDefault(currentDefault, input.expectedDefaultModelId)
     const target = requireModel(
       records.find((record) => record.id === id),
       input.revision,
     )
-    const bindings = withBuiltInAgent(await listAgentBindings(tx))
+    const bindings = withBuiltInAgent(await listAgentModelBindings(tx))
     const explicitAgents = getAgentReferences(bindings, id)
     requireExpectedAgents(explicitAgents, input.explicitAgentIds)
     const replacement = requireReplacement(target, currentDefault, records, explicitAgents.length, input)
@@ -465,32 +452,25 @@ export async function deleteAiTextModel(id: string, input: DeleteAiTextModelInpu
     }
 
     if (explicitAgents.length > 0) {
-      await tx
-        .update(aiAgentConfigs)
-        .set({
-          modelConfigId: null,
-          revision: sql`${aiAgentConfigs.revision} + 1`,
-          updatedAt: new Date().toISOString(),
-        })
-        .where(eq(aiAgentConfigs.modelConfigId, target.id))
+      await clearAgentModelConfigReferences(target.id, new Date().toISOString(), tx)
     }
-    await tx.delete(aiSummaryConfig).where(eq(aiSummaryConfig.id, target.id))
+    await deleteTextModelRecordById(target.id, tx)
     if (replacement) await changeDefault(tx, target.isDefault ? undefined : currentDefault, replacement)
-    return toModelList(await listModelRecords(tx), await listAgentBindings(tx))
+    return toModelList(await listTextModelRecords(tx), await listAgentModelBindings(tx))
   })
 }
 
 export async function getDefaultAiTextModel(options?: ConfigOptions): Promise<AiTextModelDto | null> {
-  const record = await readModel(options?.database ?? defaultDb, null)
+  const record = await findTextModelRecordByIdOrDefault(null, options?.database ?? defaultDb)
   return record ? describeModel(record, options) : null
 }
 
 export async function getReadyTextModelConfig(
   modelConfigId: string | null,
-  database: ReadDatabase = defaultDb,
+  database: DbExecutor = defaultDb,
   options?: { masterKeyOverride?: string },
 ): Promise<(ReadySummaryConfig & { id: string; revision: number }) | null> {
-  const record = await readModel(database, modelConfigId)
+  const record = await findTextModelRecordByIdOrDefault(modelConfigId, database)
   if (record?.status !== 'ready' || !isSupportedProtocol(record.protocol)) return null
   const credential = getEncryptedCredential(record)
   if (!credential) return null
