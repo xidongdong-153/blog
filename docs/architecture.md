@@ -24,7 +24,8 @@ flowchart TD
   Content --> Services["业务 Service"]
   Pages --> Services
   API --> Services
-  Services --> DB["libSQL / Turso"]
+  Services --> Repositories["数据访问 Repository"]
+  Repositories --> DB["libSQL / Turso"]
   Services --> Infra["AI、邮件、Mac 活动服务"]
 ```
 
@@ -64,12 +65,18 @@ flowchart TD
 
 ## 服务模块放置
 
-| 文件              | 职责                                                             |
-| ----------------- | ---------------------------------------------------------------- |
-| `<域>.service.ts` | 业务逻辑、数据库读写、状态转换和领域错误                         |
-| `<域>.route.ts`   | HTTP 输入解析与校验、调用 Service、映射响应和状态码              |
-| `<域>.types.ts`   | 该域公共入参、DTO 和展示类型；已有浏览器共享 Schema 留在 src/lib |
+采用轻量的 `repository -> service -> route` 分层：
 
-一个模块可按子功能拆文件，不强制每个域只有这三个文件。新增模块在 `src/server/app.ts` 链式挂载；`AppType` 从 `typeof app` 推导。
+| 文件                 | 职责                                                                                        |
+| -------------------- | ------------------------------------------------------------------------------------------- |
+| `<域>.repository.ts` | 纯函数式 Drizzle 查询与数据写入；复杂多聚合域可拆子仓储（如 `posts-summary.repository.ts`） |
+| `<域>.service.ts`    | 业务逻辑、输入/权限校验、外部服务编排、事务边界控制、状态转换与领域错误映射                 |
+| `<域>.route.ts`      | HTTP 输入解析与校验、调用 Service、映射响应和状态码                                         |
+| `<域>.types.ts`      | 该域公共入参、DTO 和展示类型；已有浏览器共享 Schema 留在 src/lib                            |
+
+- **Repository 约束**：仅导出纯函数，末尾参数统一为 `db: DbExecutor = defaultDb`（来自 [client.ts](../src/server/infra/db/client.ts)，兼容 `AppDatabase` 与 `AppTransaction`）；超过 2 个业务参数或含可选过滤条件时收拢为具名对象。不做 Zod 校验、不调外部 API、不开事务、不抛带 HTTP 状态码的业务错误。
+- **Service 约束**：事务边界留在 Service（`database.transaction(async (tx) => ...)`），将 `tx` 透传给同一 Repository 函数；SQLite 唯一约束与锁忙判断统一使用 [errors.ts](../src/server/infra/db/errors.ts) 的 `isUniqueConstraintError` 与 `isDatabaseBusyError`。Service 不再直接导入 `drizzle-orm` 或 `schema/*` 表值（仅允许 `import type` 与公共键常量）。
+- **跨模块数据边界**：所有表写操作严格归属所属模块 Repository，跨模块联动写或清理通过调用目标模块 Repository 并透传 `tx` 完成；`siteSettings` 表读写统一收口至 `settings.repository.ts`。明确豁免：`comments.repository.ts` 只读关联 `user`/`account`、`admin.repository.ts` 作为后台只读聚合看板（严禁任何写操作），以及 `auth/auth.config.ts` 的 Better Auth Drizzle 适配器初始化。
+- **按需拆分**：一个模块可按子功能拆文件，不强制每个域都有齐套文件；纯编排或无直接 SQL 访问的模块（如 `monitor`）不强行拆分空壳 repository。新增模块在 `src/server/app.ts` 链式挂载；`AppType` 从 `typeof app` 推导。
 
 跨模块调用对方导出的 Service 或公共类型，不读取私有状态，不在模块外建 re-export 过渡文件。技术适配放 `infra/`，无状态跨域工具才放 `shared/`；不在 server 根目录平铺第二套 routes/services。页面不直接写复杂 SQL，公开内容不在组件里直接读文件。

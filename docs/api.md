@@ -48,7 +48,7 @@ paths:
 | `/api/ai/assets`       | assets/assets.route.ts                                           | /ai/assets                    |
 | `/api/media/ai`        | assets/assets.route.ts 的 publicAiAssetsRoute                    | /media/ai                     |
 
-表中模块路径相对于 `src/server/modules/`。新增端点放对应域，route 解析并校验请求，Service 承担业务逻辑。新增独立域在 app.ts 链式挂载；URL 小写，多词用 kebab-case。Agent 的 MCP 连接和 Skills 配置见[工具与技能](ai.md#工具与技能)。
+表中模块路径相对于 `src/server/modules/`。新增端点放对应域，route 解析并校验请求，Service 承担业务逻辑与事务边界，Repository 承担 Drizzle 数据访问。新增独立域在 app.ts 链式挂载；URL 小写，多词用 kebab-case。Agent 的 MCP 连接和 Skills 配置见[工具与技能](ai.md#工具与技能)。
 
 ## 站长文章写作接口
 
@@ -140,7 +140,7 @@ route 捕获 Service 的领域错误并映射状态码；文章版本冲突、�
 
 RSC、Server Actions 和离线脚本直接 import Service。友链页面调用 `getApprovedFriendLinks`，状态页面调用 `getStatusPageData`，文章详情调用 `getPublicPostSummary`。公开内容保留 `src/lib/content.ts` 入口。
 
-浏览器的评论、登录、友链申请、文章管理和 AI 设置通过 /api 发 HTTP。页面不直接拼复杂 SQL、不向自己的 localhost API 发 fetch；业务查询与状态转换归 Service。跨模块调用公开 Service 或类型，不访问私有状态。
+浏览器的评论、登录、友链申请、文章管理和 AI 设置通过 /api 发 HTTP。页面不直接拼复杂 SQL、不向自己的 localhost API 发 fetch；业务编排与状态转换归 Service，持久化读写下沉至同域 Repository。跨模块调用公开 Service 或类型，不访问私有状态。
 
 ## 外部服务
 
