@@ -9,16 +9,22 @@ import type {
   SiteSocialItem,
 } from '@/lib/settings'
 import type { Profile, SkillGroup, SkillItem } from '@/profile.config'
+import type { AppDatabase } from '@/server/infra/db/client'
 import type { SiteSettingRecord } from '@/server/infra/db/schema/settings'
-import { eq } from 'drizzle-orm'
 import { cache } from 'react'
 import { AI_IMAGE_PUBLIC_PATH, aiImageAssetIdSchema } from '@/lib/assets'
 import { isSafeSocialHref, isValidAvatarSource, isValidSiteBaseUrl, normalizeSiteBaseUrl } from '@/lib/settings'
 import { profileConfig } from '@/profile.config'
-import { db } from '@/server/infra/db/client'
-import { SITE_SETTING_KEYS, siteSettings } from '@/server/infra/db/schema/settings'
+import { db as defaultDb } from '@/server/infra/db/client'
+import { SITE_SETTING_KEYS } from '@/server/infra/db/schema/settings'
 import { shareAsset } from '@/server/modules/assets/assets.service'
 import { siteConfig } from '@/site.config'
+import {
+  deleteSiteSettingByKey,
+  findSiteSettingByKey,
+  listSiteSettingsByKeys,
+  upsertSiteSetting,
+} from './settings.repository'
 
 function getDefaultSiteConfig(): EffectiveSiteConfig {
   return {
@@ -201,18 +207,18 @@ function mergeProfileConfig(override: ProfileSettingsOverride | null): Profile {
 
 async function readSettingRow(
   key: typeof SITE_SETTING_KEYS.SITE | typeof SITE_SETTING_KEYS.PROFILE,
+  database: AppDatabase = defaultDb,
 ): Promise<SiteSettingRecord | null> {
-  const [row] = await db.select().from(siteSettings).where(eq(siteSettings.key, key)).limit(1)
-  return row ?? null
+  return (await findSiteSettingByKey(key, database)) ?? null
 }
 
 /**
  * 读取站点运行时生效配置，按字段逐项回退到 `src/site.config.ts`。
  * 使用 React cache() 去重单次请求内的多次读取，异常时安全兜底静态默认值。
  */
-export const getEffectiveSiteConfig = cache(async (): Promise<EffectiveSiteConfig> => {
+export const getEffectiveSiteConfig = cache(async (database: AppDatabase = defaultDb): Promise<EffectiveSiteConfig> => {
   try {
-    const row = await readSettingRow(SITE_SETTING_KEYS.SITE)
+    const row = await readSettingRow(SITE_SETTING_KEYS.SITE, database)
     const override = parseSiteOverride(row?.value)
     return mergeSiteConfig(override)
   } catch (error) {
@@ -225,9 +231,9 @@ export const getEffectiveSiteConfig = cache(async (): Promise<EffectiveSiteConfi
  * 读取个人资料与关于页运行时生效配置，按字段逐项回退到 `src/profile.config.ts`。
  * 使用 React cache() 去重单次请求内的多次读取，异常时安全兜底静态默认值。
  */
-export const getEffectiveProfileConfig = cache(async (): Promise<Profile> => {
+export const getEffectiveProfileConfig = cache(async (database: AppDatabase = defaultDb): Promise<Profile> => {
   try {
-    const row = await readSettingRow(SITE_SETTING_KEYS.PROFILE)
+    const row = await readSettingRow(SITE_SETTING_KEYS.PROFILE, database)
     const override = parseProfileOverride(row?.value)
     return mergeProfileConfig(override)
   } catch (error) {
@@ -264,20 +270,19 @@ function buildProfileSection(
   }
 }
 
-export async function getAdminSettingsBundle(): Promise<AdminSettingsBundle> {
-  const [siteRow, profileRow] = await Promise.all([
-    readSettingRow(SITE_SETTING_KEYS.SITE),
-    readSettingRow(SITE_SETTING_KEYS.PROFILE),
-  ])
+export async function getAdminSettingsBundle(database: AppDatabase = defaultDb): Promise<AdminSettingsBundle> {
+  const rows = await listSiteSettingsByKeys([SITE_SETTING_KEYS.SITE, SITE_SETTING_KEYS.PROFILE], database)
+  const rowMap = new Map(rows.map((row) => [row.key, row]))
 
   return {
-    site: buildSiteSection(siteRow),
-    profile: buildProfileSection(profileRow),
+    site: buildSiteSection(rowMap.get(SITE_SETTING_KEYS.SITE) ?? null),
+    profile: buildProfileSection(rowMap.get(SITE_SETTING_KEYS.PROFILE) ?? null),
   }
 }
 
 export async function saveSiteSettings(
   input: SiteSettingsInput,
+  database: AppDatabase = defaultDb,
 ): Promise<AdminSettingsSection<EffectiveSiteConfig, SiteSettingsOverride>> {
   const now = new Date().toISOString()
   const value: Record<string, unknown> = {
@@ -288,27 +293,22 @@ export async function saveSiteSettings(
     social: input.social,
   }
 
-  const [saved] = await db
-    .insert(siteSettings)
-    .values({
+  const saved = await upsertSiteSetting(
+    {
       key: SITE_SETTING_KEYS.SITE,
       value,
       updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: siteSettings.key,
-      set: {
-        value,
-        updatedAt: now,
-      },
-    })
-    .returning()
+    },
+    database,
+  )
 
   return buildSiteSection(saved)
 }
 
-export async function resetSiteSettings(): Promise<AdminSettingsSection<EffectiveSiteConfig, SiteSettingsOverride>> {
-  await db.delete(siteSettings).where(eq(siteSettings.key, SITE_SETTING_KEYS.SITE))
+export async function resetSiteSettings(
+  database: AppDatabase = defaultDb,
+): Promise<AdminSettingsSection<EffectiveSiteConfig, SiteSettingsOverride>> {
+  await deleteSiteSettingByKey(SITE_SETTING_KEYS.SITE, database)
   return buildSiteSection(null)
 }
 
@@ -326,6 +326,7 @@ async function ensureAvatarAssetShared(avatar: string | null) {
 
 export async function saveProfileSettings(
   input: ProfileSettingsInput,
+  database: AppDatabase = defaultDb,
 ): Promise<AdminSettingsSection<Profile, ProfileSettingsOverride>> {
   await ensureAvatarAssetShared(input.avatar)
 
@@ -338,26 +339,21 @@ export async function saveProfileSettings(
     skills: input.skills,
   }
 
-  const [saved] = await db
-    .insert(siteSettings)
-    .values({
+  const saved = await upsertSiteSetting(
+    {
       key: SITE_SETTING_KEYS.PROFILE,
       value,
       updatedAt: now,
-    })
-    .onConflictDoUpdate({
-      target: siteSettings.key,
-      set: {
-        value,
-        updatedAt: now,
-      },
-    })
-    .returning()
+    },
+    database,
+  )
 
   return buildProfileSection(saved)
 }
 
-export async function resetProfileSettings(): Promise<AdminSettingsSection<Profile, ProfileSettingsOverride>> {
-  await db.delete(siteSettings).where(eq(siteSettings.key, SITE_SETTING_KEYS.PROFILE))
+export async function resetProfileSettings(
+  database: AppDatabase = defaultDb,
+): Promise<AdminSettingsSection<Profile, ProfileSettingsOverride>> {
+  await deleteSiteSettingByKey(SITE_SETTING_KEYS.PROFILE, database)
   return buildProfileSection(null)
 }
