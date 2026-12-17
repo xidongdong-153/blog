@@ -14,11 +14,7 @@ import type {
 } from './admin.types'
 import type { AppDatabase } from '@/server/infra/db/client'
 import type { ManagedPostMeta } from '@/server/modules/posts/posts.service'
-import { and, count, desc, eq, inArray, isNotNull, isNull, sql } from 'drizzle-orm'
 import { databaseConfig, db as defaultDb } from '@/server/infra/db/client'
-import { articleSummaries, comments, friendLinks, notes, projects, user } from '@/server/infra/db/schema'
-import { mcpGrant, oauthClient, oauthConsent } from '@/server/infra/db/schema/mcp-auth'
-import { posts } from '@/server/infra/db/schema/posts'
 import { getAiImageConfig } from '@/server/modules/ai/images/images.service'
 import { getDefaultAiTextModel, isAiMasterKeyAvailable } from '@/server/modules/ai/text-model/summary-config.service'
 import { listMcpAuthorizations } from '@/server/modules/auth/mcp-auth-ui'
@@ -29,6 +25,21 @@ import { checkPresenceHealth } from '@/server/modules/presence/presence.service'
 import { recordHealthCheck } from '@/server/modules/system/system-history.service'
 import { checkDatabase, checkEmailStatus, getSystemProcessHealth } from '@/server/modules/system/system.service'
 import { visitorsService } from '@/server/modules/visitors/visitors.service'
+import {
+  countDeletedComments,
+  countFriendLinksByStatus,
+  countNotes,
+  countProjects,
+  countTotalComments,
+  countUsers,
+  listAdminShellPostRows,
+  listArticleSummaryHashes,
+  listAuthorizedMcpClientGrantOwners,
+  listNoteDraftFlags,
+  listPendingFriendLinkRows,
+  listPostTitlesBySlugs,
+  listRecentCommentRows,
+} from './admin.repository'
 
 const TELEMETRY_RECORD_INTERVAL_MS = 5 * 60_000
 let lastTelemetryHealthRecordedAt = 0
@@ -83,20 +94,7 @@ async function countAuthorizedMcpClients(
   }
 
   try {
-    const rows = await targetDb
-      .select({ email: user.email, emailVerified: user.emailVerified })
-      .from(mcpGrant)
-      .innerJoin(
-        oauthConsent,
-        and(
-          eq(oauthConsent.clientId, mcpGrant.clientId),
-          eq(oauthConsent.userId, mcpGrant.userId),
-          eq(oauthConsent.referenceId, mcpGrant.generation),
-        ),
-      )
-      .innerJoin(oauthClient, eq(oauthClient.clientId, mcpGrant.clientId))
-      .innerJoin(user, eq(user.id, mcpGrant.userId))
-
+    const rows = await listAuthorizedMcpClientGrantOwners(targetDb)
     return rows.filter((row) => isSiteAdmin(row)).length
   } catch (err) {
     console.error('[AdminService] 查询 MCP 授权客户端数失败:', err)
@@ -122,15 +120,7 @@ async function resolveActiveArticles(
     }
   } else {
     const slugs = entries.map(([slug]) => slug)
-    const rows = await targetDb
-      .select({
-        id: posts.id,
-        slug: posts.slug,
-        title: sql<string>`coalesce(json_extract(${posts.published}, '$.title'), json_extract(${posts.document}, '$.title'), '')`,
-      })
-      .from(posts)
-      .where(inArray(posts.slug, slugs))
-      .catch(() => [])
+    const rows = await listPostTitlesBySlugs(slugs, targetDb).catch(() => [])
 
     for (const row of rows) {
       metaBySlug.set(row.slug, {
@@ -264,28 +254,11 @@ async function fetchFriendLinksOverview(targetDb: AppDatabase): Promise<{
   pendingFriendLinks: AdminPendingFriendLink[]
 }> {
   try {
-    const [approvedRes, pendingRes, pendingRows] = await Promise.all([
-      targetDb.select({ val: count() }).from(friendLinks).where(eq(friendLinks.status, 'approved')),
-      targetDb.select({ val: count() }).from(friendLinks).where(eq(friendLinks.status, 'pending')),
-      targetDb
-        .select({
-          id: friendLinks.id,
-          name: friendLinks.name,
-          url: friendLinks.url,
-          ownerName: friendLinks.ownerName,
-          email: friendLinks.email,
-          description: friendLinks.description,
-          hasAddedUs: friendLinks.hasAddedUs,
-          createdAt: friendLinks.createdAt,
-        })
-        .from(friendLinks)
-        .where(eq(friendLinks.status, 'pending'))
-        .orderBy(desc(friendLinks.createdAt))
-        .limit(10),
+    const [totalFriends, pendingFriendsCount, pendingRows] = await Promise.all([
+      countFriendLinksByStatus('approved', targetDb),
+      countFriendLinksByStatus('pending', targetDb),
+      listPendingFriendLinkRows(10, targetDb),
     ])
-
-    const totalFriends = approvedRes[0]?.val ?? 0
-    const pendingFriendsCount = pendingRes[0]?.val ?? 0
 
     const pendingFriendLinks: AdminPendingFriendLink[] = pendingRows.map((row) => ({
       id: row.id,
@@ -318,29 +291,12 @@ async function fetchCommentsOverview(
   recentComments: AdminRecentComment[]
 }> {
   try {
-    const [totalRes, deletedRes, recentRows] = await Promise.all([
-      targetDb.select({ val: count() }).from(comments),
-      targetDb.select({ val: count() }).from(comments).where(isNotNull(comments.deletedAt)),
-      targetDb
-        .select({
-          id: comments.id,
-          targetKey: comments.targetKey,
-          parentId: comments.parentId,
-          content: comments.content,
-          isPinned: comments.isPinned,
-          createdAt: comments.createdAt,
-          authorName: user.name,
-          authorImage: user.image,
-        })
-        .from(comments)
-        .innerJoin(user, eq(comments.userId, user.id))
-        .where(isNull(comments.deletedAt))
-        .orderBy(desc(comments.createdAt))
-        .limit(10),
+    const [totalComments, deletedComments, recentRows] = await Promise.all([
+      countTotalComments(targetDb),
+      countDeletedComments(targetDb),
+      listRecentCommentRows(10, targetDb),
     ])
 
-    const totalComments = totalRes[0]?.val ?? 0
-    const deletedComments = deletedRes[0]?.val ?? 0
     const activeComments = Math.max(0, totalComments - deletedComments)
 
     const postById = new Map<string, { title: string; slug: string }>()
@@ -377,11 +333,7 @@ async function fetchCommentsOverview(
  * 统计全站 MDX 内容与资产
  */
 async function fetchContentOverview(targetDb: AppDatabase, postsList: ManagedPostMeta[]): Promise<AdminContentStats> {
-  const [notesCountRes] = await targetDb
-    .select({ val: count() })
-    .from(notes)
-    .catch(() => [{ val: 0 }])
-  const totalNotes = Number(notesCountRes?.val ?? 0)
+  const totalNotes = await countNotes(targetDb).catch(() => 0)
   const publishedPosts = postsList.filter((p) => p.published).length
   const draftPosts = postsList.filter((p) => !p.published).length
 
@@ -480,56 +432,23 @@ export async function getAdminShellData(
   reqHeaders?: Headers,
 ): Promise<AdminShellData> {
   const [
-    pendingRes,
+    pendingFriendsCount,
     postRows,
     noteRows,
-    projectsCountRes,
-    usersCountRes,
+    totalProjectsCount,
+    totalUsersCount,
     summaryRows,
     mcpClientsCount,
     dbResult,
     visitorStats,
     aiConfigResult,
   ] = await Promise.all([
-    defaultDb
-      .select({ val: count() })
-      .from(friendLinks)
-      .where(eq(friendLinks.status, 'pending'))
-      .catch(() => [{ val: 0 }]),
-    defaultDb
-      .select({
-        id: posts.id,
-        slug: posts.slug,
-        title: sql<string>`coalesce(json_extract(${posts.document}, '$.title'), '')`,
-        published: sql<boolean>`${posts.published} is not null`.mapWith(Boolean),
-        publishedContent: sql<string | null>`json_extract(${posts.published}, '$.content')`,
-        publishedDisableAiSummary:
-          sql<boolean>`coalesce(json_extract(${posts.published}, '$.disableAiSummary'), 0)`.mapWith(Boolean),
-        hasUnpublishedChanges: sql<boolean>`case
-          when ${posts.published} is null then 1
-          when ${posts.document} is ${posts.published} then 0
-          else json_remove(${posts.document}, '$.series') is not json_remove(${posts.published}, '$.series')
-        end`.mapWith(Boolean),
-      })
-      .from(posts)
-      .orderBy(desc(posts.updatedAt), desc(posts.id))
-      .catch(() => []),
-    defaultDb
-      .select({ draft: notes.draft })
-      .from(notes)
-      .catch(() => []),
-    defaultDb
-      .select({ val: count() })
-      .from(projects)
-      .catch(() => [{ val: 0 }]),
-    defaultDb
-      .select({ val: count() })
-      .from(user)
-      .catch(() => [{ val: 0 }]),
-    defaultDb
-      .select({ slug: articleSummaries.slug, contentHash: articleSummaries.contentHash })
-      .from(articleSummaries)
-      .catch(() => []),
+    countFriendLinksByStatus('pending', defaultDb).catch(() => 0),
+    listAdminShellPostRows(defaultDb).catch(() => []),
+    listNoteDraftFlags(defaultDb).catch(() => []),
+    countProjects(defaultDb).catch(() => 0),
+    countUsers(defaultDb).catch(() => 0),
+    listArticleSummaryHashes(defaultDb).catch(() => []),
     countAuthorizedMcpClients(defaultDb, reqHeaders, true),
     checkDatabase({ customDb: defaultDb }).catch(() => ({
       status: 'error' as const,
@@ -547,14 +466,11 @@ export async function getAdminShellData(
     getDefaultAiTextModel({ database: defaultDb }).catch(() => null),
   ])
 
-  const pendingFriendsCount = Number(pendingRes[0]?.val ?? 0)
   const totalPostsCount = postRows.length
   const draftPostsCount = postRows.filter((post) => !post.published).length
   const unpublishedChangesCount = postRows.filter((post) => post.published && post.hasUnpublishedChanges).length
   const totalNotesCount = noteRows.length
   const draftNotesCount = noteRows.filter((note) => note.draft).length
-  const totalProjectsCount = Number(projectsCountRes[0]?.val ?? 0)
-  const totalUsersCount = Number(usersCountRes[0]?.val ?? 0)
 
   const summaryHashBySlug = new Map(summaryRows.map((row) => [row.slug, row.contentHash]))
   let pendingSummariesCount = 0
