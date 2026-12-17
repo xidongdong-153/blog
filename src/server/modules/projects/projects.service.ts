@@ -1,3 +1,4 @@
+import type { ProjectUpdatePatch } from './projects.repository'
 import type {
   AdminProjectListResult,
   ManagedProject,
@@ -5,12 +6,20 @@ import type {
   ProjectPatchInput,
   PublicProject,
 } from '@/lib/projects'
+import type { AppDatabase } from '@/server/infra/db/client'
 import type { ProjectRecord } from '@/server/infra/db/schema/projects'
 import { randomUUID } from 'node:crypto'
-import { desc, eq } from 'drizzle-orm'
 import { DEFAULT_PROJECTS } from '@/lib/projects'
-import { db } from '@/server/infra/db/client'
-import { projects } from '@/server/infra/db/schema/projects'
+import { db as defaultDb } from '@/server/infra/db/client'
+import {
+  deleteProjectRecordById,
+  findProjectById,
+  hasAnyProjectRecord,
+  insertProjectRecord,
+  insertProjectRecords,
+  listAllProjectRecords,
+  updateProjectRecordById,
+} from './projects.repository'
 
 export class ProjectsServiceError extends Error {
   constructor(
@@ -49,9 +58,9 @@ function toManagedProject(record: ProjectRecord): ManagedProject {
  * 读取公开展示的项目列表（按 sortOrder DESC, updatedAt DESC）。
  * 当项目表为空或数据库查询异常时，安全回退 DEFAULT_PROJECTS，确保公开页永不空白。
  */
-export async function listPublicProjects(): Promise<PublicProject[]> {
+export async function listPublicProjects(database: AppDatabase = defaultDb): Promise<PublicProject[]> {
   try {
-    const rows = await db.select().from(projects).orderBy(desc(projects.sortOrder), desc(projects.updatedAt))
+    const rows = await listAllProjectRecords(database)
 
     if (rows.length === 0) {
       return DEFAULT_PROJECTS
@@ -64,8 +73,8 @@ export async function listPublicProjects(): Promise<PublicProject[]> {
   }
 }
 
-export async function listAdminProjects(): Promise<AdminProjectListResult> {
-  const rows = await db.select().from(projects).orderBy(desc(projects.sortOrder), desc(projects.updatedAt))
+export async function listAdminProjects(database: AppDatabase = defaultDb): Promise<AdminProjectListResult> {
+  const rows = await listAllProjectRecords(database)
 
   const items = rows.map(toManagedProject)
   const visible = items.filter((item) => item.visible).length
@@ -81,11 +90,13 @@ export async function listAdminProjects(): Promise<AdminProjectListResult> {
   }
 }
 
-export async function createAdminProject(input: ProjectInput): Promise<ManagedProject> {
+export async function createAdminProject(
+  input: ProjectInput,
+  database: AppDatabase = defaultDb,
+): Promise<ManagedProject> {
   const now = new Date().toISOString()
-  const [created] = await db
-    .insert(projects)
-    .values({
+  const created = await insertProjectRecord(
+    {
       id: randomUUID(),
       title: input.title,
       description: input.description,
@@ -98,19 +109,24 @@ export async function createAdminProject(input: ProjectInput): Promise<ManagedPr
       visible: input.visible,
       createdAt: now,
       updatedAt: now,
-    })
-    .returning()
+    },
+    database,
+  )
 
   return toManagedProject(created)
 }
 
-export async function updateAdminProject(id: string, input: ProjectPatchInput): Promise<ManagedProject> {
-  const [existing] = await db.select().from(projects).where(eq(projects.id, id)).limit(1)
+export async function updateAdminProject(
+  id: string,
+  input: ProjectPatchInput,
+  database: AppDatabase = defaultDb,
+): Promise<ManagedProject> {
+  const existing = await findProjectById(id, database)
   if (!existing) {
     throw new ProjectsServiceError('项目不存在', 404)
   }
 
-  const updateValues: Partial<typeof projects.$inferInsert> = {
+  const updateValues: ProjectUpdatePatch = {
     updatedAt: new Date().toISOString(),
   }
 
@@ -124,7 +140,7 @@ export async function updateAdminProject(id: string, input: ProjectPatchInput): 
   if (input.sortOrder !== undefined) updateValues.sortOrder = input.sortOrder
   if (input.visible !== undefined) updateValues.visible = input.visible
 
-  const [updated] = await db.update(projects).set(updateValues).where(eq(projects.id, id)).returning()
+  const updated = await updateProjectRecordById(id, updateValues, database)
   if (!updated) {
     throw new ProjectsServiceError('项目不存在', 404)
   }
@@ -132,25 +148,24 @@ export async function updateAdminProject(id: string, input: ProjectPatchInput): 
   return toManagedProject(updated)
 }
 
-export async function deleteAdminProject(id: string): Promise<{ id: string }> {
-  const deleted = await db.delete(projects).where(eq(projects.id, id)).returning({ id: projects.id })
-  if (deleted.length === 0) {
+export async function deleteAdminProject(id: string, database: AppDatabase = defaultDb): Promise<{ id: string }> {
+  const deleted = await deleteProjectRecordById(id, database)
+  if (!deleted) {
     throw new ProjectsServiceError('项目不存在', 404)
   }
-  return { id: deleted[0].id }
+  return { id: deleted.id }
 }
 
-export async function seedDefaultProjects(): Promise<{
+export async function seedDefaultProjects(database: AppDatabase = defaultDb): Promise<{
   inserted: number
   skipped: boolean
   data: AdminProjectListResult
 }> {
-  const existing = await db.select({ id: projects.id }).from(projects).limit(1)
-  if (existing.length > 0) {
+  if (await hasAnyProjectRecord(database)) {
     return {
       inserted: 0,
       skipped: true,
-      data: await listAdminProjects(),
+      data: await listAdminProjects(database),
     }
   }
 
@@ -170,11 +185,11 @@ export async function seedDefaultProjects(): Promise<{
     updatedAt: now,
   }))
 
-  await db.insert(projects).values(seedRows)
+  await insertProjectRecords(seedRows, database)
 
   return {
     inserted: seedRows.length,
     skipped: false,
-    data: await listAdminProjects(),
+    data: await listAdminProjects(database),
   }
 }
