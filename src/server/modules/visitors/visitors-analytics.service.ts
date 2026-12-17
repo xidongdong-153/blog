@@ -1,7 +1,6 @@
 import type { AppDatabase } from '@/server/infra/db/client'
-import { and, count, gte, lt } from 'drizzle-orm'
 import { db } from '@/server/infra/db/client'
-import { visitorRecords } from '@/server/infra/db/schema/visitors'
+import { countVisitorRecordsBefore, listVisitorFirstSeenInWindow } from './visitors.repository'
 
 export type VisitorTrendDays = 7 | 30
 
@@ -50,17 +49,10 @@ export async function getVisitorDailyTrends(
   const windowStartDate = new Date(windowStartMs)
   const windowEndExclusiveDate = new Date(windowEndExclusiveMs)
 
-  const [baselineRows, windowRows] = await Promise.all([
-    targetDb.select({ total: count() }).from(visitorRecords).where(lt(visitorRecords.firstSeenAt, windowStartDate)),
-    targetDb
-      .select({ firstSeenAt: visitorRecords.firstSeenAt })
-      .from(visitorRecords)
-      .where(
-        and(gte(visitorRecords.firstSeenAt, windowStartDate), lt(visitorRecords.firstSeenAt, windowEndExclusiveDate)),
-      ),
+  const [baselineVisitors, windowRows] = await Promise.all([
+    countVisitorRecordsBefore(windowStartDate, targetDb),
+    listVisitorFirstSeenInWindow({ start: windowStartDate, endExclusive: windowEndExclusiveDate }, targetDb),
   ])
-
-  const baselineVisitors = baselineRows[0]?.total ?? 0
   const bucketCounts = new Map<string, number>()
 
   for (const row of windowRows) {

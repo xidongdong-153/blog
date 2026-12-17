@@ -8,11 +8,10 @@ import type {
   VisitorStatsResponse,
 } from './visitors.types'
 import { randomUUID } from 'node:crypto'
-import { count } from 'drizzle-orm'
 import { isValidVisitorUuid, VISITOR_SESSION_TTL_MS } from '@/lib/visitor'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { visitorRecords } from '@/server/infra/db/schema/visitors'
 import { findPublishedPostId, listPublishedSlugs } from '@/server/modules/posts/posts.service'
+import { countVisitorRecords, insertVisitorRecordIfAbsent } from './visitors.repository'
 import { VisitorsServiceError } from './visitors.types'
 
 const defaultClock: Clock = {
@@ -62,10 +61,8 @@ export class VisitorsService {
   private loadVisitorCounter(): Promise<{ total: number }> {
     if (this.runtime.visitorCounter) return this.runtime.visitorCounter
 
-    const counter = this.db
-      .select({ total: count() })
-      .from(visitorRecords)
-      .then(([row]) => ({ total: row?.total ?? 0 }))
+    const counter = countVisitorRecords(this.db)
+      .then((total) => ({ total }))
       .catch((err: unknown) => {
         if (this.runtime.visitorCounter === counter) this.runtime.visitorCounter = null
         throw err
@@ -97,14 +94,13 @@ export class VisitorsService {
     try {
       const counter = await this.loadVisitorCounter()
       if (isNew) {
-        const [inserted] = await this.db
-          .insert(visitorRecords)
-          .values({
+        const inserted = await insertVisitorRecordIfAbsent(
+          {
             visitorId,
             firstSeenAt: new Date(this.clock.now()),
-          })
-          .onConflictDoNothing()
-          .returning({ visitorId: visitorRecords.visitorId })
+          },
+          this.db,
+        )
         if (inserted) counter.total += 1
       }
 
