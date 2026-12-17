@@ -1,8 +1,7 @@
 import type { AppDatabase } from '@/server/infra/db/client'
 import type { HealthCheckRecord } from '@/server/infra/db/schema/system'
-import { desc, gte, lt } from 'drizzle-orm'
 import { db } from '@/server/infra/db/client'
-import { healthChecks } from '@/server/infra/db/schema/system'
+import { deleteHealthChecksBefore, insertHealthCheckRecord, listHealthChecksSince } from './system.repository'
 import { checkDatabase } from './system.service'
 
 export type HealthHistoryDays = 7 | 30
@@ -69,16 +68,16 @@ export async function recordHealthCheck(
   customDb: AppDatabase = db,
 ): Promise<HealthCheckHistoryItem> {
   const checkedAt = input.checkedAt ?? new Date()
-  const [inserted] = await customDb
-    .insert(healthChecks)
-    .values({
+  const inserted = await insertHealthCheckRecord(
+    {
       service: input.service?.trim() || 'turso',
       status: input.status,
       latencyMs: Math.max(-1, Math.round(input.latencyMs)),
       message: input.message ?? null,
       checkedAt,
-    })
-    .returning()
+    },
+    customDb,
+  )
 
   return toHistoryItem(inserted)
 }
@@ -114,11 +113,7 @@ export async function getHealthCheckHistory(options?: {
   const now = options?.now ?? new Date()
   const windowStart = new Date(now.getTime() - days * DAY_MS)
 
-  const rows = await targetDb
-    .select()
-    .from(healthChecks)
-    .where(gte(healthChecks.checkedAt, windowStart))
-    .orderBy(desc(healthChecks.checkedAt), desc(healthChecks.id))
+  const rows = await listHealthChecksSince(windowStart, targetDb)
 
   const totalChecks = rows.length
   let healthyChecks = 0
@@ -178,13 +173,10 @@ export async function purgeHealthChecksOlderThan(
   }
 
   const cutoff = new Date(now.getTime() - safeDays * DAY_MS)
-  const deleted = await customDb
-    .delete(healthChecks)
-    .where(lt(healthChecks.checkedAt, cutoff))
-    .returning({ id: healthChecks.id })
+  const deletedCount = await deleteHealthChecksBefore(cutoff, customDb)
 
   return {
-    deletedCount: deleted.length,
+    deletedCount,
     olderThanDays: safeDays,
     cutoffAt: cutoff.toISOString(),
   }

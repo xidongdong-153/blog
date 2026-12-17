@@ -1,7 +1,7 @@
 import type { DatabaseProvider } from '@/server/infra/db/config'
-import { sql } from 'drizzle-orm'
 import { databaseConfig, db } from '@/server/infra/db/client'
 import { checkPresenceHealth } from '@/server/modules/presence/presence.service'
+import { pingDatabase } from './system.repository'
 
 export interface DatabaseCheckResult {
   status: 'connected' | 'error'
@@ -53,7 +53,7 @@ export async function checkDatabase(options?: { customDb?: typeof db }): Promise
   const provider = databaseConfig.provider
 
   try {
-    const result = await targetDb.run(sql`SELECT 1 as ping`)
+    const result = await pingDatabase(targetDb)
     const latencyMs = Math.round(performance.now() - start)
     return {
       status: 'connected',
