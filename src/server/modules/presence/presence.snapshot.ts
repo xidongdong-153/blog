@@ -1,10 +1,13 @@
 import type { PresenceReport, PresenceState, PresenceUpload } from '@/lib/presence'
 import type { AppDatabase } from '@/server/infra/db/client'
-import { and, eq, lt, or } from 'drizzle-orm'
 import { parsePresenceState, PRESENCE_TTL_MS } from '@/lib/presence'
-import { db } from '@/server/infra/db/client'
-import { presenceLatest } from '@/server/infra/db/schema/presence'
+import { db as defaultDb } from '@/server/infra/db/client'
 import { invalidateStoredPresence } from './presence.live'
+import {
+  deleteLatestPresenceRecord,
+  findLatestPresenceRecord,
+  upsertPresenceSnapshotIfNewer,
+} from './presence.repository'
 
 export interface RawPresenceRecord {
   generation: number
@@ -14,14 +17,14 @@ export interface RawPresenceRecord {
   expiresAt: string
 }
 
-export async function readPresenceSnapshot(customDb: AppDatabase = db): Promise<PresenceState | null> {
-  const [row] = await customDb.select().from(presenceLatest).where(eq(presenceLatest.id, 1))
+export async function readPresenceSnapshot(customDb: AppDatabase = defaultDb): Promise<PresenceState | null> {
+  const row = await findLatestPresenceRecord(customDb)
   if (!row) return null
   return parsePresenceState({ ...row.report, receivedAt: row.receivedAt, expiresAt: row.expiresAt })
 }
 
-export async function readRawPresenceRecord(customDb: AppDatabase = db): Promise<RawPresenceRecord | null> {
-  const [row] = await customDb.select().from(presenceLatest).where(eq(presenceLatest.id, 1))
+export async function readRawPresenceRecord(customDb: AppDatabase = defaultDb): Promise<RawPresenceRecord | null> {
+  const row = await findLatestPresenceRecord(customDb)
   if (!row) return null
   return {
     generation: row.generation,
@@ -32,16 +35,16 @@ export async function readRawPresenceRecord(customDb: AppDatabase = db): Promise
   }
 }
 
-export async function clearPresenceSnapshot(customDb: AppDatabase = db): Promise<boolean> {
-  const deleted = await customDb
-    .delete(presenceLatest)
-    .where(eq(presenceLatest.id, 1))
-    .returning({ id: presenceLatest.id })
-  if (deleted.length && customDb === db) invalidateStoredPresence()
-  return deleted.length > 0
+export async function clearPresenceSnapshot(customDb: AppDatabase = defaultDb): Promise<boolean> {
+  const deleted = await deleteLatestPresenceRecord(customDb)
+  if (deleted && customDb === defaultDb) invalidateStoredPresence()
+  return deleted
 }
 
-export async function savePresenceSnapshot(upload: PresenceUpload): Promise<'saved' | 'stale'> {
+export async function savePresenceSnapshot(
+  upload: PresenceUpload,
+  customDb: AppDatabase = defaultDb,
+): Promise<'saved' | 'stale'> {
   const now = Date.now()
   const observed = Date.parse(upload.observedAt)
   if (observed <= now - PRESENCE_TTL_MS || observed > now + 5_000) return 'stale'
@@ -54,20 +57,8 @@ export async function savePresenceSnapshot(upload: PresenceUpload): Promise<'sav
     receivedAt: new Date(now).toISOString(),
     expiresAt: new Date(Math.min(now, observed) + PRESENCE_TTL_MS).toISOString(),
   }
-  // 数据库在同一次写入中比较序号，重复或迟到的请求不会给旧状态续期。
-  const saved = await db
-    .insert(presenceLatest)
-    .values({ id: 1, ...snapshot })
-    .onConflictDoUpdate({
-      target: presenceLatest.id,
-      set: snapshot,
-      setWhere: or(
-        lt(presenceLatest.generation, generation),
-        and(eq(presenceLatest.generation, generation), lt(presenceLatest.seq, seq)),
-      ),
-    })
-    .returning({ id: presenceLatest.id })
-  if (!saved.length) return 'stale'
-  invalidateStoredPresence()
+  const saved = await upsertPresenceSnapshotIfNewer(snapshot, customDb)
+  if (!saved) return 'stale'
+  if (customDb === defaultDb) invalidateStoredPresence()
   return 'saved'
 }
