@@ -1,4 +1,3 @@
-import type { AnyColumn } from 'drizzle-orm'
 import type {
   AdminFriendLinkCounts,
   AdminFriendLinkDto,
@@ -17,14 +16,27 @@ import type {
   FriendReviewRecordDto,
   ReviewFriendLinkResult,
 } from './links.types'
-import type { FriendLinkRecord } from '@/server/infra/db/schema'
+import type { AppDatabase } from '@/server/infra/db/client'
+import type { FriendLinkRecord, NewFriendLinkRecord } from '@/server/infra/db/schema'
 import crypto from 'node:crypto'
-import { and, asc, desc, eq, gt, inArray, or, sql } from 'drizzle-orm'
-import { db } from '@/server/infra/db/client'
-import { friendLinks } from '@/server/infra/db/schema'
+import { db as defaultDb } from '@/server/infra/db/client'
 import { sendFriendApplyEmail, sendFriendReviewResultEmail } from '@/server/infra/email'
 import { recordSystemLog } from '@/server/modules/system/system-log.service'
 import { checkFriendLinkHealth, checkFriendLinksBatch } from './links-health'
+import {
+  consumePendingFriendLinkReviewToken,
+  countAdminFriendLinks,
+  countFilteredFriendLinks,
+  deleteFriendLinkById,
+  findFriendLinkById,
+  findPendingFriendLinkByReviewToken,
+  insertFriendLink,
+  listApprovedFriendLinks,
+  listFilteredFriendLinksPage,
+  listFriendLinksByIds,
+  listFriendLinksForHealthCheck,
+  updateFriendLinkById,
+} from './links.repository'
 
 export class LinksServiceError extends Error {
   statusCode: 400 | 401 | 403 | 404 | 409 | 410 | 429 | 500
@@ -55,7 +67,7 @@ function hashReviewToken(token: string): string {
 }
 
 /** 保存待审申请，并提供回包后发送通知的操作。 */
-export async function applyFriendLink(input: ApplyFriendLinkInput) {
+export async function applyFriendLink(input: ApplyFriendLinkInput, database: AppDatabase = defaultDb) {
   const nickname = typeof input.nickname === 'string' ? input.nickname.trim() : ''
   const siteName = typeof input.siteName === 'string' ? input.siteName.trim() : ''
   const siteUrl = typeof input.siteUrl === 'string' ? input.siteUrl.trim() : ''
@@ -94,9 +106,8 @@ export async function applyFriendLink(input: ApplyFriendLinkInput) {
   let applicationId: number
 
   try {
-    const [inserted] = await db
-      .insert(friendLinks)
-      .values({
+    const inserted = await insertFriendLink(
+      {
         name: siteName,
         url: siteUrl,
         description,
@@ -111,8 +122,9 @@ export async function applyFriendLink(input: ApplyFriendLinkInput) {
         isBroken: 0,
         createdAt: now,
         updatedAt: now,
-      })
-      .returning({ id: friendLinks.id })
+      },
+      database,
+    )
     applicationId = inserted.id
   } catch (error) {
     const eventId = recordSystemLog({ kind: 'link-write-failed' })
@@ -154,17 +166,18 @@ export async function applyFriendLink(input: ApplyFriendLinkInput) {
 /**
  * 查询待审核友链申请详情（供确认落地页展示）。
  */
-export async function getFriendReviewDetail(token: string): Promise<FriendReviewRecordDto> {
+export async function getFriendReviewDetail(
+  token: string,
+  database: AppDatabase = defaultDb,
+): Promise<FriendReviewRecordDto> {
   if (!token || typeof token !== 'string') {
     throw new LinksServiceError(400, '缺失审批凭证')
   }
 
   const hashedToken = hashReviewToken(token)
-  let record
+  let record: FriendLinkRecord | undefined
   try {
-    record = await db.query.friendLinks.findFirst({
-      where: and(eq(friendLinks.reviewToken, hashedToken), eq(friendLinks.status, 'pending')),
-    })
+    record = await findPendingFriendLinkByReviewToken(hashedToken, database)
   } catch (error) {
     console.error('[LinksService] 查询待审申请失败', error instanceof Error ? error.name : 'UnknownError')
     throw new LinksServiceError(500, '查询申请信息失败')
@@ -193,7 +206,11 @@ export async function getFriendReviewDetail(token: string): Promise<FriendReview
 }
 
 /** 完成邮件审批，只有成功更新状态后才发送结果通知。 */
-export async function reviewFriendLink(token: string, action: string): Promise<ReviewFriendLinkResult> {
+export async function reviewFriendLink(
+  token: string,
+  action: string,
+  database: AppDatabase = defaultDb,
+): Promise<ReviewFriendLinkResult> {
   const trimmedToken = typeof token === 'string' ? token.trim() : ''
   if (!trimmedToken) {
     throw new LinksServiceError(400, '缺少审批令牌')
@@ -207,24 +224,21 @@ export async function reviewFriendLink(token: string, action: string): Promise<R
   const status = action === 'approve' ? 'approved' : 'rejected'
   let updated: FriendLinkRecord | undefined
   try {
-    ;[updated] = await db
-      .update(friendLinks)
-      .set({ status, reviewToken: null, tokenExpiresAt: null, updatedAt: now })
-      .where(
-        and(
-          eq(friendLinks.reviewToken, hashReviewToken(trimmedToken)),
-          eq(friendLinks.status, 'pending'),
-          gt(friendLinks.tokenExpiresAt, sql`cast(unixepoch('subsecond') * 1000 as integer)`),
-        ),
-      )
-      .returning()
+    updated = await consumePendingFriendLinkReviewToken(
+      {
+        hashedToken: hashReviewToken(trimmedToken),
+        status,
+        updatedAt: now,
+      },
+      database,
+    )
   } catch (error) {
     console.error('[LinksService] 审批更新失败', error instanceof Error ? error.name : 'UnknownError')
     throw new LinksServiceError(500, '执行审批失败，请重试')
   }
 
   if (!updated) {
-    await getFriendReviewDetail(trimmedToken)
+    await getFriendReviewDetail(trimmedToken, database)
     throw new LinksServiceError(409, '申请状态已变化，请刷新后再试')
   }
 
@@ -251,12 +265,9 @@ export async function reviewFriendLink(token: string, action: string): Promise<R
 /**
  * 查询已通过审核且未掉链的公开友链列表，按排序权重倒序、加入时间正序返回，供前台页面展示。
  */
-export async function getApprovedFriendLinks(): Promise<FriendLinkItem[]> {
+export async function getApprovedFriendLinks(database: AppDatabase = defaultDb): Promise<FriendLinkItem[]> {
   try {
-    const records = await db.query.friendLinks.findMany({
-      where: and(eq(friendLinks.status, 'approved'), eq(friendLinks.isBroken, 0)),
-      orderBy: [desc(friendLinks.sortOrder), asc(friendLinks.createdAt), asc(friendLinks.id)],
-    })
+    const records = await listApprovedFriendLinks(database)
 
     return records.map((r) => ({
       id: r.id,
@@ -305,8 +316,8 @@ function adminDbError(label: string, err: unknown): never {
 }
 
 /** 校验并规整后台提交的友链字段；patch 模式只校验出现的字段。 */
-function normalizeAdminFields(input: AdminFriendLinkPatch, partial: boolean): Partial<typeof friendLinks.$inferInsert> {
-  const out: Partial<typeof friendLinks.$inferInsert> = {}
+function normalizeAdminFields(input: AdminFriendLinkPatch, partial: boolean): Partial<NewFriendLinkRecord> {
+  const out: Partial<NewFriendLinkRecord> = {}
   const has = (key: keyof AdminFriendLinkPatch) => !partial || input[key] !== undefined
 
   if (has('name')) {
@@ -361,85 +372,41 @@ function normalizeAdminFields(input: AdminFriendLinkPatch, partial: boolean): Pa
   return out
 }
 
-function escapeLike(value: string): string {
-  return value.replace(/[\\%_]/g, (ch) => `\\${ch}`)
-}
-
-function filterCondition(status: AdminFriendLinkFilter) {
-  if (status === 'broken') return eq(friendLinks.isBroken, 1)
-  if (status === 'all') return undefined
-  return eq(friendLinks.status, status)
-}
-
-export async function getAdminFriendLinkCounts(): Promise<AdminFriendLinkCounts> {
+export async function getAdminFriendLinkCounts(database: AppDatabase = defaultDb): Promise<AdminFriendLinkCounts> {
   try {
-    const [row] = await db
-      .select({
-        all: sql<number>`count(*)`,
-        pending: sql<number>`coalesce(sum(case when ${friendLinks.status} = 'pending' then 1 else 0 end), 0)`,
-        approved: sql<number>`coalesce(sum(case when ${friendLinks.status} = 'approved' then 1 else 0 end), 0)`,
-        rejected: sql<number>`coalesce(sum(case when ${friendLinks.status} = 'rejected' then 1 else 0 end), 0)`,
-        broken: sql<number>`coalesce(sum(case when ${friendLinks.isBroken} = 1 then 1 else 0 end), 0)`,
-      })
-      .from(friendLinks)
-    return {
-      all: Number(row?.all ?? 0),
-      pending: Number(row?.pending ?? 0),
-      approved: Number(row?.approved ?? 0),
-      rejected: Number(row?.rejected ?? 0),
-      broken: Number(row?.broken ?? 0),
-    }
+    return await countAdminFriendLinks(database)
   } catch (err) {
     return adminDbError('统计友链失败', err)
   }
 }
 
 /** 后台友链列表：状态筛选 + 关键词搜索 + 分页，待审核优先。 */
-export async function listAdminFriendLinks(params: {
-  status?: AdminFriendLinkFilter
-  q?: string
-  page?: number
-}): Promise<AdminFriendLinkListResult> {
+export async function listAdminFriendLinks(
+  params: {
+    status?: AdminFriendLinkFilter
+    q?: string
+    page?: number
+  },
+  database: AppDatabase = defaultDb,
+): Promise<AdminFriendLinkListResult> {
   const status = params.status ?? 'all'
   const keyword = (params.q ?? '').trim().slice(0, 100)
   const requestedPage = Math.max(1, Math.floor(params.page ?? 1) || 1)
 
-  const conditions = [filterCondition(status)]
-  if (keyword) {
-    const pattern = `%${escapeLike(keyword)}%`
-    const match = (col: AnyColumn) => sql`${col} like ${pattern} escape '\\'`
-    conditions.push(
-      or(
-        match(friendLinks.name),
-        match(friendLinks.url),
-        match(friendLinks.ownerName),
-        match(friendLinks.email),
-        match(friendLinks.description),
-      ),
-    )
-  }
-  const where = and(...conditions)
-
   try {
-    const counts = await getAdminFriendLinkCounts()
-    const [{ total }] = await db
-      .select({ total: sql<number>`count(*)` })
-      .from(friendLinks)
-      .where(where)
-    const totalNum = Number(total)
+    const counts = await getAdminFriendLinkCounts(database)
+    const totalNum = await countFilteredFriendLinks({ status, keyword }, database)
     const totalPages = Math.max(1, Math.ceil(totalNum / ADMIN_PAGE_SIZE))
     const page = Math.min(requestedPage, totalPages)
-    const rows = await db
-      .select()
-      .from(friendLinks)
-      .where(where)
-      .orderBy(
-        sql`case when ${friendLinks.status} = 'pending' then 0 else 1 end`,
-        desc(friendLinks.createdAt),
-        desc(friendLinks.id),
-      )
-      .limit(ADMIN_PAGE_SIZE)
-      .offset((page - 1) * ADMIN_PAGE_SIZE)
+    const rows = await listFilteredFriendLinksPage(
+      {
+        status,
+        keyword,
+        limit: ADMIN_PAGE_SIZE,
+        offset: (page - 1) * ADMIN_PAGE_SIZE,
+      },
+      database,
+    )
 
     return { items: rows.map(toAdminDto), counts, page, pageSize: ADMIN_PAGE_SIZE, total: totalNum, totalPages }
   } catch (err) {
@@ -448,13 +415,15 @@ export async function listAdminFriendLinks(params: {
 }
 
 /** 站长手动新增友链，默认直接通过，不发送任何邮件。 */
-export async function createAdminFriendLink(input: AdminFriendLinkFields): Promise<AdminFriendLinkDto> {
+export async function createAdminFriendLink(
+  input: AdminFriendLinkFields,
+  database: AppDatabase = defaultDb,
+): Promise<AdminFriendLinkDto> {
   const fields = normalizeAdminFields(input, false)
   const now = new Date()
   try {
-    const [created] = await db
-      .insert(friendLinks)
-      .values({
+    const created = await insertFriendLink(
+      {
         name: fields.name!,
         url: fields.url!,
         description: fields.description!,
@@ -469,18 +438,19 @@ export async function createAdminFriendLink(input: AdminFriendLinkFields): Promi
         isBroken: fields.isBroken ?? 0,
         createdAt: now,
         updatedAt: now,
-      })
-      .returning()
+      },
+      database,
+    )
     return toAdminDto(created)
   } catch (err) {
     return adminDbError('新增友链失败', err)
   }
 }
 
-async function requireFriendLink(id: number): Promise<FriendLinkRecord> {
+async function requireFriendLink(id: number, database: AppDatabase): Promise<FriendLinkRecord> {
   let record: FriendLinkRecord | undefined
   try {
-    record = await db.query.friendLinks.findFirst({ where: eq(friendLinks.id, id) })
+    record = await findFriendLinkById(id, database)
   } catch (err) {
     return adminDbError('查询友链失败', err)
   }
@@ -488,8 +458,12 @@ async function requireFriendLink(id: number): Promise<FriendLinkRecord> {
   return record
 }
 
-export async function updateAdminFriendLink(id: number, patch: AdminFriendLinkPatch): Promise<AdminFriendLinkDto> {
-  const current = await requireFriendLink(id)
+export async function updateAdminFriendLink(
+  id: number,
+  patch: AdminFriendLinkPatch,
+  database: AppDatabase = defaultDb,
+): Promise<AdminFriendLinkDto> {
+  const current = await requireFriendLink(id, database)
   const fields = normalizeAdminFields(patch, true)
   if (Object.keys(fields).length === 0) throw new LinksServiceError(400, '没有需要更新的字段')
   if (current.status === 'pending' && fields.status === 'pending') {
@@ -497,13 +471,15 @@ export async function updateAdminFriendLink(id: number, patch: AdminFriendLinkPa
     delete fields.tokenExpiresAt
   }
 
-  const matchStatus = fields.status === undefined ? undefined : eq(friendLinks.status, current.status)
   try {
-    const [updated] = await db
-      .update(friendLinks)
-      .set({ ...fields, updatedAt: new Date() })
-      .where(and(eq(friendLinks.id, id), matchStatus))
-      .returning()
+    const updated = await updateFriendLinkById(
+      {
+        id,
+        patch: { ...fields, updatedAt: new Date() },
+        expectedStatus: fields.status === undefined ? undefined : current.status,
+      },
+      database,
+    )
     if (!updated) throw new LinksServiceError(409, '友链状态已变化，请刷新后再试')
     return toAdminDto(updated)
   } catch (err) {
@@ -511,10 +487,10 @@ export async function updateAdminFriendLink(id: number, patch: AdminFriendLinkPa
   }
 }
 
-export async function deleteAdminFriendLink(id: number): Promise<void> {
-  await requireFriendLink(id)
+export async function deleteAdminFriendLink(id: number, database: AppDatabase = defaultDb): Promise<void> {
+  await requireFriendLink(id, database)
   try {
-    await db.delete(friendLinks).where(eq(friendLinks.id, id))
+    await deleteFriendLinkById(id, database)
   } catch (err) {
     adminDbError('删除友链失败', err)
   }
@@ -524,8 +500,9 @@ export async function deleteAdminFriendLink(id: number): Promise<void> {
 export async function reviewAdminFriendLink(
   id: number,
   input: AdminReviewFriendLinkInput,
+  database: AppDatabase = defaultDb,
 ): Promise<AdminReviewFriendLinkResult> {
-  const record = await requireFriendLink(id)
+  const record = await requireFriendLink(id, database)
   const status = input.action === 'approve' ? 'approved' : 'rejected'
   if (record.status === status) {
     throw new LinksServiceError(400, `该友链已是「${status === 'approved' ? '已通过' : '已婉拒'}」状态`)
@@ -533,11 +510,14 @@ export async function reviewAdminFriendLink(
 
   let updated: FriendLinkRecord | undefined
   try {
-    ;[updated] = await db
-      .update(friendLinks)
-      .set({ status, reviewToken: null, tokenExpiresAt: null, updatedAt: new Date() })
-      .where(and(eq(friendLinks.id, id), eq(friendLinks.status, record.status)))
-      .returning()
+    updated = await updateFriendLinkById(
+      {
+        id,
+        expectedStatus: record.status,
+        patch: { status, reviewToken: null, tokenExpiresAt: null, updatedAt: new Date() },
+      },
+      database,
+    )
   } catch (err) {
     return adminDbError('审核友链失败', err)
   }
@@ -574,14 +554,18 @@ async function applyCheckResult(
   record: Pick<FriendLinkRecord, 'id' | 'isBroken'>,
   result: Awaited<ReturnType<typeof checkFriendLinkHealth>>,
   autoUpdateBroken: boolean,
+  database: AppDatabase,
 ): Promise<FriendLinkCheckResult> {
   let isBroken = Boolean(record.isBroken)
   const next = !result.ok
   if (autoUpdateBroken && next !== isBroken) {
-    await db
-      .update(friendLinks)
-      .set({ isBroken: next ? 1 : 0, updatedAt: new Date() })
-      .where(eq(friendLinks.id, record.id))
+    await updateFriendLinkById(
+      {
+        id: record.id,
+        patch: { isBroken: next ? 1 : 0, updatedAt: new Date() },
+      },
+      database,
+    )
     isBroken = next
   }
   return {
@@ -596,11 +580,15 @@ async function applyCheckResult(
   }
 }
 
-export async function checkAdminFriendLink(id: number, autoUpdateBroken = false): Promise<FriendLinkCheckResult> {
-  const record = await requireFriendLink(id)
+export async function checkAdminFriendLink(
+  id: number,
+  autoUpdateBroken = false,
+  database: AppDatabase = defaultDb,
+): Promise<FriendLinkCheckResult> {
+  const record = await requireFriendLink(id, database)
   const result = await checkFriendLinkHealth(record.url)
   try {
-    return await applyCheckResult(record, result, autoUpdateBroken)
+    return await applyCheckResult(record, result, autoUpdateBroken, database)
   } catch (err) {
     return adminDbError('保存检测结果失败', err)
   }
@@ -608,6 +596,7 @@ export async function checkAdminFriendLink(id: number, autoUpdateBroken = false)
 
 export async function checkAdminFriendLinksBatch(
   input: FriendLinkBatchCheckInput,
+  database: AppDatabase = defaultDb,
 ): Promise<FriendLinkBatchCheckResult> {
   const autoUpdateBroken = input.autoUpdateBroken ?? false
   let records: FriendLinkRecord[]
@@ -616,15 +605,15 @@ export async function checkAdminFriendLinksBatch(
     if (input.ids?.length) {
       const ids = [...new Set(input.ids)].slice(0, BATCH_CHECK_LIMIT)
       truncated = new Set(input.ids).size > BATCH_CHECK_LIMIT
-      records = await db.select().from(friendLinks).where(inArray(friendLinks.id, ids))
+      records = await listFriendLinksByIds(ids, database)
     } else {
-      const where = (input.scope ?? 'approved') === 'approved' ? eq(friendLinks.status, 'approved') : undefined
-      records = await db
-        .select()
-        .from(friendLinks)
-        .where(where)
-        .orderBy(desc(friendLinks.sortOrder), asc(friendLinks.createdAt), asc(friendLinks.id))
-        .limit(BATCH_CHECK_LIMIT + 1)
+      records = await listFriendLinksForHealthCheck(
+        {
+          scope: input.scope ?? 'approved',
+          limit: BATCH_CHECK_LIMIT + 1,
+        },
+        database,
+      )
       if (records.length > BATCH_CHECK_LIMIT) {
         truncated = true
         records = records.slice(0, BATCH_CHECK_LIMIT)
@@ -637,7 +626,7 @@ export async function checkAdminFriendLinksBatch(
   const checked = await checkFriendLinksBatch(records)
   try {
     const results = await Promise.all(
-      checked.map(({ item, result }) => applyCheckResult(item, result, autoUpdateBroken)),
+      checked.map(({ item, result }) => applyCheckResult(item, result, autoUpdateBroken, database)),
     )
     const okCount = results.filter((r) => r.ok).length
     return { total: results.length, okCount, failedCount: results.length - okCount, truncated, results }
