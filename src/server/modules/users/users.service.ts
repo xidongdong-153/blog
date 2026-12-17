@@ -10,11 +10,26 @@ import type {
   RevokeSessionResult,
 } from './users.types'
 import type { AppDatabase } from '@/server/infra/db/client'
-import { and, count, desc, eq, ne, sql } from 'drizzle-orm'
 import { db as defaultDb } from '@/server/infra/db/client'
-import { account, session, user } from '@/server/infra/db/schema/auth'
-import { comments } from '@/server/infra/db/schema/comments'
 import { isSiteAdmin } from '@/server/modules/auth/site-admin'
+import {
+  countCommentsByUserId,
+  countCommentsByUserIds,
+  deleteCommentsByUserId,
+} from '@/server/modules/comments/comments.repository'
+import {
+  deleteAccountsByUserId,
+  deleteSessionsByUserId,
+  deleteUserById,
+  deleteUserSessionById,
+  deleteUserSessionsExcept,
+  findUserById,
+  listAllAdminUsers,
+  listDistinctAccountProviders,
+  listUserAccountsByUserId,
+  listUserSessionsByUserId,
+  listUserSessionStats,
+} from './users.repository'
 
 const ADMIN_USER_PAGE_SIZE = 20
 
@@ -70,39 +85,10 @@ export async function getAdminUserList(
 ): Promise<AdminUserList> {
   const nowMs = Date.now()
   const [userRows, accountRows, sessionRows, commentRows] = await Promise.all([
-    database
-      .select({
-        id: user.id,
-        name: user.name,
-        email: user.email,
-        emailVerified: user.emailVerified,
-        image: user.image,
-        createdAt: user.createdAt,
-        updatedAt: user.updatedAt,
-      })
-      .from(user)
-      .orderBy(desc(user.createdAt), desc(user.id)),
-    database
-      .selectDistinct({
-        userId: account.userId,
-        providerId: account.providerId,
-      })
-      .from(account),
-    database
-      .select({
-        userId: session.userId,
-        total: count(),
-        active: sql<number>`coalesce(sum(case when ${session.expiresAt} > ${nowMs} then 1 else 0 end), 0)`,
-      })
-      .from(session)
-      .groupBy(session.userId),
-    database
-      .select({
-        userId: comments.userId,
-        total: count(),
-      })
-      .from(comments)
-      .groupBy(comments.userId),
+    listAllAdminUsers(database),
+    listDistinctAccountProviders(database),
+    listUserSessionStats(nowMs, database),
+    countCommentsByUserIds(undefined, database),
   ])
 
   const providersByUser = new Map<string, Set<string>>()
@@ -192,51 +178,17 @@ export async function getAdminUserDetail(
   options: { currentUserId?: string; currentSessionId?: string } = {},
   database: AppDatabase = defaultDb,
 ): Promise<AdminUserDetail> {
-  const [target] = await database
-    .select({
-      id: user.id,
-      name: user.name,
-      email: user.email,
-      emailVerified: user.emailVerified,
-      image: user.image,
-      createdAt: user.createdAt,
-      updatedAt: user.updatedAt,
-    })
-    .from(user)
-    .where(eq(user.id, userId))
-    .limit(1)
+  const target = await findUserById(userId, database)
 
   if (!target) {
     throw new UserServiceError(404, '用户不存在', 'USER_NOT_FOUND')
   }
 
   const nowMs = Date.now()
-  const [accountRows, sessionRows, commentCountRows] = await Promise.all([
-    database
-      .select({
-        id: account.id,
-        providerId: account.providerId,
-        accountId: account.accountId,
-        scope: account.scope,
-        createdAt: account.createdAt,
-        updatedAt: account.updatedAt,
-      })
-      .from(account)
-      .where(eq(account.userId, userId))
-      .orderBy(desc(account.createdAt)),
-    database
-      .select({
-        id: session.id,
-        ipAddress: session.ipAddress,
-        userAgent: session.userAgent,
-        createdAt: session.createdAt,
-        updatedAt: session.updatedAt,
-        expiresAt: session.expiresAt,
-      })
-      .from(session)
-      .where(eq(session.userId, userId))
-      .orderBy(desc(session.createdAt)),
-    database.select({ total: count() }).from(comments).where(eq(comments.userId, userId)),
+  const [accountRows, sessionRows, commentCount] = await Promise.all([
+    listUserAccountsByUserId(userId, database),
+    listUserSessionsByUserId(userId, database),
+    countCommentsByUserId(userId, database),
   ])
 
   const accounts: AdminUserOAuthAccount[] = accountRows.map((row) => ({
@@ -274,7 +226,7 @@ export async function getAdminUserDetail(
       isAdmin,
       isCurrentUser: Boolean(options.currentUserId && target.id === options.currentUserId),
       providers,
-      commentCount: Number(commentCountRows[0]?.total ?? 0),
+      commentCount,
       activeSessionCount,
       totalSessionCount: sessions.length,
       createdAt: target.createdAt.toISOString(),
@@ -295,17 +247,14 @@ export async function revokeUserSession(
     throw new UserServiceError(400, '不能吊销当前正在使用的站长会话', 'CANNOT_REVOKE_CURRENT_SESSION')
   }
 
-  const [target] = await database.select({ id: user.id }).from(user).where(eq(user.id, userId)).limit(1)
+  const target = await findUserById(userId, database)
   if (!target) {
     throw new UserServiceError(404, '用户不存在', 'USER_NOT_FOUND')
   }
 
-  const deleted = await database
-    .delete(session)
-    .where(and(eq(session.id, sessionId), eq(session.userId, userId)))
-    .returning({ id: session.id })
+  const deletedCount = await deleteUserSessionById({ userId, sessionId }, database)
 
-  if (deleted.length === 0) {
+  if (deletedCount === 0) {
     throw new UserServiceError(404, '会话不存在或已吊销', 'SESSION_NOT_FOUND')
   }
 
@@ -317,15 +266,7 @@ export async function revokeAllUserSessions(
   actor: { currentUserId?: string; currentSessionId?: string },
   database: AppDatabase = defaultDb,
 ): Promise<RevokeAllSessionsResult> {
-  const [target] = await database
-    .select({
-      id: user.id,
-      email: user.email,
-      emailVerified: user.emailVerified,
-    })
-    .from(user)
-    .where(eq(user.id, userId))
-    .limit(1)
+  const target = await findUserById(userId, database)
 
   if (!target) {
     throw new UserServiceError(404, '用户不存在', 'USER_NOT_FOUND')
@@ -336,23 +277,20 @@ export async function revokeAllUserSessions(
     Boolean(actor.currentUserId && target.id === actor.currentUserId)
 
   if (isTargetProtectedAdmin && actor.currentSessionId) {
-    const deleted = await database
-      .delete(session)
-      .where(and(eq(session.userId, userId), ne(session.id, actor.currentSessionId)))
-      .returning({ id: session.id })
+    const revokedCount = await deleteUserSessionsExcept({ userId, excludeSessionId: actor.currentSessionId }, database)
 
     return {
       userId,
-      revokedCount: deleted.length,
+      revokedCount,
       preservedCurrentSession: true,
     }
   }
 
-  const deleted = await database.delete(session).where(eq(session.userId, userId)).returning({ id: session.id })
+  const revokedCount = await deleteSessionsByUserId(userId, database)
 
   return {
     userId,
-    revokedCount: deleted.length,
+    revokedCount,
     preservedCurrentSession: false,
   }
 }
@@ -363,15 +301,7 @@ export async function deleteAdminUser(
   database: AppDatabase = defaultDb,
 ): Promise<DeleteUserResult> {
   return database.transaction(async (tx) => {
-    const [target] = await tx
-      .select({
-        id: user.id,
-        email: user.email,
-        emailVerified: user.emailVerified,
-      })
-      .from(user)
-      .where(eq(user.id, userId))
-      .limit(1)
+    const target = await findUserById(userId, tx)
 
     if (!target) {
       throw new UserServiceError(404, '用户不存在', 'USER_NOT_FOUND')
@@ -384,17 +314,17 @@ export async function deleteAdminUser(
       throw new UserServiceError(403, '禁止删除站长账号或当前登录账号', 'CANNOT_DELETE_ADMIN')
     }
 
-    const deletedComments = await tx.delete(comments).where(eq(comments.userId, userId)).returning({ id: comments.id })
-    const deletedSessions = await tx.delete(session).where(eq(session.userId, userId)).returning({ id: session.id })
-    const deletedAccounts = await tx.delete(account).where(eq(account.userId, userId)).returning({ id: account.id })
-    await tx.delete(user).where(eq(user.id, userId))
+    const deletedComments = await deleteCommentsByUserId(userId, tx)
+    const deletedSessions = await deleteSessionsByUserId(userId, tx)
+    const deletedAccounts = await deleteAccountsByUserId(userId, tx)
+    await deleteUserById(userId, tx)
 
     return {
       deleted: true,
       userId,
-      deletedSessions: deletedSessions.length,
-      deletedAccounts: deletedAccounts.length,
-      deletedComments: deletedComments.length,
+      deletedSessions,
+      deletedAccounts,
+      deletedComments,
     }
   })
 }
