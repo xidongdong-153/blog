@@ -1,9 +1,9 @@
 import type { McpAuthorization, McpInteraction } from '@/lib/mcp-auth'
+import type { AppDatabase, DbExecutor } from '@/server/infra/db/client'
 import { verifyOAuthQueryParams } from '@better-auth/oauth-provider'
-import { eq } from 'drizzle-orm'
-import { db } from '@/server/infra/db/client'
-import { oauthClient } from '@/server/infra/db/schema/mcp-auth'
+import { db as defaultDb } from '@/server/infra/db/client'
 import { auth, getAuthSecret } from './auth.config'
+import { findOAuthClientByClientId } from './auth.repository'
 import { getSession, isSiteAdmin } from './auth.service'
 import {
   getMcpGrant,
@@ -30,7 +30,7 @@ function hasRegisteredRedirect(uris: string[], uri: string, applicationType: str
   return loopback !== null && uris.some((registered) => withoutLoopbackPort(registered) === loopback)
 }
 
-async function readSignedRequest(oauthQuery: string) {
+async function readSignedRequest(oauthQuery: string, database: DbExecutor = defaultDb) {
   if (!oauthQuery || oauthQuery.length > 32_768 || !(await verifyOAuthQueryParams(oauthQuery, getAuthSecret()))) {
     return null
   }
@@ -42,16 +42,7 @@ async function readSignedRequest(oauthQuery: string) {
   if (!clientId || !redirectUri || !scopes.length || !Number.isSafeInteger(issuedAt) || issuedAt <= 0) return null
   if (query.getAll('resource').length !== 1 || query.get('resource') !== MCP_RESOURCE) return null
 
-  const [client] = await db
-    .select({
-      name: oauthClient.name,
-      disabled: oauthClient.disabled,
-      redirectUris: oauthClient.redirectUris,
-      applicationType: oauthClient.applicationType,
-    })
-    .from(oauthClient)
-    .where(eq(oauthClient.clientId, clientId))
-    .limit(1)
+  const client = await findOAuthClientByClientId(clientId, database)
   if (
     !client ||
     client.disabled ||
@@ -144,16 +135,23 @@ export async function decideMcpConsent(headers: Headers, oauthQuery: string, acc
   return null
 }
 
-export async function listMcpAuthorizations(headers: Headers): Promise<McpAuthorization[] | null> {
+export async function listMcpAuthorizations(
+  headers: Headers,
+  database: DbExecutor = defaultDb,
+): Promise<McpAuthorization[] | null> {
   const session = await getSession(headers)
   if (!session || !isSiteAdmin(session.user)) return null
-  return listMcpClientGrants(session.user.id)
+  return listMcpClientGrants(session.user.id, database)
 }
 
-export async function revokeMcpAuthorization(headers: Headers, clientId: string): Promise<boolean> {
+export async function revokeMcpAuthorization(
+  headers: Headers,
+  clientId: string,
+  database: AppDatabase = defaultDb,
+): Promise<boolean> {
   if (!clientId || clientId.length > 2048 || !isSiteAction(headers)) return false
   const session = await getSession(headers)
   if (!session || !isSiteAdmin(session.user)) return false
-  await revokeMcpClientGrant(session.user.id, clientId)
+  await revokeMcpClientGrant(session.user.id, clientId, database)
   return true
 }

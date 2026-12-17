@@ -1,7 +1,7 @@
-import { eq } from 'drizzle-orm'
-import { db } from '@/server/infra/db/client'
-import { account } from '@/server/infra/db/schema/auth'
+import type { DbExecutor } from '@/server/infra/db/client'
+import { db as defaultDb } from '@/server/infra/db/client'
 import { auth } from './auth.config'
+import { listAccountProviderIdsByUserId } from './auth.repository'
 import { isSiteAdmin } from './site-admin'
 
 export { isSiteAdmin } from './site-admin'
@@ -47,9 +47,9 @@ export async function getPublicAuthConfig(headers: Headers): Promise<PublicAuthC
 /**
  * 查询指定用户关联的所有 OAuth 提供商标识（去重排序），用于评论作者来源投影。
  */
-export async function getUserProviders(userId: string): Promise<string[]> {
+export async function getUserProviders(userId: string, database: DbExecutor = defaultDb): Promise<string[]> {
   try {
-    const accounts = await db.select({ providerId: account.providerId }).from(account).where(eq(account.userId, userId))
+    const accounts = await listAccountProviderIdsByUserId(userId, database)
     const providers = Array.from(new Set(accounts.map((a) => a.providerId))).sort()
     return providers
   } catch {
